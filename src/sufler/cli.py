@@ -67,7 +67,7 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
     def follow_power() -> None:
         # On battery with no GPU the laptop's CPU does no speech work: the service runs only
         # while it may.
-        allowed = not config_module.on_battery_cpu(url, config_module.this_machine())
+        allowed = not config_module.on_battery_cpu(url, config_module.machine_for(config))
         if allowed and not child:
             child.append(subprocess.Popen([str(SPEECH_SCRIPT)]))
         elif not allowed and child:
@@ -117,7 +117,11 @@ def _write(args: argparse.Namespace, config: config_module.Config) -> int:
     if meeting.profile == "private":
         print("A private meeting is never written to files.", file=sys.stderr)
         return 1
-    gate = Gate(config.profile(meeting.profile), lambda **fields: None)
+    gate = Gate(
+        config.profile(meeting.profile),
+        lambda **fields: None,
+        machine=lambda: config_module.machine_for(config),
+    )
     files = asyncio.run(writer.write(meeting, folder, gate))
     print(f"Wrote {', '.join(files)} to {folder}")
     return 0
@@ -131,7 +135,7 @@ def _score(args: argparse.Namespace, config: config_module.Config) -> int:
 def _on_battery_cpu(config: config_module.Config) -> bool:
     provider = kb.embedding_provider(config)
     return bool(
-        provider and config_module.on_battery_cpu(provider.url, config_module.this_machine())
+        provider and config_module.on_battery_cpu(provider.url, config_module.machine_for(config))
     )
 
 
@@ -139,7 +143,8 @@ def _index(args: argparse.Namespace, config: config_module.Config) -> int:
     if _on_battery_cpu(config):
         print(
             "On battery with no GPU, this laptop does not embed the index on its CPU. "
-            "Run `sufler index` again on mains power.",
+            "Run `sufler index` again on mains power, or allow it with "
+            f'"cpu_work_on_battery": true in {config.kb / config_module.SETTINGS_NAME}.',
             file=sys.stderr,
         )
         return 1

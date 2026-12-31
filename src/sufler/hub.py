@@ -24,7 +24,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from . import writer
-from .config import CONFIG_PATH, Config, Machine, this_machine
+from .config import CONFIG_PATH, Config, Machine, machine_for
 from .events import Event, EventLog, clock, read_log
 from .kb import write_whole
 from .meeting import Meeting
@@ -74,7 +74,7 @@ class Hub:
         self.no_speech = False
         self.sound: Sound | None = None
         self.recorder = parec
-        self.machine: Callable[[], Machine] = this_machine
+        self.machine: Callable[[], Machine] = lambda: machine_for(config)
         self.sound_trouble = ""
         self.speech_option = ""
         # Sound no service could take waits here, encrypted, outside the synced folder.

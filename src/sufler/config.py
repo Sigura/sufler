@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import os
 import tomllib
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -109,6 +110,7 @@ class Config:
         }
     )
     speech: SpeechConfig | None = None
+    settings: Settings = field(default_factory=lambda: Settings())
 
     def profile(self, name: str) -> Profile:
         if name not in self.profiles:
@@ -116,10 +118,28 @@ class Config:
         return self.profiles[name]
 
 
+SETTINGS_NAME = "settings.json"
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Advanced settings, edited by hand in settings.json of the knowledge base, so Syncthing
+    gives both machines the same ones."""
+
+    # Speech and embeddings may run on this laptop's CPU on battery too (task 8 keeps them off).
+    cpu_work_on_battery: bool = False
+
+
 @dataclass(frozen=True)
 class Machine:
     gpu: bool
     mains: bool
+    cpu_work_on_battery: bool = False
+
+    @property
+    def cpu_allowed(self) -> bool:
+        """This machine's CPU may do speech and embedding work."""
+        return self.mains or self.cpu_work_on_battery
 
 
 def _read(path: Path) -> str:
@@ -138,6 +158,30 @@ def this_machine() -> Machine:
     return Machine(gpu, plugged or not batteries)
 
 
+def machine_for(config: Config) -> Machine:
+    return replace(this_machine(), cpu_work_on_battery=config.settings.cpu_work_on_battery)
+
+
+def load_settings(kb: Path) -> Settings:
+    path = kb / SETTINGS_NAME
+    if not path.exists():
+        return Settings()
+    try:
+        raw = json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        raise ConfigError(f"{path}: not valid JSON: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: must be a JSON object")
+    defaults = Settings()
+    known = sorted(f.name for f in fields(Settings))
+    for key, value in raw.items():
+        if key not in known:
+            raise ConfigError(f"{path}: unknown setting '{key}'; known: {', '.join(known)}")
+        if type(value) is not type(getattr(defaults, key)):
+            raise ConfigError(f"{path}: '{key}' must be {type(getattr(defaults, key)).__name__}")
+    return Settings(**raw)
+
+
 def on_this_machine(url: str) -> bool:
     host = urlsplit(url).hostname or ""
     try:
@@ -149,7 +193,7 @@ def on_this_machine(url: str) -> bool:
 def on_battery_cpu(url: str, machine: Machine) -> bool:
     """Work sent to `url` would run on this machine's CPU while it is on battery: it is not
     sent (task 8)."""
-    return on_this_machine(url) and not machine.gpu and not machine.mains
+    return on_this_machine(url) and not machine.gpu and not machine.cpu_allowed
 
 
 def is_local_url(url: str, local_hosts: tuple[str, ...]) -> bool:
@@ -194,7 +238,7 @@ def _stages(
 
 def load(path: Path = CONFIG_PATH) -> Config:
     if not path.exists():
-        return Config()
+        return Config(settings=load_settings(Config().kb))
     with path.open("rb") as f:
         raw = tomllib.load(f)
     local_hosts = tuple(raw.get("local_hosts", ()))
@@ -253,10 +297,12 @@ def load(path: Path = CONFIG_PATH) -> Config:
             sp.get("server", ""),
         )
     me = raw.get("me", {})
+    kb = Path(raw.get("kb", "~/sufler-kb")).expanduser()
     return Config(
-        kb=Path(raw.get("kb", "~/sufler-kb")).expanduser(),
+        kb=kb,
         names=tuple(me.get("names", ())),
         read=me.get("read", "en"),
         profiles=profiles,
         speech=speech,
+        settings=load_settings(kb),
     )

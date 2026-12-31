@@ -37,11 +37,11 @@ KEEP, OFF = "keep", "off"
 
 def options(config: SpeechConfig, machine: Machine) -> list[tuple[str, str]]:
     """The speech services to use, best first, as (option, url). On battery the laptop's CPU
-    does no speech work."""
+    does no speech work, unless settings.json allows it."""
     found = [(SERVER_GPU, config.server)] if config.server else []
     if config.url and machine.gpu:
         found.append((LAPTOP_GPU, config.url))
-    elif config.url and machine.mains:
+    elif config.url and machine.cpu_allowed:
         found.append((LAPTOP_CPU, config.url))
     return found
 

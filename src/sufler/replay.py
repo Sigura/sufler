@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .config import Config
+from .config import Config, machine_for
 from .events import Event, EventLog, elapsed
 from .meeting import Meeting
 from .provider import Gate
@@ -42,7 +42,7 @@ async def replay(
             def log_call(**fields: Any) -> None:
                 meeting.emit("call", **fields)
 
-            meeting.gate = Gate(profile, log_call)
+            meeting.gate = Gate(profile, log_call, machine=lambda: machine_for(config))
     previous = header["t"]
     for event in events:
         if speed > 0:

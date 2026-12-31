@@ -15,8 +15,15 @@ sufler-kb/
   people/anna-k.md   what this person asked or decided before
   notes/             your own notes, in any structure you like
   packs/             meeting packs
+  settings.json      advanced settings, edited by hand; synced, so both machines share them
   .index/            the search index; safe to delete
 ```
+
+`settings.json` is optional. Sufler reads it at start and stops with a message on a key it does not know, a value of the wrong type or broken JSON. Its one key so far:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `cpu_work_on_battery` | `false` | `true` lets speech and embeddings run on this laptop's CPU on battery too (task 8 keeps them off) |
 
 Sound is not kept.
 
