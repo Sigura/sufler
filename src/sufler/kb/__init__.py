@@ -30,7 +30,8 @@ __all__ = [
 
 PACK_NAME = re.compile(r"^[\w-]+$")
 
-# The mode a plain `write_text` would give a new file; a temporary file starts as 0600.
+# The mode a plain `write_text` would give a new file; a temporary file starts as 0600. A file
+# written again keeps its own mode.
 _UMASK = os.umask(0)
 os.umask(_UMASK)
 
@@ -63,7 +64,7 @@ class Doc:
     body: int  # the first line after the front matter, counted from 0
     mtime: float
     hidden: bool  # `index: false`; only `add` sees such files, to keep one copy of a file
-    vector: list[float] | None  # from the index, the mean of the file's parts
+    vector: list[float] | None  # the mean of the file's parts, once a lookup opened the index
 
 
 def write_whole(path: Path, text: str) -> None:
@@ -74,7 +75,8 @@ def write_whole(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             out.write(text)
-        os.chmod(tmp, 0o666 & ~_UMASK)
+        mode = path.stat().st_mode & 0o7777 if path.exists() else 0o666 & ~_UMASK
+        os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -120,10 +122,11 @@ class KB:
             return []
         return found.search(query, vector, self.scope.profile, self.scope.pack, limit)
 
-    def read(self, path: str) -> list[Doc]:
-        """The file at `path`, or the Markdown files under the folder at `path`, newest first.
-        Files outside the scope and files marked `index: false` are left out."""
-        return [d for d in self._docs(path) if not d.hidden]
+    def read(self, path: str, limit: int = 0) -> list[Doc]:
+        """The file at `path`, or the Markdown files under the folder at `path`, newest first, at
+        most `limit` of them when it is set. Files outside the scope and files marked
+        `index: false` are left out."""
+        return self._docs(path, hidden=False, limit=limit)
 
     def add(self, path: str, text: str) -> None:
         """Writes one note whole. Refused out of scope: a path outside `notes/`, a note of another
@@ -131,7 +134,7 @@ class KB:
         belongs to another scope."""
         target = self._inside(path)
         rel = target.relative_to(self.root.resolve()).parts if target else ()
-        if not target or rel[0] != "notes" or len(rel) < 3 or target.suffix != ".md":
+        if not target or len(rel) < 3 or rel[0] != "notes" or target.suffix != ".md":
             raise OutOfScope(f"{path}: notes are added as notes/<pack>/<name>.md")
         scope = index._front(text.splitlines())[0].get("scope", "")
         if (self.scope.pack and rel[1] != self.scope.pack) or (
@@ -151,7 +154,7 @@ class KB:
             return None
         return found
 
-    def _docs(self, path: str) -> list[Doc]:
+    def _docs(self, path: str, hidden: bool = True, limit: int = 0) -> list[Doc]:
         found = self._inside(path)
         if found is None:
             return []
@@ -167,11 +170,12 @@ class KB:
         out = []
         for file in files:
             f = index._read(root, file, meetings)
-            if not self.scope.holds(f.scope, f.pack):
+            if not self.scope.holds(f.scope, f.pack) or (f.hidden and not hidden):
                 continue
             text = file.read_text(encoding="utf-8", errors="replace")
             front, start = index._front(text.splitlines())
-            store = self._open()
+            # The vectors come from an index a lookup opened; reading alone never loads them all.
+            store = self._index
             out.append(
                 Doc(
                     f.path,
@@ -185,4 +189,6 @@ class KB:
                     store.vector_of(f.path) if store else None,
                 )
             )
+            if len(out) == limit:
+                break
         return out

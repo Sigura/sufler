@@ -300,7 +300,7 @@ def brief(kb: Path, title: str, profile: str, pack: str = "") -> list[dict[str, 
         ]
     # The desk is bounded whatever the pack holds: the newest notes of the scope; the rest reach
     # the call through the index when the talk comes close to them.
-    notes = KB(kb, Scope(profile, pack)).read(f"notes/{pack}")[:DESK_NOTES]
+    notes = KB(kb, Scope(profile, pack)).read(f"notes/{pack}", DESK_NOTES)
     tiles += [_note_tile(doc) for doc in sorted(notes, key=lambda d: d.path)]
     folders = [f.parent for f in (kb / "meetings").glob("*/*/*/summary.md")]
     series = sorted(

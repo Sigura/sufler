@@ -387,6 +387,7 @@ def test_add_refuses_a_note_outside_its_scope(tmp_path: Path) -> None:
         ("notes/acme/y.md", "---\nscope: personal\n---\n"),
         ("meetings/2026/12/x/summary.md", note),
         ("../plan.md", note),
+        ("", note),  # the root of the knowledge base
         ("notes/acme/letter.md", note),  # a personal note is there
     ]
     for path, text in refused:
@@ -416,6 +417,9 @@ def test_two_writers_never_leave_half_a_file(tmp_path: Path) -> None:
         for t in threads:
             t.join()
     assert [p.name for p in path.parent.iterdir()] == ["summary.md"]
+    path.chmod(0o600)
+    write_whole(path, "c")
+    assert path.stat().st_mode & 0o777 == 0o600
 
 
 def test_the_desk_holds_only_notes_of_the_scope(tmp_path: Path) -> None:
