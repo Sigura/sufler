@@ -373,6 +373,30 @@ async def test_arch_01_replay_gives_the_same_outline_and_marks(
     assert result["questions_found"] == 1 and result["questions_missed"] == []
 
 
+async def test_a_replay_at_speed_never_waits_for_a_step_back_in_time(
+    meeting: Meeting, config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await say(meeting, 0, "Hello")
+    meeting.action("new_section", stamp(4))
+    # A phrase is stamped with its start: here 2 s before the section event logged before it.
+    await say(meeting, 2, "Release is on Friday")
+    await say(meeting, 6, "Rollback plan")
+    await meeting.finish(stamp(8))
+    events = read_log(meeting.log.path)
+    # The header and the model calls have the time of the test run.
+    events = [events[0] | {"t": stamp(0)}] + [e for e in events if e["t"].startswith("12:00:")]
+    again = await replay(events, tmp_path / "fast.jsonl", config, phrases_only=True)
+    assert again.ended and read_log(tmp_path / "fast.jsonl")[-1]["t"] == stamp(8)
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr("sufler.replay.asyncio.sleep", sleep)
+    await replay(events, tmp_path / "replayed.jsonl", config, speed=1)
+    assert waits and max(waits) < 10
+
+
 async def test_win_08_company_calls_only_its_listed_providers(
     meeting: Meeting, script: Script
 ) -> None:
@@ -498,6 +522,33 @@ async def test_a_meeting_from_sound_with_voices_you_name(tmp_path: Path, script:
     assert "**Boris**: Then I do the notes." in transcript
     assert "**Boris**: One more thing before we go." in transcript
     assert "**Person 1**: Artur, can you take the release?" in transcript
+
+
+async def test_a_stop_from_two_pages_ends_the_call_once_with_its_last_phrase(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        rig.speech.last_words = ["Said as you pressed stop."]
+        other = await rig.client(f"http://127.0.0.1:{rig.port}", "page")
+
+        async def read_other() -> None:
+            # A page that never reads holds up its own close.
+            async for _ in other:
+                pass
+
+        reading = asyncio.create_task(read_other())
+        await rig.start(title="Standup")
+        await rig.say("We ship on Friday.")
+        assert rig.hub.meeting
+        log = rig.hub.meeting.log.path
+        stop = json.dumps({"type": "action", "name": "stop"})
+        await asyncio.gather(rig.page.send(stop), other.send(stop))
+        done = await rig.wait("done")
+        await other.close()
+        await reading
+    assert [e["type"] for e in read_log(log)].count("end") == 1
+    transcript = Path(done["folder"], "transcript.md").read_text()
+    assert "Said as you pressed stop." in transcript
 
 
 async def test_the_speech_option_and_the_delay_of_each_phrase_are_logged(
@@ -1838,6 +1889,18 @@ async def until(check: Any) -> None:
             await asyncio.sleep(0.05)
 
 
+async def test_pack_01_the_packs_terms_go_to_speech_to_text(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    backend = config.kb / "packs" / "backend"
+    backend.mkdir(parents=True)
+    (backend / "PACK.md").write_text("# Backend\n")
+    (backend / "terms.txt").write_text("Kafka\n\n  Artur \nPostgreSQL\n")
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(kind="interview", pack="backend", title="Acme")
+    assert rig.speech.texts[0]["words"] == ["Artur", "Артур", "Kafka", "PostgreSQL"]
+
+
 async def test_win_07_14_an_interview_loads_its_type_and_can_change_it(
     tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2107,3 +2170,34 @@ def test_each_role_is_one_command(
     no_own = replace(config, speech=SpeechConfig("", server="ws://10.0.0.7:8790"))
     assert cli._serve(argparse.Namespace(role="laptop"), no_own) == 0
     assert started == [["hub"]]
+
+
+def test_the_laptop_starts_its_speech_service_again_when_it_stopped(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[str] = []
+
+    class Crashed:
+        def __init__(self, argv: list[str], env: dict[str, str]) -> None:
+            started.append("speech")
+
+        def poll(self) -> int:
+            return 1
+
+        def terminate(self) -> None:
+            pass
+
+        def wait(self) -> None:
+            pass
+
+    plugged = config_module.Machine(gpu=False, mains=True)
+    monkeypatch.setattr(config_module, "this_machine", lambda: plugged)
+    monkeypatch.setattr(cli.subprocess, "Popen", Crashed)
+    monkeypatch.setattr(cli, "_run", lambda args, config: time.sleep(0.3) or 0)
+    laptop = replace(
+        config,
+        speech=SpeechConfig("ws://127.0.0.1:8790"),
+        settings=replace(config.settings, power_check_s=0.05),
+    )
+    assert cli._serve(argparse.Namespace(role="laptop"), laptop) == 0
+    assert len(started) >= 3

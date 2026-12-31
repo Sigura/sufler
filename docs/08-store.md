@@ -7,7 +7,7 @@ The knowledge base is a part of Sufler in its own right: you fill, edit and sear
 ```
 sufler-kb/
   meetings/2026/12/2026-12-30-mobile-sync/
-    meeting.md       date, profile, pack, tags, people, languages, index: true
+    meeting.md       date, profile, tags, people, languages, index: true
     summary.md       5 lines, decisions, tasks, prep list
     outline.md       sections with times
     transcript.md    phrases with time and speaker
@@ -48,11 +48,11 @@ A lookup reads the short file first and opens a longer one only when it needs to
 
 ## The index
 
-One SQLite file with full text search and a multilingual embedding per section and per note. Until the index is built, `sufler search` runs `rg` over the folder.
+One SQLite file with full text search and a multilingual embedding per section and per note. Until `sufler index` has built it, `sufler search` says so and stops.
 
 | Rule | Detail |
 |---|---|
-| Follows the files | a saved file is indexed again within 5 seconds |
+| Follows the files | the hub updates the index after each stored call and when it starts, which also picks up files you edited; `sufler index` does it at any time |
 | Rebuildable | deleting `.index/` loses nothing; a rebuild gives the same results |
 | Fast | a lookup takes under 0.2 seconds, because it sits inside the answer path |
 | Leaving out | `index: false` in `meeting.md` or at the top of a note hides it from lookups; the file stays |
@@ -74,7 +74,7 @@ A file with no pack is still in every pack: the pack sorts notes, the scope keep
 
 ## Ten thousand files
 
-The store must hold 10,000 Markdown files. The code of 2026-12-31 does not: it has no index, makes a tile of every note of the pack, and embeds each tile during the call. It works for about a hundred notes per pack.
+The store must hold 10,000 Markdown files. In a call only the index reads the store; the desk stays small.
 
 The desk and the store are two things.
 
@@ -128,14 +128,14 @@ The link is written from the id of the phrase, so it points at the line as Sufle
 | Add knowledge | write a Markdown file under `notes/`, or drop text, Markdown or PDF files there |
 | Add many files | `sufler add <path>`, described below |
 | Fix a transcript or a summary | edit the file; the index follows |
-| Search | a search box on the page, and `sufler search "text"` in a terminal; results link to the file and line |
-| Ask | "what did we decide about X" on the page; the answer cites files |
+| Search | `sufler search "text"` in a terminal; results link to the file and line. A search box on the page is planned |
+| Ask | planned: "what did we decide about X" on the page; the answer cites files |
 | Browse | any Markdown editor; links between meetings, people and notes are plain relative links |
 | History | git, if you make the folder a repository |
 
 ## Adding documents from a path
 
-`sufler add <path> --scope company --pack team-review` brings a file or a folder of Markdown, text or PDF files into the knowledge base. Examples are a cover letter for one job, or the self reviews of your team. The page has the same steps behind an Add documents button.
+`sufler add <path> --scope company --pack team-review` brings a file or a folder of Markdown, text or PDF files into the knowledge base. Examples are a cover letter for one job, or the self reviews of your team. An Add documents button on the page, with the same steps, is planned.
 
 | Step | Sufler does | You do |
 |---|---|---|

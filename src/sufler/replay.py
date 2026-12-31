@@ -45,9 +45,11 @@ async def replay(
             meeting.gate = Gate(profile, log_call, machine=lambda: machine_for(config))
     previous = header["t"]
     for event in events:
-        if speed > 0:
-            await asyncio.sleep(elapsed(previous, event["t"]) / speed)
-        previous = event["t"]
+        # A phrase is stamped with its start, so it can come after events with a later `t`.
+        if (step := _after(previous, event["t"])) > 0:
+            if speed > 0:
+                await asyncio.sleep(step / speed)
+            previous = event["t"]
         kind, t = event["type"], event["t"]
         if not phrases_only:
             meeting.emit(kind, t=t, **_fields(event))

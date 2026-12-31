@@ -25,6 +25,18 @@ async def test_sec_03_one_topic_opens_no_section(meeting: Meeting, script: Scrip
     assert titles(meeting) == ["Opening"]
 
 
+async def test_a_phrase_that_arrives_out_of_order_is_no_silence_and_no_search_time(
+    meeting: Meeting, script: Script
+) -> None:
+    await say(meeting, 10, "We ship on Friday")
+    await say(meeting, 9, "Yes, Friday", name="You")
+    flags = [e for e in read_log(meeting.log.path) if e["type"] == "flag"]
+    assert flags == []
+    meeting._last_search = "12:00:10.0"
+    assert not meeting._search_due("12:00:09.0")
+    assert meeting._search_due("01:00:00.0")  # resumed 13 hours later
+
+
 async def test_new_section_starts_at_the_flagged_phrase(meeting: Meeting, script: Script) -> None:
     await talk(meeting, 0, 3)
     script.keeper = [{"op": "new", "title": "Rollback plan for the Friday release now"}]

@@ -141,7 +141,7 @@ li { margin-bottom: 6px; }
       <line x1="240" y1="146" x2="348" y2="146" class="l" marker-end="url(#ar1)"/><text x="262" y="139" class="s">save a file</text>
       <line x1="240" y1="226" x2="348" y2="226" class="l" stroke-dasharray="5 4" marker-end="url(#ar1)"/><text x="252" y="219" class="s">draft, you edit</text>
 
-      <line x1="480" y1="256" x2="480" y2="308" class="l" marker-end="url(#ar1)"/><text x="490" y="286" class="s">indexed again within 5 s of a save</text>
+      <line x1="480" y1="256" x2="480" y2="308" class="l" marker-end="url(#ar1)"/><text x="490" y="286" class="s">indexed after each stored call</text>
 
       <line x1="610" y1="66" x2="718" y2="66" class="l" marker-end="url(#ar1)"/><text x="626" y="59" class="s">the brief</text>
       <polyline points="610,340 830,340 830,178" class="l" marker-end="url(#ar1)"/><text x="626" y="333" class="s">match by key word and meaning</text>
@@ -410,7 +410,7 @@ li { margin-bottom: 6px; }
     <tr><td>2. Section changes</td><td>No confirmation, undo with one key. Dismissing a tile is a signal too.</td><td>Scheme 3: every tile shows an X at all times. A dismissed subject does not return in this call and counts as not useful.</td></tr>
     <tr><td>3. Who said what</td><td>Facts, decisions and the summary come first. Each decision keeps its source.</td><td>Scheme 4: a decision is stored with who said it, when, and a link to its line in the transcript. Voice prints stay with the speech service.</td></tr>
     <tr><td>4. People by hand</td><td>Yes. The knowledge base with meeting support is part of the product, usable outside calls.</td><td>Scheme 1: <code>people/</code> files can be written by you, with or without a voice.</td></tr>
-    <tr><td>5. Series for interviews</td><td>Not answered yet.</td><td>Open: is the title the company name, so round two finds round one?</td></tr>
+    <tr><td>5. Series for interviews</td><td>A series is the calls that share a tag typed in the title (<code>Second round #acme</code>); with no tag, the calls of the same title.</td><td>Scheme 1: <code>meeting.md</code> keeps the tags, and the brief finds round one by them.</td></tr>
     <tr><td>6. Where the folder lives</td><td>On both machines, kept in sync. The server is also the backup and can do the work when the laptop is busy or on battery.</td><td>Scheme 1: files are synced, and each machine builds its own index from them.</td></tr>
     <tr><td>7. Naming a voice during the call</td><td>An enhancement, built only if it is a quick win and naming works well.</td><td>Scheme 4 stays: naming happens after the call.</td></tr>
   </table>

@@ -81,6 +81,8 @@ class Hub:
         self.state = state or state_dir()
         self.pointer = self.state / "current"
         self.meeting: Meeting | None = None
+        # From a stop until the call's files are written, nothing else touches the call.
+        self.stopping = False
         self.gate: Gate | None = None
         self.pages: set[ServerConnection] = set()
         self.done: dict[str, Any] | None = None
@@ -237,9 +239,11 @@ class Hub:
         def kept(start: datetime, phrases: list[tuple[dict[str, Any], datetime]]) -> None:
             self._kept_text(meeting, start, phrases)
 
+        names = list(self.config.names)
+        terms = writer.terms(self.config.kb, meeting.pack)
         self.sound = Sound(
             speech,
-            list(self.config.names),
+            names + [w for w in terms if w not in names],
             heard,
             trouble,
             lambda: meeting.paused,
@@ -325,8 +329,15 @@ class Hub:
 
     async def finish(self) -> None:
         meeting = self.meeting
-        if not meeting:
+        if not meeting or self.stopping:
             return
+        self.stopping = True
+        try:
+            await self._finish(meeting)
+        finally:
+            self.stopping = False
+
+    async def _finish(self, meeting: Meeting) -> None:
         sound, self.sound, self.sound_trouble, self.speech_option = self.sound, None, "", ""
         if sound:
             await sound.stop()
@@ -587,6 +598,8 @@ class Hub:
 
     async def _from_page(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         kind, m = msg.get("type"), self.meeting
+        if self.stopping:
+            return
         if kind == "brief" and not m:
             # An untitled call has no series yet: its title comes from the talk.
             title = str(msg.get("title") or "")[:200]
@@ -728,7 +741,8 @@ class Hub:
             self._log_speech()
             self._send_debug()
             if self.meeting and self.meeting.realtime and not self.meeting.paused:
-                self.meeting.fade(clock())
+                if not self.stopping:
+                    self.meeting.fade(clock())
                 silent = time.monotonic() - self.last_heard >= NO_SPEECH_S
                 if silent != self.no_speech:
                     self.no_speech = silent
