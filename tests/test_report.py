@@ -121,7 +121,14 @@ def scripted(path: Path) -> Path:
         (
             "01:58.0",
             "call",
-            {"stage": "embed", "provider": "local", "model": "e", "tokens": 0, "ms": 20},
+            {
+                "stage": "embed",
+                "provider": "local",
+                "model": "e",
+                "tokens": 0,
+                "ms": 20,
+                "texts": 3,
+            },
         ),
         ("02:00.0", "end", {}),
     ]
@@ -164,7 +171,7 @@ def test_the_numbers_of_a_scripted_call(tmp_path: Path) -> None:
             "tokens": 50,
         },
     ]
-    assert found["embeddings"] == {"last_minute": 1, "average": 1.0}
+    assert found["embeddings"] == {"last_minute": 3, "average": 2.0}
     assert found["searches"] == {"last_minute": 0, "average": 0.5}
     assert found["tiles"] == {"clicked": 1, "pinned": 1, "dismissed": 1}
     assert found["lookups"] == [{"t": "12:00:41.0", "results": [0.82], "tile": "store-1"}]

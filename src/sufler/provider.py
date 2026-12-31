@@ -314,7 +314,12 @@ class Gate:
         if on_battery_cpu(provider.url, self._machine()):
             if provider.name not in self._held:
                 self._held.add(provider.name)
-                self._log_call(stage="embed", provider=provider.name, skipped="on battery")
+                self._log_call(
+                    stage="embed",
+                    provider=provider.name,
+                    model=provider.embed_model,
+                    skipped="on battery",
+                )
             return f"{provider.name} runs on this laptop's CPU, which is on battery"
         self._held.discard(provider.name)
         start = time.monotonic()
