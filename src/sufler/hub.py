@@ -351,7 +351,7 @@ class Hub:
     async def _store(self, meeting: Meeting, gate: Gate | None) -> dict[str, str]:
         folder = meeting.log.path.parent
         written = await writer.write(meeting, folder, gate)
-        writer.people(self.config.kb, list(meeting.voices.values()))
+        writer.people(self.config.kb, list(meeting.voices.values()), meeting.profile)
         # Written only now: a meeting made private leaves no trace, its title included.
         kind = meeting.header.get("kind", "meeting")
         chosen = {"kind": kind, "profile": meeting.profile}
@@ -383,7 +383,7 @@ class Hub:
             if path.is_file() and path.read_text(encoding="utf-8") == self.written[name]:
                 write_whole(path, text)
                 self.written[name] = text
-        writer.people(self.config.kb, [label])
+        writer.people(self.config.kb, [label], last.profile)
         if self.last_sound:
             await self.last_sound.label(voice, label)
         self._done_view()

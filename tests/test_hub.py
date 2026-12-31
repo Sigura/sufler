@@ -860,7 +860,7 @@ def test_the_desk_holds_the_newest_notes_of_a_large_pack(tmp_path: Path) -> None
     notes.mkdir(parents=True)
     for n in range(writer.DESK_NOTES + 2):
         path = notes / f"note-{n:02d}.md"
-        path.write_text(f"# Note {n}\n\nText.\n")
+        path.write_text(f"---\nscope: company\n---\n# Note {n}\n\nText.\n")
         os.utime(path, (1_700_000_000 + n, 1_700_000_000 + n))
     tiles = writer.brief(tmp_path, "Standup", "company")
     titles = [t["title"] for t in tiles if t["group"] == "prep"]
@@ -952,7 +952,9 @@ async def test_sto_a_person_file_lists_what_they_asked_and_decided_and_keeps_you
         folder = Path(done["folder"]).relative_to(config.kb).as_posix()
 
     boris = (people / "boris.md").read_text()
-    assert boris.startswith("# Boris\n\n" + writer.GENERATED + "\n## From meetings\n")
+    # Made after a company call, the file is in the company scope; with none it would be private.
+    head = "---\nscope: company\n---\n# Boris\n\n"
+    assert boris.startswith(head + writer.GENERATED + "\n## From meetings\n")
     assert f"### [Standup, {folder.split('/')[-1][:10]}](../{folder}/summary.md)" in boris
     assert "- decided: We ship on Friday. ([" in boris
     assert f"](../{folder}/transcript.md#L3))" in boris
@@ -961,19 +963,35 @@ async def test_sto_a_person_file_lists_what_they_asked_and_decided_and_keeps_you
 
     # Your lines around the generated part stay; only the part between the markers is rewritten.
     (people / "boris.md").write_text("Met at the offsite.\n\n" + boris + "\nPrefers mail.\n")
-    writer.people(config.kb, [])
+    writer.people(config.kb, [], "company")
     again = (people / "boris.md").read_text()
     assert again == "Met at the offsite.\n\n" + boris + "\nPrefers mail.\n"
     stored(config.kb, "2026-12-31-0900-review", "Review", ["Ship on Monday"], ["Check the flag"])
     (people / "anna.md").write_text("# Anna\n\nWritten by hand.\n")
-    writer.people(config.kb, [])
+    writer.people(config.kb, [], "company")
     anna = (people / "anna.md").read_text()
     assert anna.startswith("# Anna\n\nWritten by hand.\n\n<!--")
     assert "- decided: Ship on Monday (12:00:01)" in anna
     boris_now = (people / "boris.md").read_text()
-    assert boris_now.startswith("Met at the offsite.\n\n# Boris\n")
+    assert boris_now.startswith("Met at the offsite.\n\n" + head)
     assert boris_now.endswith(f"{writer.GENERATED_END}\n\nPrefers mail.\n")
     assert "- asked: Check the flag (12:00:02)" in boris_now
+
+
+def test_a_person_file_of_a_scope_takes_only_meetings_of_that_profile(tmp_path: Path) -> None:
+    stored(tmp_path, "2026-12-30-1000-standup", "Standup", ["Ship on Friday"], [])
+    stored(tmp_path, "2026-12-31-1000-round", "Round", ["Hire in March"], [])
+    round_md = tmp_path / "meetings/2026/12/2026-12-31-1000-round/meeting.md"
+    round_md.write_text(round_md.read_text().replace("profile: company", "profile: interview"))
+    writer.people(tmp_path, ["Anna"], "company")
+    anna = (tmp_path / "people/anna.md").read_text()
+    assert anna.startswith("---\nscope: company\n---\n# Anna\n")
+    assert "Ship on Friday" in anna and "Hire in March" not in anna
+    # A file you wrote with no scope is private, which only local models see: it takes them all.
+    (tmp_path / "people/anna.md").write_text("# Anna\n\nMine.\n")
+    writer.people(tmp_path, [], "company")
+    anna = (tmp_path / "people/anna.md").read_text()
+    assert "Ship on Friday" in anna and "Hire in March" in anna
 
 
 def add_tile(
@@ -1065,7 +1083,7 @@ def test_notes_of_the_pack_are_tiles_with_their_key_words(tmp_path: Path) -> Non
     notes = tmp_path / "notes" / "interview"
     notes.mkdir(parents=True)
     (notes / "ab-test.md").write_text(
-        "---\ntags: [ab-test, p-value]\naliases: [A/B test, сплит-тест]\n---\n"
+        "---\nscope: company\ntags: [ab-test, p-value]\naliases: [A/B test, сплит-тест]\n---\n"
         "# A/B tests\n\nSplit the users at random.\n"
     )
     tile = writer.brief(tmp_path, "Interview", "company")[0]
@@ -1464,7 +1482,7 @@ async def test_win_02_03_details_are_written_once_from_your_note(
 ) -> None:
     note = config.kb / "notes" / "sync" / "ab-test.md"
     note.parent.mkdir(parents=True)
-    note.write_text("# A/B tests\n\nPower 0.8 at alpha 0.05.\n")
+    note.write_text("---\nscope: company\n---\n# A/B tests\n\nPower 0.8 at alpha 0.05.\n")
     (tmp_path / "secret.md").write_text("not part of the knowledge base")
     add_tile(meeting, "ab", ["A/B test"], source="notes/sync/ab-test.md")
     add_tile(meeting, "p", ["A/B test", "p-value"], source="../secret.md")
@@ -1563,10 +1581,10 @@ async def test_win_07_14_an_interview_loads_its_type_and_can_change_it(
     )
     notes = config.kb / "notes" / "data-scientist"
     notes.mkdir(parents=True)
-    (notes / "ab.md").write_text("---\ntags: [A/B test]\n---\n# A/B tests\n")
+    (notes / "ab.md").write_text("---\nscope: company\ntags: [A/B test]\n---\n# A/B tests\n")
     (config.kb / "notes" / "backend").mkdir()
     (config.kb / "notes" / "backend" / "queues.md").write_text(
-        "---\ntags: [Kafka]\n---\n# Queues\n"
+        "---\nscope: company\ntags: [Kafka]\n---\n# Queues\n"
     )
     seen: list[list[dict[str, str]]] = []
 
@@ -1676,7 +1694,10 @@ async def test_a_note_is_matched_by_its_full_text_not_only_its_title(meeting: Me
     meeting.emit("pack", pack="growth", skills=[])
     note = meeting.config.kb / "notes" / "growth" / "experiments.md"
     note.parent.mkdir(parents=True)
-    note.write_text("# Experiments\n\nHow we learn.\n\n## Method\n\nSplit the users at random.\n")
+    note.write_text(
+        "---\nscope: company\n---\n# Experiments\n\nHow we learn.\n\n"
+        "## Method\n\nSplit the users at random.\n"
+    )
 
     def vectors(texts: list[str]) -> list[list[float]]:
         return [[1.0, 0.1] if "split" in t.lower() else [0.1, 1.0] for t in texts]

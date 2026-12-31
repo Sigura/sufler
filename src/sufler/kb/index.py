@@ -29,6 +29,9 @@ CYRILLIC = re.compile(r"[а-я]")
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 KEYS = ("tags", "aliases", "tags_auto")
 SKIPPED = ("packs",)
+# A file that names no scope is private: only a private call, run on local models, sees it, so a
+# note dropped in by hand never reaches an outside provider.
+UNSCOPED = "private"
 
 Embed = Callable[[list[str]], list[list[float]]]
 
@@ -83,6 +86,12 @@ class Report:
     removed: int
     unchanged: int
     model: str
+    unscoped: list[str]  # files that name no scope, so only private calls see them
+
+
+def in_scope(scope: str, profile: str) -> bool:
+    """Whether a file of `scope` is seen in a call of `profile`; with no profile, all are."""
+    return not profile or scope == profile or (not scope and profile == UNSCOPED)
 
 
 def _front(lines: list[str]) -> tuple[dict[str, str], int]:
@@ -279,8 +288,9 @@ def update(kb: Path, embed: Embed | None = None, model: str = "") -> Report:
     with db:
         for p in removed:
             _drop(db, p)
+    unscoped = [r[0] for r in db.execute("select path from files where scope = '' order by path")]
     db.close()
-    return Report(len(changed), len(removed), unchanged, model)
+    return Report(len(changed), len(removed), unchanged, model, unscoped)
 
 
 def _write(db: sqlite3.Connection, batch: list[_File], embed: Embed | None) -> None:
@@ -351,11 +361,11 @@ class Index:
 
     def _scope(self, scope: str, pack: str) -> tuple[str, list[str]]:
         """Scope first: hidden files, other scopes and other packs' notes are left out before
-        ranking. A file with no scope or no pack is in every one."""
+        ranking. A file with no scope is private; a file with no pack is in every pack."""
         where, args = ["files.hidden = 0"], []
         if scope:
-            where.append("files.scope in (?, '')")
-            args.append(scope)
+            where.append("files.scope in (?, ?)")
+            args += [scope, "" if scope == UNSCOPED else scope]
         if pack:
             where.append("files.pack in (?, '')")
             args.append(pack)
@@ -386,7 +396,7 @@ class Index:
             return []
         mask = self.shown.copy()
         if scope:
-            mask &= (self.scopes == scope) | (self.scopes == "")
+            mask &= (self.scopes == scope) | ((self.scopes == "") & (scope == UNSCOPED))
         if pack:
             mask &= (self.packs == pack) | (self.packs == "")
         scores = (self.matrix @ _unit([vector])[0])[mask]

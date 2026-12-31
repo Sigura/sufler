@@ -43,16 +43,14 @@ class OutOfScope(ValueError):
 
 @dataclass(frozen=True)
 class Scope:
-    """The profile and the pack a caller works in; empty means any. A file with no scope or no
-    pack of its own is in every one."""
+    """The profile and the pack a caller works in; empty means any. A file with no scope of its
+    own is private; one with no pack is in every pack."""
 
     profile: str = ""
     pack: str = ""
 
     def holds(self, scope: str, pack: str) -> bool:
-        return (not self.profile or scope in ("", self.profile)) and (
-            not self.pack or pack in ("", self.pack)
-        )
+        return index.in_scope(scope, self.profile) and (not self.pack or pack in ("", self.pack))
 
 
 @dataclass(frozen=True)
@@ -131,15 +129,15 @@ class KB:
 
     def add(self, path: str, text: str) -> None:
         """Writes one note whole. Refused out of scope: a path outside `notes/`, a note of another
-        pack, a note whose front matter names no scope or another one, or a file there that
-        belongs to another scope."""
+        pack, a note whose front matter names another scope (or none, outside a private one), or
+        a file there that belongs to another scope."""
         target = self._inside(path)
         rel = target.relative_to(self.root.resolve()).parts if target else ()
         if not target or len(rel) < 3 or rel[0] != "notes" or target.suffix != ".md":
             raise OutOfScope(f"{path}: notes are added as notes/<pack>/<name>.md")
         scope = index._front(text.splitlines())[0].get("scope", "")
         if (self.scope.pack and rel[1] != self.scope.pack) or (
-            self.scope.profile and scope != self.scope.profile
+            not index.in_scope(scope, self.scope.profile)
         ):
             raise OutOfScope(f"{path}: outside {self.scope}")
         if target.exists() and not self._docs(path):

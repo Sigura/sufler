@@ -60,7 +60,11 @@ def store(kb: Path) -> None:
         "## Rollback\n\nKeep the previous build for a fast revert.\n\n"
         "### Database\n\nMigrations go forward only.\n",
     )
-    write(kb, "notes/backend/budget.md", "# Budget\n\nThe money for servers.\n")
+    write(
+        kb,
+        "notes/backend/budget.md",
+        "---\nscope: company\n---\n# Budget\n\nThe money for servers.\n",
+    )
     write(kb, "notes/acme/letter.md", "---\nscope: personal\n---\n# Letter\n\nРелиз в пятницу.\n")
     meeting = "meetings/2026/12/2026-12-30-mobile-sync"
     write(kb, f"{meeting}/meeting.md", "# Mobile sync\n\n- profile: company\n- index: true\n")
@@ -324,7 +328,8 @@ def store_50_ranks(kb: Path) -> list[tuple[str, int | None, float, list[str]]]:
             hits = ix.search(lookup["query"], scope=lookup["scope"], pack=lookup["pack"])
             ms = (time.perf_counter() - start) * 1000
             found = [f"{h.path}:{h.line}" for h in hits]
-            assert all(scopes[h.path] in (lookup["scope"], "") for h in hits), lookup
+            assert all(index.in_scope(scopes[h.path], lookup["scope"]) for h in hits), lookup
+            assert all(scopes[h.path] for h in hits) or lookup["scope"] in ("", "private")
             rank = found.index(lookup["answer"]) + 1 if lookup["answer"] in found else None
             out.append((lookup["query"], rank, ms, found))
     finally:
@@ -360,6 +365,7 @@ def test_the_kb_module_imports_nothing_from_the_hub_or_the_meeting_code() -> Non
 def test_read_and_search_keep_to_the_scope_whoever_calls(tmp_path: Path) -> None:
     store(tmp_path)
     write(tmp_path, "notes/backend/old.md", "---\nindex: false\n---\n# Old\n\nRollback.\n")
+    write(tmp_path, "notes/backend/mine.md", "# Mine\n\nA rollback I wrote by hand.\n")
     index.update(tmp_path)
     company = KB(tmp_path, Scope("company", "backend"))
     assert {d.path for d in company.read("notes")} == {
@@ -368,8 +374,9 @@ def test_read_and_search_keep_to_the_scope_whoever_calls(tmp_path: Path) -> None
     }
     assert company.read("notes/acme/letter.md") == []
     assert company.read("notes/backend/old.md") == []
+    assert company.read("notes/backend/mine.md") == []
     assert company.read("../outside.md") == [] and company.read(".index/index.sqlite") == []
-    assert all(h.path != "notes/backend/old.md" for h in company.search("rollback"))
+    assert {h.path for h in company.search("rollback")} == {"notes/backend/deploys.md"}
     personal = KB(tmp_path, Scope("personal"))
     assert [h.path for h in personal.search("релиз")] == ["notes/acme/letter.md"]
     company.close()
@@ -429,7 +436,10 @@ def test_the_desk_holds_only_notes_of_the_scope(tmp_path: Path) -> None:
     write(tmp_path, "notes/standup/personal.md", "---\nscope: personal\n---\n# Personal\n")
     write(tmp_path, "notes/standup/hidden.md", "---\nindex: false\n---\n# Hidden\n")
     tiles = writer_module.brief(tmp_path, "Standup", "company")
-    assert sorted(t["title"] for t in tiles if t["group"] == "prep") == ["Mine", "Plain"]
+    assert sorted(t["title"] for t in tiles if t["group"] == "prep") == ["Mine"]
+    # A note that names no scope is private: only a private call has it on the desk.
+    tiles = writer_module.brief(tmp_path, "Standup", "private")
+    assert sorted(t["title"] for t in tiles if t["group"] == "prep") == ["Plain"]
 
 
 async def test_the_keepers_prompt_does_not_grow_with_the_notes(
@@ -439,7 +449,11 @@ async def test_the_keepers_prompt_does_not_grow_with_the_notes(
     for count in (writer_module.DESK_NOTES + 5, 10 * writer_module.DESK_NOTES):
         config = make_config(tmp_path / str(count))
         for n in range(count):
-            write(config.kb, f"notes/sync/note-{n:03d}.md", f"# Note {n}\n\nText {n}.\n")
+            write(
+                config.kb,
+                f"notes/sync/note-{n:03d}.md",
+                f"---\nscope: company\n---\n# Note {n}\n\nText {n}.\n",
+            )
         m = Meeting(EventLog(tmp_path / f"{count}.jsonl"), config, None, realtime=False)
         m.gate = Gate(config.profile("company"), lambda **f: None, script)
         m.emit("meeting", date="2026-12-30", profile="company", title="Sync", app="sound")
@@ -590,3 +604,26 @@ def test_on_battery_with_no_gpu_the_laptop_does_not_embed_the_index(
     assert cli._index(argparse.Namespace(rebuild=False), config) == 1
     assert "Run `sufler index` again on mains power" in capsys.readouterr().err
     assert not index.path_of(config.kb).exists()
+
+
+async def test_a_note_without_a_scope_stays_out_of_company_calls_and_is_listed(
+    meeting: Meeting, capsys: pytest.CaptureFixture[str]
+) -> None:
+    kb = meeting.config.kb
+    store(kb)
+    # Dropped in by hand, with no `scope:` line: a personal note in a company pack.
+    write(kb, "notes/backend/diary.md", "# Diary\n\nHow fast can I revert a bad build habit?\n")
+    index.update(kb, embed_counting([]), "e")
+    embedded_in_call(meeting)
+    meeting.emit("pack", pack="backend", skills=[])
+    await say(meeting, 1, "How fast can we revert a bad build?")
+    found = {r["path"] for e in lookups(meeting) for r in e["results"]}
+    assert "notes/backend/deploys.md" in found and "notes/backend/diary.md" not in found
+    assert "notes/backend/diary.md" not in {t["source"] for t in meeting.tiles.values()}
+    private = KB(kb, Scope("private", "backend"))
+    assert "notes/backend/diary.md" in {h.path for h in private.search("revert habit")}
+    private.close()
+    assert cli._index(argparse.Namespace(rebuild=False), meeting.config) == 0
+    out = capsys.readouterr().out
+    assert "1 files name no scope, so only private calls see them" in out
+    assert "  notes/backend/diary.md\n" in out

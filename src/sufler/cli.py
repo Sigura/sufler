@@ -160,6 +160,13 @@ def _index(args: argparse.Namespace, config: config_module.Config) -> int:
         f"{report.indexed} files indexed, {report.removed} removed, {report.unchanged} unchanged; "
         f"vectors: {report.model or 'none, full text only'}"
     )
+    if report.unscoped:
+        print(
+            f"{len(report.unscoped)} files name no scope, so only private calls see them; "
+            "add `scope: company` to the front matter of those a company call may use:"
+        )
+        for path in report.unscoped:
+            print(f"  {path}")
     return 0
 
 

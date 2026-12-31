@@ -99,19 +99,19 @@
   "query": "how long should an a/b test run",
   "scope": "interview",
   "pack": "data-scientist",
-  "answer": "notes/data-scientist/ml.md:6"
+  "answer": "notes/data-scientist/ml.md:7"
  },
  {
   "query": "what does a p-value mean",
   "scope": "interview",
   "pack": "data-scientist",
-  "answer": "notes/data-scientist/статистика.md:6"
+  "answer": "notes/data-scientist/статистика.md:7"
  },
  {
   "query": "поправка при множественных сравнениях",
   "scope": "interview",
   "pack": "data-scientist",
-  "answer": "notes/data-scientist/статистика.md:14"
+  "answer": "notes/data-scientist/статистика.md:15"
  },
  {
   "query": "when do I renew the car insurance",
