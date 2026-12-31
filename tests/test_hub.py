@@ -21,6 +21,7 @@ from websockets.typing import Origin
 
 from sufler import config as config_module
 from sufler import meeting as meeting_module
+from sufler import sound as sound_module
 from sufler import writer
 from sufler.config import Config, ConfigError, Profile, ProviderConfig, SpeechConfig
 from sufler.events import read_log
@@ -29,6 +30,7 @@ from sufler.kb import index
 from sufler.meeting import Meeting
 from sufler.provider import Gate, ProviderError
 from sufler.replay import replay, score
+from sufler.sound import Machine
 
 
 def free_port() -> int:
@@ -75,14 +77,23 @@ def recorder(device: str) -> list[str]:
     return [sys.executable, "-c", code]
 
 
+GPU_ON_MAINS = Machine(gpu=True, mains=True)
+
+
 class Rig:
     """A hub on a free port with a page connected, and a fake speech service behind it."""
 
     def __init__(
-        self, tmp_path: Path, config: Config, script: Script, languages: tuple[str, ...] = ("en",)
+        self,
+        tmp_path: Path,
+        config: Config,
+        script: Script,
+        languages: tuple[str, ...] = ("en",),
+        server: str = "",
+        machine: Machine = GPU_ON_MAINS,
     ) -> None:
         self.tmp, self.config, self.script = tmp_path, config, script
-        self.languages = languages
+        self.languages, self.server, self.machine = languages, server, machine
         self.port = free_port()
         self.messages: list[dict[str, Any]] = []
         self.speech = FakeSpeech()
@@ -92,9 +103,12 @@ class Rig:
         self.speech_server: Server = await serve(self.speech.handle, "127.0.0.1", 0)
         speech_port = next(iter(self.speech_server.sockets)).getsockname()[1]
         url = f"ws://127.0.0.1:{speech_port}"
-        config = replace(self.config, speech=SpeechConfig(url, languages=self.languages))
-        self.hub = Hub(config, state=self.tmp / "state", chat=self.script)
+        speech = SpeechConfig(url, languages=self.languages, server=self.server)
+        self.hub = Hub(
+            replace(self.config, speech=speech), state=self.tmp / "state", chat=self.script
+        )
         self.hub.recorder = recorder
+        self.hub.machine = lambda: self.machine
         ready = asyncio.Event()
         self.server = asyncio.create_task(self.hub.serve("127.0.0.1", self.port, ready))
         await ready.wait()
@@ -421,6 +435,87 @@ def test_the_speech_service_must_be_on_your_network(tmp_path: Path) -> None:
         config_module.load(path)
     path.write_text('[speech]\nurl = "ws://10.0.0.5:8790"\n')
     assert config_module.load(path).speech == SpeechConfig("ws://10.0.0.5:8790")
+    path.write_text('[speech]\nserver = "ws://speech.example.com:8790"\n')
+    with pytest.raises(ConfigError, match=r"server .* not a loopback or private"):
+        config_module.load(path)
+    path.write_text('[speech]\nserver = "ws://10.0.0.7:8790"\n')
+    assert config_module.load(path).speech == SpeechConfig("", server="ws://10.0.0.7:8790")
+
+
+def test_speech_runs_on_the_best_option_the_laptop_has() -> None:
+    both = SpeechConfig("ws://127.0.0.1:8790", server="ws://10.0.0.7:8790")
+    laptop = ("ws://127.0.0.1:8790",)
+    cases = {
+        Machine(gpu=True, mains=False): [("server GPU", both.server), ("laptop GPU", *laptop)],
+        Machine(gpu=False, mains=True): [("server GPU", both.server), ("laptop CPU", *laptop)],
+        Machine(gpu=False, mains=False): [("server GPU", both.server)],
+    }
+    for machine, expected in cases.items():
+        assert sound_module.options(both, machine) == expected
+    assert sound_module.options(replace(both, server=""), Machine(gpu=False, mains=False)) == []
+
+
+async def started_speech(port: int) -> tuple[FakeSpeech, Server]:
+    fake = FakeSpeech()
+    return fake, await serve(fake.handle, "127.0.0.1", port)
+
+
+async def test_a_call_moves_to_the_server_when_it_comes_and_keeps_both_voices_apart(
+    tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sound_module, "CHECK_S", 0.1)
+    port = free_port()
+    async with Rig(tmp_path, config, script, server=f"ws://127.0.0.1:{port}") as rig:
+        await rig.start(title="Sync")
+        assert rig.last_state()["speech"] == "laptop GPU"
+        assert not rig.last_state()["sound_trouble"]  # the server not answering is no trouble
+        await rig.say("The laptop hears Anna.", voice="v1")
+        server, listening = await started_speech(port)
+        try:
+            await asyncio.wait_for(server.connected.wait(), 2)
+            await asyncio.sleep(0.1)
+            assert rig.last_state()["speech"] == "server GPU"
+            assert {"type": "end"} in rig.speech.texts  # the laptop sent its last phrases
+            await server.say("others", "v1", "The server hears Boris.", 1)
+            await asyncio.sleep(0.05)
+            await rig.send(rig.page, type="label_voice", voice="v1/2", name="Boris")
+            await rig.send(rig.page, type="action", name="stop")
+            done = await rig.wait("done")
+        finally:
+            listening.close()
+            await listening.wait_closed()
+    transcript = (Path(done["folder"]) / "transcript.md").read_text()
+    assert "**Person 1**: The laptop hears Anna." in transcript
+    assert "**Boris**: The server hears Boris." in transcript
+    assert {"type": "label", "voice": "v1", "name": "Boris"} in server.texts
+
+
+async def test_on_battery_with_no_gpu_the_laptop_does_no_speech_work(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    battery = Machine(gpu=False, mains=False)
+    async with Rig(tmp_path, config, script, machine=battery) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        await asyncio.sleep(0.1)
+        assert rig.last_state()["speech"] == "keep"
+        await rig.send(rig.page, type="action", name="private")
+        await asyncio.sleep(sound_module.RETRY_S + 0.2)
+        assert rig.last_state()["speech"] == "off"  # a Private call keeps nothing
+        assert rig.speech.ws is None
+
+
+async def test_unplugged_on_the_laptop_cpu_the_call_stops_speech_work(
+    tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sound_module, "CHECK_S", 0.1)
+    async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=True)) as rig:
+        await rig.start(title="Sync")
+        assert rig.last_state()["speech"] == "laptop CPU"
+        rig.machine = Machine(gpu=False, mains=False)
+        await asyncio.sleep(0.3)
+        assert rig.last_state()["speech"] == "keep"
+        assert {"type": "end"} in rig.speech.texts
+        assert rig.hub.meeting and not rig.hub.meeting.ended  # the call goes on
 
 
 def stored(kb: Path, name: str, title: str, decisions: list[str], tasks: list[str]) -> None:

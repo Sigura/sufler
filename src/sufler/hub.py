@@ -9,6 +9,7 @@ import os
 import shutil
 import tempfile
 import time
+from collections.abc import Callable
 from datetime import datetime
 from http import HTTPStatus
 from importlib import resources
@@ -26,7 +27,7 @@ from .events import Event, EventLog, clock, read_log
 from .kb import write_whole
 from .meeting import Meeting
 from .provider import Chat, Embed, Gate, chat_once, embed_once
-from .sound import Sound, parec
+from .sound import Machine, Sound, parec, this_machine
 
 TICK_S = 0.5
 STATIC = {"/": ("index.html", "text/html"), "/page.js": ("page.js", "text/javascript")}
@@ -67,7 +68,9 @@ class Hub:
         self.no_speech = False
         self.sound: Sound | None = None
         self.recorder = parec
+        self.machine: Callable[[], Machine] = this_machine
         self.sound_trouble = ""
+        self.speech_option = ""
         # The meeting that just ended, its files as written and its speech session: voices are
         # labelled in the view after the meeting.
         self.last: Meeting | None = None
@@ -178,8 +181,20 @@ class Hub:
                 self.sound_trouble = text
                 self._announce()
 
+        def chosen(option: str) -> None:
+            self.speech_option = option
+            self._announce()
+
         self.sound = Sound(
-            speech, list(self.config.names), heard, trouble, lambda: meeting.paused, self.recorder
+            speech,
+            list(self.config.names),
+            heard,
+            trouble,
+            lambda: meeting.paused,
+            self.recorder,
+            self.machine,
+            lambda: meeting.profile == "private",
+            chosen,
         )
         self.sound.start()
 
@@ -208,7 +223,7 @@ class Hub:
         meeting = self.meeting
         if not meeting:
             return
-        sound, self.sound, self.sound_trouble = self.sound, None, ""
+        sound, self.sound, self.sound_trouble, self.speech_option = self.sound, None, "", ""
         if sound:
             await sound.stop()
         await meeting.finish(clock())
@@ -310,6 +325,7 @@ class Hub:
             "no_speech": bool(m and not m.paused and self.no_speech),
             "sound": self.config.speech is not None,
             "sound_trouble": self.sound_trouble,
+            "speech": self.speech_option if m else "",
         }
 
     def _broadcast(self, message: dict[str, Any]) -> None:

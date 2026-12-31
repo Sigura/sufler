@@ -77,7 +77,10 @@ function send(message: object): void {
 
 function warning(m: Message): string {
   const parts: string[] = [];
-  if (m.sound_trouble) parts.push(String(m.sound_trouble));
+  const why = String(m.sound_trouble || "No server and on battery.");
+  if (m.speech === "keep") parts.push(`${why} What is said now is not transcribed until a speech service is back.`);
+  else if (m.speech === "off") parts.push(`${why} Private call: what is said now is not transcribed.`);
+  else if (m.sound_trouble) parts.push(String(m.sound_trouble));
   if (m.no_speech === true) {
     parts.push("No speech heard for 20 s. Is the right microphone and output chosen in [speech]?");
   }
@@ -90,7 +93,9 @@ function showState(m: Message): void {
   const paused = m.paused === true;
   inMeeting = listening || paused;
   el("dot").className = listening ? "on" : paused ? "paused" : "";
-  el("status").textContent = listening ? "Listening" : paused ? "Paused" : "Not listening";
+  const option = m.speech === "keep" || m.speech === "off" ? "" : String(m.speech ?? "");
+  const state = listening ? "Listening" : paused ? "Paused" : "Not listening";
+  el("status").textContent = inMeeting && option ? `${state} · ${option}` : state;
   const packs = (m.packs ?? {}) as Record<string, string>;
   const type = m.kind === "interview" ? ` · ${packs[String(m.pack)] ?? String(m.pack)}` : "";
   el("meta").textContent = inMeeting ? `${String(m.title ?? "")} · ${String(m.profile ?? "")}${type}` : "";
