@@ -109,7 +109,8 @@ def flag(previous: Event | None, phrase: Event) -> str | None:
     """A possible boundary before this phrase. It never changes the outline by itself."""
     if CUES.search(phrase["text"]):
         return "cue"
-    if previous and elapsed(previous["t"], phrase["t"]) > SILENCE_S:
+    # The two streams' phrases can arrive a little out of order: a step back is not a silence.
+    if previous and SILENCE_S < elapsed(previous["t"], phrase["t"]) < 43200:
         return "silence"
     return None
 

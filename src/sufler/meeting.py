@@ -24,6 +24,7 @@ SIZES = ("word", "sticker", "card", "large")
 WORD, STICKER, CARD, LARGE = range(4)
 LIMITS = {LARGE: 2, CARD: 5}
 FADE_S = 120
+OUT_OF_ORDER_S = 60  # how far back a phrase of the other stream can come
 STORE_TILES = 8  # tiles from search hits on screen at once
 STORE_HITS = 3
 QUERY_PHRASES = 3  # the last phrases in a search query, after the section titles
@@ -762,7 +763,10 @@ class Meeting:
 
     def _search_due(self, t: str) -> bool:
         return not self._last_search or (
-            elapsed(self._last_search, t) >= self.config.settings.search_every_s
+            # A longer step back may be a call resumed the next day: a search is due then.
+            self.config.settings.search_every_s
+            <= elapsed(self._last_search, t)
+            < 86400 - OUT_OF_ORDER_S
         )
 
     def _query(self, last: int) -> str:
