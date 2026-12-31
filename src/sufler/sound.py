@@ -133,7 +133,9 @@ class Sound:
     """While a meeting from sound runs: records both streams and sends them while not paused to
     the best speech service it reaches, and hands each phrase that comes back to `on_phrase`.
     The choice is made again when a service goes, and every `check_s` while a better one
-    may come, so the call never stops because one option went away."""
+    may come, so the call never stops because one option went away. The laptop's CPU runs a
+    small model that transcribes worse: it is left out until `confirm_cpu`, and while it would
+    be the best option left `cpu_ask` is set."""
 
     def __init__(
         self,
@@ -151,8 +153,11 @@ class Sound:
             lambda start, phrases: None
         ),
         check_s: float = Settings.speech_check_s,
+        on_ask: Callable[[bool], None] = lambda ask: None,
     ) -> None:
-        self.check_s = check_s
+        self.check_s, self.on_ask = check_s, on_ask
+        self.cpu_ok = self.cpu_ask = False
+        self.wake = asyncio.Event()
         self.config, self.words = config, words
         self.on_phrase, self.on_trouble, self.paused = on_phrase, on_trouble, paused
         self.recorder, self.machine, self.private = recorder, machine, private
@@ -172,6 +177,21 @@ class Sound:
 
     def start(self) -> None:
         self.task = asyncio.create_task(self._run())
+
+    def _options(self) -> list[tuple[str, str]]:
+        found = options(self.config, self.machine())
+        return [(name, url) for name, url in found if name != LAPTOP_CPU or self.cpu_ok]
+
+    def _ask(self, ask: bool) -> None:
+        if ask != self.cpu_ask:
+            self.cpu_ask = ask
+            self.on_ask(ask)
+
+    def confirm_cpu(self) -> None:
+        """You accept the small model on the CPU for this call."""
+        self.cpu_ok = True
+        self._ask(False)
+        self.wake.set()
 
     def _choose(self, option: str) -> None:
         if option != self.option:
@@ -199,13 +219,20 @@ class Sound:
         ]
         try:
             while not self.ended.is_set() and not self.stopping:
-                found = options(self.config, self.machine())
+                found = self._options()
                 opened = await self._open(found)
                 if opened:
+                    self._ask(False)
                     await self._use(found, *opened)
                 else:
+                    cpu = any(
+                        name == LAPTOP_CPU for name, _ in options(self.config, self.machine())
+                    )
+                    self._ask(cpu and not self.cpu_ok)
                     self._choose(OFF if self.private() else KEEP)
-                    await asyncio.sleep(RETRY_S)
+                    self.wake.clear()
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(self.wake.wait(), RETRY_S)
         finally:
             for pump in pumps:
                 pump.cancel()
@@ -249,7 +276,7 @@ class Sound:
                 await asyncio.wait([listen], timeout=self.check_s)
                 if listen.done() or self.stopping:
                     continue
-                found = options(self.config, self.machine())
+                found = self._options()
                 allowed = [name for name, _ in found]
                 better = found[: allowed.index(option)] if option in allowed else found
                 opened = await self._open(better, quiet=True) if better else None
@@ -317,11 +344,12 @@ class Sound:
         return bool(self.kept and self.kept.spans())
 
     async def transcribe_kept(self) -> None:
-        """After the call: the kept spans go to the best service as soon as one answers."""
+        """After the call: the kept spans go to the best service as soon as one answers; the
+        laptop's CPU only when you confirmed it during the call."""
         if self.sending:
             await asyncio.gather(self.sending, return_exceptions=True)
         while self.has_kept():
-            for _, url in options(self.config, self.machine()):
+            for _, url in self._options():
                 if await self._send_kept(url):
                     return
             await asyncio.sleep(self.check_s)

@@ -81,6 +81,7 @@ function warning(m: Message): string {
   if (m.speech === "keep") parts.push(`${why} The sound is kept, encrypted, and transcribed when a speech service is back.`);
   else if (m.speech === "off") parts.push(`${why} Private call: what is said now is not transcribed or kept.`);
   else if (m.sound_trouble) parts.push(String(m.sound_trouble));
+  if (m.cpu_ask === true) parts.push("The laptop's CPU can transcribe with the small model, which transcribes worse.");
   const waiting = Number(m.waiting ?? 0);
   if (waiting) parts.push(`${waiting} ended call${waiting > 1 ? "s wait" : " waits"} for a speech service: the files are written once the kept sound has its text.`);
   if (m.no_speech === true) {
@@ -111,8 +112,9 @@ function showState(m: Message): void {
   showUndo();
   el("pause").textContent = paused ? "Resume" : "Pause";
   el("launch").hidden = inMeeting || m.sound !== true;
-  el("warn").textContent = warning(m);
-  el("warn").hidden = !el("warn").textContent;
+  el("warn-text").textContent = warning(m);
+  el("confirm_cpu").hidden = m.cpu_ask !== true;
+  el("warn").hidden = !el("warn-text").textContent;
   if (inMeeting) offer = null;
   showOffer();
 }
@@ -548,6 +550,7 @@ function start(): void {
 }
 
 for (const id of ACTIONS) el(id).addEventListener("click", () => send({ type: "action", name: id }));
+el("confirm_cpu").addEventListener("click", () => send({ type: "confirm_cpu" }));
 el("undo_dismiss").addEventListener("click", () => send({ type: "action", name: "undo_dismiss" }));
 el("start").addEventListener("click", start);
 el("sound").addEventListener("click", () => {

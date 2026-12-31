@@ -524,13 +524,62 @@ async def test_unplugged_on_the_laptop_cpu_the_call_stops_speech_work(
 ) -> None:
     config = replace(config, settings=Settings(speech_check_s=0.1))
     async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=True)) as rig:
-        await rig.start(title="Sync")
+        await rig.send(rig.page, type="start", title="Sync")
+        await rig.send(rig.page, type="confirm_cpu")
+        await asyncio.wait_for(rig.speech.connected.wait(), 2)
+        await asyncio.sleep(0.05)
         assert rig.last_state()["speech"] == "laptop CPU"
         rig.machine = Machine(gpu=False, mains=False)
         await asyncio.sleep(0.3)
         assert rig.last_state()["speech"] == "keep"
         assert {"type": "end"} in rig.speech.texts
         assert rig.hub.meeting and not rig.hub.meeting.ended  # the call goes on
+
+
+async def test_the_small_model_on_the_cpu_transcribes_only_once_you_confirm_it(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    config = replace(config, settings=Settings(speech_check_s=0.1))
+    port = free_port()
+    server = f"ws://127.0.0.1:{port}"
+    async with Rig(
+        tmp_path, config, script, server=server, machine=Machine(gpu=False, mains=True)
+    ) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        await asyncio.sleep(0.1)
+        assert rig.last_state()["speech"] == "keep" and rig.last_state()["cpu_ask"]
+        assert rig.speech.ws is None
+        assert len(await kept_spans(rig)) == 1
+        await rig.send(rig.page, type="confirm_cpu")
+        # Sooner than RETRY_S: the confirm wakes the wait for a service.
+        await asyncio.wait_for(rig.speech.connected.wait(), sound_module.RETRY_S / 2)
+        for _ in range(40):
+            if not await kept_spans(rig):
+                break
+        assert rig.last_state()["speech"] == "laptop CPU" and not rig.last_state()["cpu_ask"]
+        assert rig.speech.bytes[0] >= 32000  # the kept second went to the CPU
+        fake, listening = await started_speech(port)
+        try:
+            await asyncio.wait_for(fake.connected.wait(), 2)
+            await asyncio.sleep(0.1)
+            assert rig.last_state()["speech"] == "server GPU"  # the server still wins
+        finally:
+            listening.close()
+            await listening.wait_closed()
+
+
+async def test_a_private_call_asks_for_the_cpu_and_keeps_nothing_meanwhile(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=True)) as rig:
+        await rig.send(rig.page, type="start", title="Sync", profile="private")
+        await asyncio.sleep(0.1)
+        assert rig.last_state()["speech"] == "off" and rig.last_state()["cpu_ask"]
+        assert not await kept_spans(rig)
+        await rig.send(rig.page, type="confirm_cpu")
+        await asyncio.wait_for(rig.speech.connected.wait(), 1)
+        await asyncio.sleep(0.05)
+        assert rig.last_state()["speech"] == "laptop CPU"
 
 
 def test_kept_sound_is_encrypted_and_a_cut_last_record_is_skipped(tmp_path: Path) -> None:
@@ -566,6 +615,9 @@ async def test_sound_kept_on_battery_gets_its_text_when_mains_power_comes(
         assert len(await kept_spans(rig)) == 1
         rig.speech.last_words = ["The budget is approved."]
         rig.machine = Machine(gpu=False, mains=True)
+        await asyncio.sleep(0.3)
+        assert rig.last_state()["cpu_ask"] and rig.speech.ws is None
+        await rig.send(rig.page, type="confirm_cpu")
         await asyncio.wait_for(rig.speech.connected.wait(), 2)
         for _ in range(40):
             if not await kept_spans(rig):
@@ -589,7 +641,11 @@ async def test_a_call_stopped_with_kept_sound_writes_its_files_once_the_text_is_
     tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = replace(config, settings=Settings(speech_check_s=0.1))
-    async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=False)) as rig:
+    port = free_port()
+    server = f"ws://127.0.0.1:{port}"
+    async with Rig(
+        tmp_path, config, script, server=server, machine=Machine(gpu=False, mains=False)
+    ) as rig:
         await rig.send(rig.page, type="start", title="Sync")
         assert len(await kept_spans(rig)) == 1
         await rig.send(rig.page, type="action", name="stop")
@@ -598,12 +654,19 @@ async def test_a_call_stopped_with_kept_sound_writes_its_files_once_the_text_is_
         assert rig.hub.meeting is None  # another call can start
         folder = next((config.kb / "meetings").glob("*/*/*"))
         assert not (folder / "summary.md").exists()
-        rig.speech.last_words = ["Kept until the end."]
         rig.machine = Machine(gpu=False, mains=True)
-        for _ in range(60):
-            if (folder / "summary.md").exists() and not rig.hub.waiting:
-                break
-            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)
+        assert rig.speech.ws is None  # the CPU you did not confirm stays out after the call
+        fake, listening = await started_speech(port)
+        fake.last_words = ["Kept until the end."]
+        try:
+            for _ in range(60):
+                if (folder / "summary.md").exists() and not rig.hub.waiting:
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            listening.close()
+            await listening.wait_closed()
         assert "Kept until the end." in (folder / "transcript.md").read_text()
         assert rig.last_state()["waiting"] == 0
         assert not list((tmp_path / "kept").iterdir())

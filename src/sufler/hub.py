@@ -196,6 +196,9 @@ class Hub:
             self.speech_option = option
             self._announce()
 
+        def ask(cpu_ask: bool) -> None:
+            self._announce()
+
         def kept(start: datetime, phrases: list[tuple[dict[str, Any], datetime]]) -> None:
             self._kept_text(meeting, start, phrases)
 
@@ -212,6 +215,7 @@ class Hub:
             None if meeting.profile == "private" else self._kept(meeting),
             kept,
             self.config.settings.speech_check_s,
+            ask,
         )
         self.sound.start()
 
@@ -430,6 +434,7 @@ class Hub:
             "sound": self.config.speech is not None,
             "sound_trouble": self.sound_trouble,
             "speech": self.speech_option if m else "",
+            "cpu_ask": bool(m and self.sound and self.sound.cpu_ask),
             "waiting": len(self.waiting),
         }
 
@@ -471,6 +476,9 @@ class Hub:
                     str(msg.get("kind") or "meeting"),
                     str(msg.get("pack") or ""),
                 )
+        elif kind == "confirm_cpu" and m and self.sound:
+            self.sound.confirm_cpu()
+            self._announce()
         elif kind == "pack" and isinstance(msg.get("pack"), str):
             self.change_pack(msg["pack"])
         elif kind == "label_voice":

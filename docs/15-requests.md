@@ -112,7 +112,7 @@ A decision of 2026-12-31. The same code runs on both machines, each as a devbox 
 |---|---|
 | the server answers | the server's GPU |
 | no server, the laptop has a GPU | the laptop's GPU |
-| no GPU, on mains power | the laptop's CPU, with a smaller model |
+| no GPU, on mains power | the laptop's CPU, with a smaller model, once you confirm it for the call |
 | no GPU, on battery | nothing during the call: the sound is kept and transcribed when the server or mains power comes back |
 
 1. The order above, checked again when the server comes or goes, so a call never stops because one option went away. The top bar says which one is in use.
@@ -127,6 +127,8 @@ Step 2: built in src/sufler/sound.py (`Kept`) and hub.py (pull request #17, merg
 Step 3: built in src/sufler/provider.py and cli.py, not merged yet. On battery with no GPU, an embedding provider on this laptop (a loopback url) is skipped and the next listed one answers; the skip is logged once as a `call` with `skipped`. `sufler index` stops with a message rather than embed the index on the CPU, since a half-embedded index would keep files without vectors, and `sufler search` ranks by full text only. Speech follows the same rule since step 1. Chat calls to a model on this laptop are not held back: the rule names speech and embeddings only. The rule is your choice: `"cpu_work_on_battery": true` in `settings.json` of the knowledge base turns it off (docs/08-store.md, Layout). Not tested against a real server: that waits for the devbox change below.
 
 Step 4: built in src/sufler/cli.py, not merged yet. `sufler serve --role server` starts the speech service for the network, `--role laptop` the hub and the laptop's own speech service; the four `devbox serve` commands are in docs/09-architecture.md, Roles. devbox lets a service reach a named peer with `--peer` (devbox pull request #150), so the laptop reaches the server's ports 22000 and 8790 past the proxy. Checked on 2026-12-31 with both roles in one container over 127.0.0.1: a new file synced in 2 s each way, and a call moved from `keep` to `server GPU` within 10 s of the server coming up, its kept sound transcribed and deleted. The laptop's hub listens on 0.0.0.0 inside its service, and port 8765 is the service's, not Claude's container's. Not run on the two machines yet: the server is anton, the laptop sigura-ml; it waits for a devbox with `--peer`, the same `SUFLER_SPEECH_TOKEN` on both, and the knowledge base folder mounted on anton.
+
+Step 5: the small model on the CPU transcribes worse, so it starts only when you say so. Built in src/sufler/sound.py and hub.py, not merged yet. While the laptop's CPU would be the best option left, the call stays on `keep` (`off` in a Private call) and the top bar says the small model transcribes worse, with a Start button. Start sends the kept spans and the live sound to the CPU for the rest of that call; the server still takes over when it comes back. After the call, and in a call the hub recovered after a restart, the CPU you did not confirm stays out: kept sound waits for the server, or for a Start in the recovered call.
 
 ## 1. Capture: sound only
 
