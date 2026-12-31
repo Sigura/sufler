@@ -469,6 +469,40 @@ async def test_brief_tiles_come_from_the_agenda_and_the_series(
         await late.close()
 
 
+def test_a_tag_typed_in_the_title_goes_into_tags_of_meeting_md(meeting: Meeting) -> None:
+    meeting.emit("meeting", date="2026-12-31", profile="company", title="Second round #Acme")
+    text = writer.meeting_file(meeting)
+    assert text.startswith("# Second round\n\n")
+    assert "\n- tags: acme\n" in text
+
+
+def test_a_second_round_finds_the_first_by_its_tag(tmp_path: Path) -> None:
+    kb = tmp_path
+    stored(kb, "2026-12-20-1000-first-interview", "First interview", ["Offer a test task"], [])
+    stored(kb, "2026-12-21-1000-kickoff", "Kickoff", ["Start in January"], ["Send the CV"])
+    stored(kb, "2026-12-22-1000-second-round", "Second round", ["Not this company"], [])
+    stored(kb, "2026-12-23-1000-budget", "Budget", ["Only auto tags"], [])
+    meetings = kb / "meetings" / "2026" / "12"
+    tagged = {
+        "2026-12-20-1000-first-interview": "- tags: acme\n",
+        "2026-12-21-1000-kickoff": "- tags: Acme, beta\n",  # edited by hand later
+        "2026-12-23-1000-budget": "- tags:\n- tags_auto: acme\n",
+    }
+    for name, line in tagged.items():
+        path = meetings / name / "meeting.md"
+        path.write_text(path.read_text() + line)
+    tiles = writer.brief(kb, "Second round #acme", "company")
+    # The newest call of the series gives "last time"; the same title without the tag does not
+    # count, and neither does `tags_auto`.
+    assert [(t["group"], t["title"]) for t in tiles] == [
+        ("last", "Start in January"),
+        ("tasks", "Send the CV"),
+    ]
+    assert writer.brief(kb, "Second round #acme", "private") == []
+    # With no tag, the words of the title act as tags.
+    assert [t["title"] for t in writer.brief(kb, "Second round", "company")] == ["Not this company"]
+
+
 def test_the_desk_holds_the_newest_notes_of_a_large_pack(tmp_path: Path) -> None:
     notes = tmp_path / "notes" / "standup"
     notes.mkdir(parents=True)

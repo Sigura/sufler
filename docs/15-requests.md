@@ -102,6 +102,8 @@ A decision of 2026-12-31, in docs/13-preparation.md; read it first.
 
 Add scenario tests, including a second round that finds the first.
 
+State on 2026-12-31: built in src/sufler/writer.py, not merged yet. `meeting.md` gets the title without its tags and a `- tags:` line. A series is the stored meetings of the same profile whose tags share one with yours. On either side, a meeting with no tag uses the words of its title as tags.
+
 ## 1. Capture: sound only
 
 - Meeting text comes only from OS sound. The microphone is me; the monitor source (speakers or headphones) is everyone else.

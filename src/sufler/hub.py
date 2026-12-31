@@ -151,7 +151,7 @@ class Hub:
 
     def _preset(self, kind: str, pack: str, title: str) -> tuple[str, str]:
         if kind != "interview":
-            return "meeting", writer.slug(title)
+            return "meeting", writer.slug(writer.title_tags(title)[0])
         return kind, pack if pack in writer.packs(self.config.kb) else writer.DEFAULT_PACK
 
     def _start_sound(self) -> None:
