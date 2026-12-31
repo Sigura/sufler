@@ -213,6 +213,6 @@ State on 2026-12-31: built in src/sufler/writer.py, not merged yet. `meeting.md`
 - Embed a note's full text, not only its title and key words.
 - Split a piece when the voice changes.
 - Review TinyASR.
-- 5 real calls for milestone 1.
 - The coding view.
 - Which tool keeps the folder in sync between the laptop and the server.
+- 5 real calls for milestone 1.
