@@ -29,10 +29,22 @@ POINTS = 3
 DESK_NOTES = 30
 DEFAULT_PACK = "data-scientist"
 PACK_NAME = re.compile(r"^[\w-]+$")
+TAG = re.compile(r"(?<!\w)#(\w[\w-]*)")
 
 
 def slug(title: str) -> str:
     return re.sub(r"[^\w]+", "-", title.lower()).strip("-")[:40] or "meeting"
+
+
+def title_tags(title: str) -> tuple[str, list[str]]:
+    """A title as typed, `Second round #acme`: the title without its tags, and the tags."""
+    tags = list(dict.fromkeys(t.lower() for t in TAG.findall(title)))
+    return " ".join(TAG.sub(" ", title).split()), tags
+
+
+def _series_tags(title: str, tags: list[str]) -> set[str]:
+    """Your tags; with none, the words of the title act as tags."""
+    return set(tags) or set(re.findall(r"\w+", title.lower()))
 
 
 def _name(meeting: Meeting, p: Event) -> str:
@@ -63,10 +75,12 @@ def meeting_file(meeting: Meeting) -> str:
     h = meeting.header
     people = sorted({_name(meeting, p) for p in meeting.phrases.values() if p["name"]})
     languages = sorted({p["lang"] for p in meeting.phrases.values()})
+    title, tags = title_tags(str(h.get("title") or ""))
     return (
-        f"# {h.get('title') or 'Meeting'}\n\n"
+        f"# {title or 'Meeting'}\n\n"
         f"- date: {h.get('date', '')}\n"
         f"- profile: {h.get('profile', '')}\n"
+        f"- tags: {', '.join(tags)}\n"
         f"- people: {', '.join(people)}\n"
         f"- languages: {', '.join(languages)}\n"
         "- index: true\n"
@@ -200,14 +214,17 @@ def _note_tile(doc: Doc) -> dict[str, Any]:
     }
 
 
-def _header(folder: Path) -> tuple[str, str]:
-    """Title and profile of a stored meeting, from its `meeting.md`."""
+def _header(folder: Path) -> tuple[str, str, list[str]]:
+    """Title, profile and tags of a stored meeting, from its `meeting.md`. A tag left in the
+    heading counts as one; `tags_auto` is not read."""
+
+    def field(name: str) -> str:
+        return next((ln[len(name) :].strip() for ln in lines if ln.startswith(name)), "")
+
     lines = (folder / "meeting.md").read_text(encoding="utf-8").splitlines()
-    title = lines[0].removeprefix("# ").strip() if lines else ""
-    profile = next(
-        (ln[len("- profile:") :].strip() for ln in lines if ln.startswith("- profile:")), ""
-    )
-    return title, profile
+    title, inline = title_tags(lines[0].removeprefix("# ").strip() if lines else "")
+    tags = [t.strip().lstrip("#").lower() for t in field("- tags:").split(",")]
+    return title, field("- profile:"), [t for t in tags if t] or inline
 
 
 def _summary_lines(path: Path, part: str) -> list[tuple[str, str, str, str]]:
@@ -288,9 +305,17 @@ def remember(kb: Path, title: str, chosen: dict[str, str]) -> None:
 def brief(kb: Path, title: str, profile: str, pack: str = "") -> list[dict[str, Any]]:
     """The tiles before the call: the agenda and the notes of the pack, the decisions of the
     last meeting in its series and your tasks from all of them. The pack of a meeting is named
-    after the call. A series is the stored meetings with the same title and profile, so Company
-    and Personal never mix."""
+    after the call. A series is the stored meetings of the same profile, so Company and Personal
+    never mix, that share one of your tags (`Second round #acme`); with no tag, the words of the
+    title act as tags."""
+    title, tags = title_tags(title)
     pack = pack if PACK_NAME.match(pack) else slug(title)
+    mine = _series_tags(title, tags)
+
+    def in_series(folder: Path) -> bool:
+        theirs, their_profile, their_tags = _header(folder)
+        return their_profile == profile and bool(mine & _series_tags(theirs, their_tags))
+
     tiles: list[dict[str, Any]] = []
     agenda = kb / "packs" / pack / "agenda.md"
     if agenda.is_file():
@@ -304,7 +329,7 @@ def brief(kb: Path, title: str, profile: str, pack: str = "") -> list[dict[str, 
     tiles += [_note_tile(doc) for doc in sorted(notes, key=lambda d: d.path)]
     folders = [f.parent for f in (kb / "meetings").glob("*/*/*/summary.md")]
     series = sorted(
-        (f for f in folders if (f / "meeting.md").is_file() and _header(f) == (title, profile)),
+        (f for f in folders if (f / "meeting.md").is_file() and in_series(f)),
         key=lambda f: f.name,
         reverse=True,
     )

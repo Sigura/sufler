@@ -119,7 +119,8 @@ class Hub:
     ) -> None:
         """An interview loads the pack of its type, `Data Scientist` when none is chosen (win-07);
         a meeting loads the pack named after the call, when you made one."""
-        title = title or "Call"
+        untitled = not title.strip()
+        title = title.strip() or "Call"
         kind, pack = self._preset(kind, pack, title)
         now = datetime.now()
         if self.config.profile(profile).store:
@@ -127,13 +128,13 @@ class Hub:
             path = self.config.kb / "meetings" / f"{now:%Y}" / f"{now:%m}" / name / "events.jsonl"
         else:
             path = self.state / "private.jsonl"
-        header = {
+        header: dict[str, Any] = {
             "date": f"{now:%Y-%m-%d}",
             "profile": profile,
             "title": title,
             "app": "sound",
             "kind": kind,
-        }
+        } | ({"untitled": True} if untitled else {})
         self.done, self.last, self.written = None, None, {}
         self._broadcast({"type": "reset"})
         meeting = Meeting(EventLog(path), self.config, None)
@@ -151,7 +152,7 @@ class Hub:
 
     def _preset(self, kind: str, pack: str, title: str) -> tuple[str, str]:
         if kind != "interview":
-            return "meeting", writer.slug(title)
+            return "meeting", writer.slug(writer.title_tags(title)[0])
         return kind, pack if pack in writer.packs(self.config.kb) else writer.DEFAULT_PACK
 
     def _start_sound(self) -> None:
@@ -327,8 +328,11 @@ class Hub:
     async def _from_page(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         kind, m = msg.get("type"), self.meeting
         if kind == "brief" and not m:
-            title = str(msg.get("title") or "Call")[:200]
-            _, pack = self._preset(str(msg.get("kind")), str(msg.get("pack") or ""), title)
+            # An untitled call has no series yet: its title comes from the talk.
+            title = str(msg.get("title") or "")[:200]
+            _, pack = self._preset(
+                str(msg.get("kind")), str(msg.get("pack") or ""), title or "Call"
+            )
             brief = self._brief(title, str(msg.get("profile") or "company"), pack)
             await ws.send(json.dumps(brief, ensure_ascii=False))
         elif kind == "start" and not m and self.config.speech:

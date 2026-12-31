@@ -73,8 +73,18 @@ from the note first and keep its numbers, names and formulas exactly as written.
 - example: one short concrete example, at most 2 sentences; "" when none fits.
 - sources: the numbers of the listed documents you used, and nothing else.
 - Write in the language with the code "{read}"."""
+TITLE_PROMPT = """You get the compact forms of the sections of a meeting: title, lines and \
+exact facts. Name the meeting in at most {words} words, in the language of the talk, by what it \
+was about. Output the title only."""
+TITLE_FROM_TALK_WORDS = 6
 NOTE_CHARS = 6000
 SAID_PHRASES = 5
+
+ORDER_PROMPT = """You order the tiles gathered around one subject of a live meeting. You get \
+the subject, the titles of the open section, the last phrases, and the related tiles with their \
+ids. Return one JSON object and nothing else: {"order": ["id", "..."]}
+- "order" lists the ids of the related tiles, the one most useful next to the subject first.
+- Use only the ids you got."""
 
 
 def cosine(a: list[float], b: list[float]) -> float:
@@ -286,6 +296,27 @@ def details(reply: dict[str, Any], documents: list[dict[str, str]]) -> dict[str,
         "example": example.strip() if isinstance(example, str) else "",
         "sources": sources,
     }
+
+
+def order_material(tile: Event, context: str, said: list[Event], related: list[Event]) -> str:
+    return json.dumps(
+        {
+            "subject": {k: tile.get(k) for k in ("title", "line", "keys")},
+            "section": context,
+            "said": [{"name": p["name"], "text": p["text"]} for p in said[-SAID_PHRASES:]],
+            "related": [{k: t.get(k) for k in ("id", "title", "line")} for t in related],
+        },
+        ensure_ascii=False,
+    )
+
+
+def order(reply: dict[str, Any], related: list[str]) -> list[str]:
+    """The related tiles in the model's order; an id it made up is dropped, and one it left out
+    keeps its place after the ones it ordered."""
+    raw = reply.get("order")
+    picked = [i for i in (raw if isinstance(raw, list) else []) if i in related]
+    ordered = list(dict.fromkeys(picked))
+    return ordered + [i for i in related if i not in ordered]
 
 
 EXPLAIN_START = re.compile(r'"explain"\s*:\s*"')

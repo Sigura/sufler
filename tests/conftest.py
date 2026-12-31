@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import json
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,9 @@ class Script:
         self.down: set[str] = set()
         self.summary = "Line one\nLine two"
         self.piece = 8  # characters per piece of a streamed reply
+        self.order: list[str] = []
+        self.order_s = 0.0  # how long the order stage takes
+        self.title = "Release plan"
 
     def __call__(
         self,
@@ -59,6 +63,10 @@ class Script:
         elif system.startswith("You explain one subject"):
             self.calls.append((provider.name, "details"))
             reply = self.details.pop(0)(json.loads(material)) if self.details else {}
+        elif system.startswith("You order the tiles"):
+            self.calls.append((provider.name, "order"))
+            time.sleep(self.order_s)
+            reply = {"order": self.order}
         elif system.startswith("You get the phrases"):
             self.calls.append((provider.name, "compactor"))
             phrases = json.loads(material)
@@ -68,6 +76,9 @@ class Script:
                 "facts": [{"phrase": p["id"], "text": p["text"]} for p in phrases]
                 + [{"phrase": phrases[0]["id"], "text": "about 40"}],
             }
+        elif "Name the meeting" in system:
+            self.calls.append((provider.name, "title"))
+            return self.title, 3
         else:
             self.calls.append((provider.name, "summary"))
             return self.summary, 7

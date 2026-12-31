@@ -469,6 +469,66 @@ async def test_brief_tiles_come_from_the_agenda_and_the_series(
         await late.close()
 
 
+def test_a_tag_typed_in_the_title_goes_into_tags_of_meeting_md(meeting: Meeting) -> None:
+    meeting.emit("meeting", date="2026-12-31", profile="company", title="Second round #Acme")
+    text = writer.meeting_file(meeting)
+    assert text.startswith("# Second round\n\n")
+    assert "\n- tags: acme\n" in text
+
+
+def test_a_second_round_finds_the_first_by_its_tag(tmp_path: Path) -> None:
+    kb = tmp_path
+    stored(kb, "2026-12-20-1000-first-interview", "First interview", ["Offer a test task"], [])
+    stored(kb, "2026-12-21-1000-kickoff", "Kickoff", ["Start in January"], ["Send the CV"])
+    stored(kb, "2026-12-22-1000-second-round", "Second round", ["Not this company"], [])
+    stored(kb, "2026-12-23-1000-budget", "Budget", ["Only auto tags"], [])
+    meetings = kb / "meetings" / "2026" / "12"
+    tagged = {
+        "2026-12-20-1000-first-interview": "- tags: acme\n",
+        "2026-12-21-1000-kickoff": "- tags: Acme, beta\n",  # edited by hand later
+        "2026-12-23-1000-budget": "- tags:\n- tags_auto: acme\n",
+    }
+    for name, line in tagged.items():
+        path = meetings / name / "meeting.md"
+        path.write_text(path.read_text() + line)
+    tiles = writer.brief(kb, "Second round #acme", "company")
+    # The newest call of the series gives "last time"; the same title without the tag does not
+    # count, and neither does `tags_auto`.
+    assert [(t["group"], t["title"]) for t in tiles] == [
+        ("last", "Start in January"),
+        ("tasks", "Send the CV"),
+    ]
+    assert writer.brief(kb, "Second round #acme", "private") == []
+    # With no tag, the words of the title act as tags.
+    assert [t["title"] for t in writer.brief(kb, "Second round", "company")] == ["Not this company"]
+
+
+async def test_a_call_you_did_not_name_is_named_from_its_talk(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    script.title = '"Release #plan for Friday."'
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.send(rig.page, type="brief", title="", profile="company")
+        assert (await rig.wait("brief"))["tiles"] == []  # no series before it has a name
+        await rig.start(title="")
+        await rig.say("We ship the release on Friday.", "v2", 1)
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+        meeting_md = (Path(done["folder"]) / "meeting.md").read_text()
+        # The model's quotes and a tag it made up are dropped: only you tag a call.
+        assert meeting_md.startswith("# Release plan for Friday\n\n- date:")
+        assert "\n- tags: \n" in meeting_md
+    # A title you typed is never replaced.
+    (tmp_path / "typed").mkdir()
+    async with Rig(tmp_path / "typed", config, script) as rig:
+        await rig.start(title="Standup")
+        await rig.say("We ship the release on Friday.", "v2", 1)
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+        assert (Path(done["folder"]) / "meeting.md").read_text().startswith("# Standup\n")
+    assert [c for c in script.calls if c[1] == "title"] == [("local", "title")]
+
+
 def test_the_desk_holds_the_newest_notes_of_a_large_pack(tmp_path: Path) -> None:
     notes = tmp_path / "notes" / "standup"
     notes.mkdir(parents=True)
@@ -725,6 +785,27 @@ async def test_win_02_a_click_gathers_the_tile_with_its_related_ones(meeting: Me
     assert meeting.focused is None
 
 
+async def test_a_stronger_model_orders_the_gathered_tiles_and_sizes_never_wait(
+    meeting: Meeting, script: Script
+) -> None:
+    add_tile(meeting, "p", ["p-value"])
+    add_tile(meeting, "ab", ["A/B test", "p-value"])
+    add_tile(meeting, "n", ["sample size", "p-value"])
+    script.order, script.order_s = ["n", "made-up", "ab"], 0.0
+    meeting.focus("p", stamp(1))
+    assert sizes(meeting) == {"p": "card", "ab": "card", "n": "card"}
+    assert meeting._ordering
+    await meeting._ordering
+    orders = [e for e in read_log(meeting.log.path) if e["type"] == "order"]
+    assert [(e["tile"], e["related"]) for e in orders] == [("p", ["n", "ab"])]
+    # Past the wait the frame keeps the first order: the late reply is logged and not used.
+    script.order_s = meeting_module.ORDER_WAIT_S + 0.3
+    meeting.focus("ab", stamp(2))
+    await meeting._ordering
+    late = [e for e in read_log(meeting.log.path) if e["type"] == "order"][-1]
+    assert (late["tile"], late["related"], late["late"]) == ("ab", None, True)
+
+
 async def test_win_16_a_double_click_divides_a_tile_into_its_points(
     tmp_path: Path, config: Config, meeting: Meeting
 ) -> None:
@@ -819,6 +900,149 @@ async def test_a_dismissed_subject_does_not_come_back_from_the_keeper(
     meeting.dismiss("talk-1", stamp(2))
     await say(meeting, 5, "The sample size depends on seasonality.")
     assert [t["title"] for t in meeting.tiles.values()] == ["Seasonality"]
+
+
+def penalties(meeting: Meeting) -> list[tuple[str, bool]]:
+    return [
+        (e["tile"], bool(e.get("penalty")))
+        for e in read_log(meeting.log.path)
+        if e["type"] == "signal" and e["phrase"] is not None
+    ]
+
+
+async def test_a_dismiss_makes_its_siblings_need_one_more_signal(
+    tmp_path: Path, config: Config, meeting: Meeting
+) -> None:
+    add_tile(meeting, "p", ["p-value"], source="notes/stats.md")
+    add_tile(meeting, "ab", ["A/B test", "p-value"])  # a shared key word
+    add_tile(meeting, "var", ["variance"], source="notes/stats.md")  # the same document
+    add_tile(meeting, "far", ["holiday"])
+    meeting.dismiss("p", stamp(1))
+    dismiss = next(e for e in read_log(meeting.log.path) if e["type"] == "dismiss")
+    assert dismiss["siblings"] == ["ab", "var"] and "mute" not in dismiss
+    await say(meeting, 2, "We ran an A/B test on the variance and the holiday.")
+    assert sizes(meeting) == {"ab": "word", "var": "word", "far": "sticker"}
+    await say(meeting, 4, "The A/B test and the variance again.")
+    assert sizes(meeting) == {"ab": "sticker", "var": "sticker", "far": "sticker"}
+    assert penalties(meeting) == [
+        ("ab", True),
+        ("var", True),
+        ("far", False),
+        ("ab", False),
+        ("var", False),
+    ]
+    await meeting.finish()
+    again = await replay(
+        read_log(meeting.log.path), tmp_path / "again.jsonl", config, phrases_only=True
+    )
+    assert sizes(again) == sizes(meeting)
+
+
+def close_by_meaning(meeting: Meeting) -> None:
+    """A stand-in embedding model: rollout and canary texts are close, and not the same."""
+
+    def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
+        lower = text.lower()
+        if "rollout" in lower:
+            return [1.0, 0.1], 1
+        return ([1.0, 0.6] if "canary" in lower else [0.0, 1.0]), 1
+
+    profile = Profile("company", (replace(LOCAL, embed_model="e"),), True)
+    assert meeting.gate
+    meeting.gate = Gate(profile, lambda **f: meeting.emit("call", **f), meeting.gate._chat, embed)
+
+
+async def test_a_dismiss_spreads_to_tiles_close_in_meaning(meeting: Meeting) -> None:
+    close_by_meaning(meeting)
+    add_tile(meeting, "rollout", ["rollout"])
+    add_tile(meeting, "canary", ["canary"])
+    add_tile(meeting, "budget", ["budget"])
+    await say(meeting, 1, "Something to start with.")
+    meeting.dismiss("rollout", stamp(2))
+    dismiss = next(e for e in read_log(meeting.log.path) if e["type"] == "dismiss")
+    assert dismiss["siblings"] == ["canary"]
+
+
+async def test_the_second_dismiss_in_a_group_mutes_it(meeting: Meeting, script: Script) -> None:
+    add_tile(meeting, "a", ["release"], size="sticker")
+    add_tile(meeting, "b", ["release", "date"], size="sticker")
+    add_tile(meeting, "c", ["release", "rollback"], size="sticker")
+    add_tile(meeting, "d", ["date"], size="sticker")
+    add_tile(meeting, "far", ["budget"], size="sticker")
+    meeting.dismiss("a", stamp(1))
+    assert sizes(meeting) == {"b": "sticker", "c": "sticker", "d": "sticker", "far": "sticker"}
+    meeting.dismiss("b", stamp(2))
+    mute = [e.get("mute") for e in read_log(meeting.log.path) if e["type"] == "dismiss"]
+    assert mute == [None, ["a", "b"]]
+    # The group of both dismissed tiles shrinks to words and no longer grows from the talk.
+    assert sizes(meeting) == {"c": "word", "d": "word", "far": "sticker"}
+    await say(meeting, 10, "The release date and the rollback.")
+    await say(meeting, 20, "Again the release date and the rollback.")
+    assert sizes(meeting) == {"c": "word", "d": "word", "far": "sticker"}
+    # A click on a word brings its tile back; a muted sibling does not gather with it.
+    meeting.focus("d", stamp(21))
+    focus = [e for e in read_log(meeting.log.path) if e["type"] == "focus"][-1]
+    assert (focus["tile"], focus["related"]) == ("d", [])
+    assert sizes(meeting)["d"] == "card" and sizes(meeting)["c"] == "word"
+    meeting.focus(None, stamp(22))
+    # A question to you that names a muted subject brings that tile back.
+    script.keeper = [{"op": "append", "marks": [{"phrase": 3, "mark": "question_to_me"}]}]
+    await say(meeting, 30, "Artur, is the rollback ready?")
+    assert sizes(meeting)["c"] == "large"
+
+
+async def test_pin_or_gather_clears_the_penalty_of_a_sibling(meeting: Meeting) -> None:
+    add_tile(meeting, "p", ["p-value"], source="notes/stats.md")
+    add_tile(meeting, "ab", ["A/B test", "p-value"])
+    add_tile(meeting, "n", ["sample size"], source="notes/stats.md")
+    add_tile(meeting, "var", ["variance"], source="notes/stats.md")
+    meeting.dismiss("p", stamp(1))
+    meeting.pin("ab", stamp(2))
+    meeting.pin("ab", stamp(3))
+    meeting.focus("n", stamp(4))
+    meeting.focus(None, stamp(5))
+    await say(meeting, 6, "The p-value, the sample size and the variance.")
+    # `var`, a sibling neither pinned nor gathered, still pays its penalty.
+    assert penalties(meeting) == [("ab", False), ("n", False), ("var", True)]
+    assert sizes(meeting) == {"ab": "sticker", "n": "card", "var": "word"}
+
+
+async def test_one_undo_brings_back_the_last_dismissed_tile(
+    tmp_path: Path, config: Config, meeting: Meeting
+) -> None:
+    add_tile(meeting, "p", ["p-value"], size="card")
+    add_tile(meeting, "ab", ["A/B test", "p-value"])
+    add_tile(meeting, "far", ["budget"])
+    meeting.dismiss("far", stamp(1))
+    meeting.dismiss("p", stamp(2))
+    meeting.action("undo_dismiss", stamp(3))
+    meeting.action("undo_dismiss", stamp(4))  # one undo only: `far` stays away
+    assert sizes(meeting) == {"ab": "word", "p": "card"}
+    await say(meeting, 5, "We ran an A/B test.")
+    assert penalties(meeting) == [("ab", False)]
+    assert sizes(meeting)["ab"] == "sticker"
+    await meeting.finish()
+    again = await replay(
+        read_log(meeting.log.path), tmp_path / "again.jsonl", config, phrases_only=True
+    )
+    assert sizes(again) == sizes(meeting)
+
+
+async def test_a_tile_from_the_talk_that_says_the_same_as_a_note_merges_into_it(
+    meeting: Meeting, script: Script
+) -> None:
+    close_by_meaning(meeting)
+    add_tile(meeting, "rollout", ["rollout"])
+    talk = {"phrase": 1, "title": "Rollout plan", "keys": ["plan"], "size": "card"}
+    script.keeper = [{"op": "append", "tiles": [talk]}, {"op": "append", "tiles": [talk]}]
+    await say(meeting, 1, "What is the plan?")
+    assert set(sizes(meeting)) == {"rollout", "talk-1"}
+    await say(meeting, 5, "And the plan after that?")
+    removed = [e for e in read_log(meeting.log.path) if e["type"] == "tile" and e["op"] == "remove"]
+    assert [(e["id"], e["why"], e["into"]) for e in removed] == [("talk-1", "duplicate", "rollout")]
+    # The note stays, at the size of the tile merged into it, and the subject does not come back.
+    assert set(sizes(meeting)) == {"rollout"}
+    assert sizes(meeting)["rollout"] in ("card", "large")
 
 
 async def test_win_15_words_sit_beside_the_tile_closest_to_them(meeting: Meeting) -> None:

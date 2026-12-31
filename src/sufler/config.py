@@ -40,7 +40,8 @@ read = "en"
 [profiles.company]
 providers = []
 # A stage can name one of the profile's providers, and a model of it; that stage then calls only
-# it. Stages: keeper, details, compact, summary, answer. A stage not named here calls the list.
+# it. Stages: keeper, details, compact, summary, answer, order (of gathered tiles). A stage not
+# named here calls the list.
 # [profiles.company.stages]
 # keeper = { provider = "local" }
 # details = { provider = "deepseek", model = "deepseek-pro" }
@@ -82,7 +83,7 @@ class SpeechConfig:
     others: str = "@DEFAULT_MONITOR@"
 
 
-STAGES = ("keeper", "details", "compact", "summary", "answer")
+STAGES = ("keeper", "details", "compact", "summary", "answer", "order")
 
 
 @dataclass(frozen=True)

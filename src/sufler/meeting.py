@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -26,6 +27,20 @@ FADE_S = 120
 STORE_TILES = 8  # tiles from search hits on screen at once
 STORE_HITS = 3
 QUERY_PHRASES = 3  # the last phrases in a search query, after the section titles
+# A dismiss counts on the tile's siblings too: each needs DISMISS_PENALTY more signals to grow,
+# and the MUTE_AFTER-th dismiss in one group mutes it. Starting values, tuned after real use.
+DISMISS_PENALTY = 1
+MUTE_AFTER = 2
+# Tiles this close in meaning are siblings; this close, they say the same thing and merge.
+# Starting values, to be tuned on real calls.
+SIBLING_CLOSE = 0.8
+DUPLICATE_CLOSE = 0.92
+# A gather waits this long for the stronger model to order the related tiles.
+ORDER_WAIT_S = 0.3
+MADE_IN_CALL = ("talk", "store")
+# Tiles that are a part of a document: the same source makes them siblings. An agenda or a
+# summary is one file of many subjects.
+DOCUMENT_GROUPS = ("prep", "store")
 
 
 class Meeting:
@@ -62,6 +77,13 @@ class Meeting:
         self.tiles: dict[str, Event] = {}  # id -> the tile, with its size, `last` and `since`
         self.matched: dict[int, list[str]] = {}  # phrase id -> tiles it gave a signal
         self.dismissed: list[Event] = []  # tiles you dismissed, as they were: not useful
+        self._dismisses: list[Event] = []  # the dismiss events, one per tile in `dismissed`
+        self._can_undo = False
+        self._penalty: dict[str, int] = {}  # tile -> signals it still needs before it grows
+        self._mutes: list[list[str]] = []  # each muted group, as the dismissed tiles that make it
+        self._freed: set[str] = set()  # tiles a click, a pin or a question to you brought back
+        self.merged: list[Event] = []  # tiles merged into a near duplicate, as they were
+        self._ordering: asyncio.Task[None] | None = None
         self._tile_order = 0
         self._talk_count = 0
         self._store_count = 0
@@ -94,6 +116,8 @@ class Meeting:
         if kind == "meeting":
             self.header = e
             self.profile = e["profile"]
+        elif kind == "title":
+            self.header = self.header | {"title": e["title"]}
         elif kind == "pack":
             self.pack, self.skills = e["pack"], e["skills"]
         elif kind == "phrase":
@@ -101,12 +125,22 @@ class Meeting:
         elif kind == "mark":
             self.marks.append(e)
             # A question to you keeps its tile large past the next question.
+            # It also brings back a muted subject it names, penalty and all.
             if e["mark"] == "question_to_me":
                 for tile_id in self.matched.get(e["phrase"], []):
                     self._questioned.pop(tile_id, None)
+                    self._free(tile_id)
         elif kind == "action":
             if e["name"] == "pause":
                 self.paused = e["on"]
+            elif e["name"] == "undo_dismiss":
+                self.dismissed.pop()
+                last = self._dismisses.pop()
+                for tile_id in last["siblings"]:
+                    self._penalty.pop(tile_id, None)
+                if last.get("mute"):
+                    self._mutes.pop()
+                self._can_undo = False
             elif e["name"] == "private":
                 self.profile = "private"
             elif e["name"] in ("new_section", "undo_section"):
@@ -119,9 +153,19 @@ class Meeting:
             self._lookup_count += 1
         elif kind == "focus":
             self.focused = e["tile"]
+            if e["tile"]:
+                self._free(e["tile"])
+                for tile_id in e["related"]:
+                    self._penalty.pop(tile_id, None)
         elif kind == "dismiss":
             if e["tile"] in self.tiles:
                 self.dismissed.append(self.tiles[e["tile"]])
+                self._dismisses.append(e)
+                self._can_undo = True
+                for tile_id in e.get("siblings", []):
+                    self._penalty[tile_id] = DISMISS_PENALTY
+                if e.get("mute"):
+                    self._mutes.append(e["mute"])
         elif kind == "details":
             if e["tile"] in self.tiles:
                 self.tiles[e["tile"]]["details"] = {
@@ -130,7 +174,11 @@ class Meeting:
         elif kind == "pin":
             if e["tile"] in self.tiles:
                 self.tiles[e["tile"]]["pinned"] = e["on"]
+            if e["on"]:
+                self._free(e["tile"])
         elif kind == "signal":
+            if e.get("penalty"):
+                self._penalty[e["tile"]] = self._penalty.get(e["tile"], 1) - 1
             if e["phrase"] is not None:
                 self.matched.setdefault(e["phrase"], []).append(e["tile"])
                 if e["why"] in ("own", "others", "question"):
@@ -148,7 +196,9 @@ class Meeting:
         if e["op"] == "add" and e.get("group") == "store":
             self._store_count += 1
         if e["op"] == "remove":
-            self.tiles.pop(e["id"], None)
+            gone = self.tiles.pop(e["id"], None)
+            if gone and e.get("why") == "duplicate":
+                self.merged.append(gone)
             return
         if e["op"] == "add":
             tile = {k: v for k, v in e.items() if k not in ("t", "type", "op")}
@@ -175,8 +225,75 @@ class Meeting:
         shrinks one size, and that can push the next size over its own limit."""
         if self._size(tile_id) >= size or self.tiles[tile_id].get("pinned"):
             return
+        if self._muted(tile_id):
+            return
         self._resize(t, tile_id, size, why)
         self._limit(t)
+
+    def _free(self, tile_id: str) -> None:
+        self._freed.add(tile_id)
+        self._penalty.pop(tile_id, None)
+
+    def _signal(self, t: str | None, tile_id: str, **fields: Any) -> bool:
+        """A signal on a tile; False when it only paid the penalty of a dismissed sibling."""
+        paid = self._penalty.get(tile_id, 0) > 0
+        self.emit("signal", t=t, tile=tile_id, **fields, **({"penalty": True} if paid else {}))
+        return not paid
+
+    def _siblings(self, a: Event, b: Event) -> bool:
+        """Tiles with a shared key word, a close meaning or the same source document."""
+        if {k.lower() for k in a.get("keys") or []} & {k.lower() for k in b.get("keys") or []}:
+            return True
+        documents = a["group"] in DOCUMENT_GROUPS and b["group"] in DOCUMENT_GROUPS
+        if documents and a.get("source") and a.get("source") == b.get("source"):
+            return True
+        va, vb = self._tile_vectors.get(a["id"]), self._tile_vectors.get(b["id"])
+        return va is not None and vb is not None and keeper.cosine(va, vb) >= SIBLING_CLOSE
+
+    def _muted(self, tile_id: str) -> bool:
+        """In a muted group: a sibling of a dismissed tile that made it, and not brought back
+        since. A pinned or a gathered tile keeps its size."""
+        tile = self.tiles[tile_id]
+        if tile_id in self._freed or tile.get("pinned") or tile_id == self.focused:
+            return False
+        anchors = {i for group in self._mutes for i in group}
+        return any(self._siblings(d, tile) for d in self.dismissed if d["id"] in anchors)
+
+    def _settle(self, t: str | None, fresh: list[str]) -> None:
+        """Tiles that are new, or whose meaning just became known: a near duplicate merges, and
+        a tile of a muted group shrinks to a word."""
+        for tile_id in fresh:
+            if tile_id in self.tiles and tile_id in self._tile_vectors:
+                self._merge(t, tile_id)
+        self._shrink_muted(t, fresh)
+
+    def _shrink_muted(self, t: str | None, ids: list[str]) -> None:
+        for tile_id in ids:
+            if tile_id in self.tiles and self._size(tile_id) > WORD and self._muted(tile_id):
+                self._resize(t, tile_id, WORD, "muted")
+
+    def _merge(self, t: str | None, new: str) -> None:
+        """Two tiles that say nearly the same thing become one. The tile from your preparation
+        stays, else the older one; two prepared tiles both stay. The one that stays takes the
+        size of the other if it was larger."""
+        added = list(self.tiles)
+        for old in added:
+            if old == new or old not in self.tiles or old not in self._tile_vectors:
+                continue
+            if keeper.cosine(self._tile_vectors[new], self._tile_vectors[old]) < DUPLICATE_CLOSE:
+                continue
+            made = [i for i in (old, new) if self.tiles[i]["group"] in MADE_IN_CALL]
+            if not made:
+                continue
+            gone = max(made, key=added.index)
+            kept = new if gone == old else old
+            if self.tiles[gone].get("pinned") or gone == self.focused:
+                continue
+            size = self._size(gone)
+            self._remove(gone, t, why="duplicate", into=kept)
+            self._grow(t, kept, size, "duplicate")
+            if gone == new:
+                return
 
     def _limit(self, t: str | None) -> None:
         for level in (LARGE, CARD):
@@ -206,7 +323,8 @@ class Meeting:
             self._question_over(t, keep=set(found))
         for tile_id in found:
             why = "own" if me else "question" if strong else "others"
-            self.emit("signal", t=t, tile=tile_id, phrase=phrase["id"], why=why)
+            if not self._signal(t, tile_id, phrase=phrase["id"], why=why):
+                continue
             if strong:
                 self._grow(t, tile_id, LARGE, "last_question")
             else:
@@ -289,13 +407,42 @@ class Meeting:
         all of them; None lets go."""
         if tile_id is not None and tile_id not in self.tiles:
             return
-        related = self.related(tile_id) if tile_id else []
+        # A muted tile stays a word until you click it.
+        related = [i for i in self.related(tile_id) if not self._muted(i)] if tile_id else []
         self.emit("focus", t=t, tile=tile_id, related=related)
         for i in [tile_id, *related] if tile_id else []:
             self.emit("signal", t=t, tile=i, phrase=None, why="click", **self._lookup_of(i))
             self._grow(t, i, CARD)
         if tile_id:
             self._write_details(tile_id)
+        self._order_later(tile_id, related)
+
+    def _order_later(self, tile_id: str | None, related: list[str]) -> None:
+        if self._ordering:
+            self._ordering.cancel()
+        self._ordering = None
+        if tile_id and self.gate and len(related) > 1:
+            self._ordering = asyncio.create_task(self._order(tile_id, related))
+
+    async def _order(self, tile_id: str, related: list[str]) -> None:
+        """A stronger model orders the gathered tiles. Past ORDER_WAIT_S the frame keeps the
+        first order; tile sizes never wait for it."""
+        assert self.gate
+        said = [self.phrases[p] for p in sorted(self.phrases)[-keeper.SAID_PHRASES :]]
+        material = keeper.order_material(
+            self.tiles[tile_id], self._context(), said, [self.tiles[i] for i in related]
+        )
+        try:
+            reply = await asyncio.wait_for(
+                self.gate.chat("order", keeper.ORDER_PROMPT, material), ORDER_WAIT_S
+            )
+        except TimeoutError:
+            if not self.ended:
+                self.emit("order", tile=tile_id, related=None, late=True)
+            return
+        parsed = keeper.parse_json(reply) if reply else None
+        if parsed and self.focused == tile_id and not self.ended:
+            self.emit("order", tile=tile_id, related=keeper.order(parsed, related))
 
     def _write_details(self, tile_id: str) -> None:
         """Level 2 is written once per tile: gathered again, it shows what was written. A sub
@@ -381,21 +528,40 @@ class Meeting:
             self.emit("tile", t=t, op="add", **tile)
 
     def dismiss(self, tile_id: str, t: str | None = None) -> None:
-        """A tile from a wrong mark goes away, and the log keeps it as not useful."""
+        """A tile from a wrong mark goes away, and the log keeps it as not useful. Its siblings
+        need one more signal to grow; the second dismiss in a group mutes the group, and its
+        tiles shrink to words."""
         tile = self.tiles.get(tile_id)
         if not tile:
             return
         if self.focused == tile_id:
             self.focus(None, t)
+        siblings = [i for i, o in self.tiles.items() if i != tile_id and self._siblings(tile, o)]
+        group = [d["id"] for d in self.dismissed if self._siblings(d, tile)]
+        mute = [*group, tile_id] if len(group) + 1 >= MUTE_AFTER else []
         self.emit(
             "dismiss",
             t=t,
             tile=tile_id,
             title=tile["title"],
             useful=False,
+            siblings=siblings,
+            **({"mute": mute} if mute else {}),
             **self._lookup_of(tile_id),
         )
         self._remove(tile_id, t)
+        if mute:
+            self._shrink_muted(t, list(self.tiles))
+
+    def _undo_dismiss(self, t: str | None) -> None:
+        """One undo, for the last dismiss: the tile comes back as it was, and the penalty and
+        the mute that dismiss gave are taken back."""
+        if not self._can_undo:
+            return
+        tile = self.dismissed[-1]
+        self.emit("action", t=t, name="undo_dismiss", tile=tile["id"])
+        fields = {k: v for k, v in tile.items() if k not in ("last", "since")}
+        self.emit("tile", t=t, op="add", **fields | {"why": "undo"})
 
     def divide(self, tile_id: str, t: str | None = None) -> None:
         """A tile with points becomes one tile of the same kind per point, in its place."""
@@ -563,8 +729,9 @@ class Meeting:
             return
         shown = {tile.get("source") for tile in self.tiles.values()}
         hits = store.search(query, vector, limit=STORE_HITS)
-        # A file you dismissed stays away for the rest of the call; the next hit may come.
-        gone = {d.get("source") for d in self.dismissed if d.get("source")}
+        # A file you dismissed, or merged into another tile, stays away for the rest of the call;
+        # the next hit may come.
+        gone = {d.get("source") for d in [*self.dismissed, *self.merged] if d.get("source")}
         hit = next((h for h in hits if h.close >= keeper.CLOSE_ABOVE and h.path not in gone), None)
         tile_id = f"store-{self._store_count + 1}" if hit and hit.path not in shown else None
         lookup = f"lookup-{self._lookup_count + 1}"
@@ -603,6 +770,7 @@ class Meeting:
         loose = [i for i in found if i != self.focused and not self.tiles[i].get("pinned")]
         if len(found) > STORE_TILES and loose:
             self._remove(min(loose, key=lambda i: self.tiles[i]["since"]), t, why="store")
+        self._settle(t, [tile_id])
 
     def _lookup_of(self, tile_id: str) -> dict[str, str]:
         """What you did to a tile a search made names the search, for the lookup log."""
@@ -615,7 +783,9 @@ class Meeting:
         weak signal at most."""
         assert self.gate
         store = self._open_store()
+        fresh: list[str] = []
         for tile_id in [i for i in self.tiles if i not in self._tile_vectors]:
+            fresh.append(tile_id)
             tile = self.tiles[tile_id]
             # A note is embedded when it is indexed, never in the call.
             stored = (
@@ -633,6 +803,7 @@ class Meeting:
             self._tile_vectors[tile_id] = found
         if self.ended:
             return
+        self._settle(event["t"], fresh)
         me = event["speaker"] == "me"
         tied = self._tied(event["id"])
         for tile_id, tile_vector in list(self._tile_vectors.items()):
@@ -643,16 +814,17 @@ class Meeting:
             keyed = (event["id"], tile_id) in self._keyed
             if me and keyed:
                 continue
-            self.emit(
-                "signal",
-                t=event["t"],
-                tile=tile_id,
+            fields = {"boost": boost} if tile_id in tied else {}
+            counts = self._signal(
+                event["t"],
+                tile_id,
                 phrase=event["id"],
                 why="embedding",
                 close=round(close, 3),
-                **({"boost": boost} if tile_id in tied else {}),
+                **fields,
             )
-            self._grow(event["t"], tile_id, CARD if keyed and not me else STICKER)
+            if counts:
+                self._grow(event["t"], tile_id, CARD if keyed and not me else STICKER)
 
     async def _embedded_later(self, event: Event, shift: bool) -> None:
         # One at a time, in phrase order: each phrase is compared with the ones before it.
@@ -734,9 +906,10 @@ class Meeting:
 
     def _talk_tile(self, t: str | None, fields: dict[str, Any]) -> None:
         """A subject from the talk that no tile covers: same title or a shared key word. A
-        subject you dismissed counts as covered for the rest of the call."""
+        subject you dismissed, or merged into another tile, counts as covered for the rest of
+        the call."""
         keys = {k.lower() for k in fields["keys"]}
-        for tile in [*self.tiles.values(), *self.dismissed]:
+        for tile in [*self.tiles.values(), *self.dismissed, *self.merged]:
             theirs = {k.lower() for k in tile.get("keys") or []}
             if tile["title"].lower() == fields["title"].lower() or keys & theirs:
                 return
@@ -757,6 +930,7 @@ class Meeting:
         )
         self.emit("signal", t=t, tile=tile_id, phrase=fields["phrase"], why="talk")
         self._grow(t, tile_id, SIZES.index(fields["size"]))
+        self._settle(t, [tile_id])
 
     def _compact_closed(self, include_open: bool = False) -> None:
         if not self.gate:
@@ -790,6 +964,25 @@ class Meeting:
         finally:
             self._compacting.discard(section_id)
 
+    async def _name_from_talk(self, t: str | None) -> None:
+        """A call you did not name gets a title from its talk when it ends: no title is asked of
+        you. A title you typed is never replaced."""
+        compacts = [
+            {"title": s.title, "lines": s.lines, "facts": [f["text"] for f in s.facts]}
+            for s in self.outline.sections.values()
+            if s.opened and (s.lines or s.facts)
+        ]
+        if not self.header.get("untitled") or not self.gate or not compacts:
+            return
+        reply = await self.gate.chat(
+            "summary",
+            keeper.TITLE_PROMPT.format(words=keeper.TITLE_FROM_TALK_WORDS),
+            json.dumps(compacts, ensure_ascii=False),
+        )
+        words = (reply or "").replace("#", " ").strip().strip("\"'«».").split()
+        if words:
+            self.emit("title", t=t, title=" ".join(words[: keeper.TITLE_FROM_TALK_WORDS]))
+
     def action(self, name: str, t: str | None = None) -> None:
         last = max(self.phrases, default=0)
         if name == "pause":
@@ -805,6 +998,8 @@ class Meeting:
                 self.emit("action", t=t, name=name, section=current.id, title=current.title)
                 self.emit("outline", t=t, op="merge", id=current.id, into=previous.id)
                 self._question_over(t)
+        elif name == "undo_dismiss":
+            self._undo_dismiss(t)
 
     async def finish(self, t: str | None = None) -> None:
         if self.ended:
@@ -815,6 +1010,8 @@ class Meeting:
             await self._keeper_task
         if self.gate and self._pending:
             await self._keep(t)
+        if self._ordering:
+            await asyncio.gather(self._ordering, return_exceptions=True)
         # A tile removed while this waits cancels its call: that one is skipped, an error is not.
         for result in await asyncio.gather(*self._details, return_exceptions=True):
             if isinstance(result, Exception):
@@ -822,6 +1019,7 @@ class Meeting:
         self._compact_closed(include_open=True)
         while self._compacts:
             await asyncio.gather(*self._compacts)
+        await self._name_from_talk(t)
         if self.store:
             self.store.close()
             self.store = None
