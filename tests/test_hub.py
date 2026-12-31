@@ -500,6 +500,33 @@ async def test_a_meeting_from_sound_with_voices_you_name(tmp_path: Path, script:
     assert "**Person 1**: Artur, can you take the release?" in transcript
 
 
+async def test_a_stop_from_two_pages_ends_the_call_once_with_its_last_phrase(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        rig.speech.last_words = ["Said as you pressed stop."]
+        other = await rig.client(f"http://127.0.0.1:{rig.port}", "page")
+
+        async def read_other() -> None:
+            # A page that never reads holds up its own close.
+            async for _ in other:
+                pass
+
+        reading = asyncio.create_task(read_other())
+        await rig.start(title="Standup")
+        await rig.say("We ship on Friday.")
+        assert rig.hub.meeting
+        log = rig.hub.meeting.log.path
+        stop = json.dumps({"type": "action", "name": "stop"})
+        await asyncio.gather(rig.page.send(stop), other.send(stop))
+        done = await rig.wait("done")
+        await other.close()
+        await reading
+    assert [e["type"] for e in read_log(log)].count("end") == 1
+    transcript = Path(done["folder"], "transcript.md").read_text()
+    assert "Said as you pressed stop." in transcript
+
+
 async def test_the_speech_option_and_the_delay_of_each_phrase_are_logged(
     tmp_path: Path, config: Config, script: Script
 ) -> None:
