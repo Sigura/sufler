@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from sufler.config import Config, Profile, ProviderConfig
+from sufler.events import EventLog
+from sufler.meeting import Meeting
+from sufler.provider import Gate, ProviderError
+
+LOCAL = ProviderConfig("local", "http://127.0.0.1:8080/v1", "m", local=True)
+OUTSIDE = ProviderConfig("outside", "https://api.example.com", "m")
+
+
+class Script:
+    """Stands in for the providers: answers each stage from a script and records every call."""
+
+    def __init__(self) -> None:
+        self.keeper: list[dict[str, Any] | Callable[[dict[str, Any]], dict[str, Any]]] = []
+        self.details: list[Callable[[dict[str, Any]], dict[str, Any]]] = []
+        self.calls: list[tuple[str, str]] = []
+        self.down: set[str] = set()
+        self.summary = "Line one\nLine two"
+
+    def __call__(self, provider: ProviderConfig, system: str, material: str) -> tuple[str, int]:
+        if provider.name in self.down:
+            raise ProviderError(f"{provider.name} unreachable")
+        if system.startswith("You keep the outline"):
+            self.calls.append((provider.name, "keeper"))
+            step = self.keeper.pop(0) if self.keeper else {"op": "append"}
+            reply = step(json.loads(material)) if callable(step) else step
+        elif system.startswith("You explain one subject"):
+            self.calls.append((provider.name, "details"))
+            reply = self.details.pop(0)(json.loads(material)) if self.details else {}
+        elif system.startswith("You get the phrases"):
+            self.calls.append((provider.name, "compactor"))
+            phrases = json.loads(material)
+            # One true fact per phrase, and one with a rounded number that must be dropped.
+            reply = {
+                "lines": ["About the section.", "Second line.", "A third line too many."],
+                "facts": [{"phrase": p["id"], "text": p["text"]} for p in phrases]
+                + [{"phrase": phrases[0]["id"], "text": "about 40"}],
+            }
+        else:
+            self.calls.append((provider.name, "summary"))
+            return self.summary, 7
+        return json.dumps(reply), 5
+
+
+def make_config(tmp_path: Path, company: tuple[ProviderConfig, ...] = (LOCAL,)) -> Config:
+    return Config(
+        kb=tmp_path / "kb",
+        names=("Artur", "Артур"),
+        profiles={
+            "company": Profile("company", company, True),
+            "private": Profile("private", (LOCAL,), False),
+        },
+    )
+
+
+@pytest.fixture
+def script() -> Script:
+    return Script()
+
+
+@pytest.fixture
+def config(tmp_path: Path) -> Config:
+    return make_config(tmp_path)
+
+
+@pytest.fixture
+def meeting(tmp_path: Path, config: Config, script: Script) -> Meeting:
+    m = Meeting(EventLog(tmp_path / "events.jsonl"), config, None, realtime=False)
+    m.gate = Gate(config.profile("company"), lambda **f: m.emit("call", **f), script)
+    m.emit("meeting", date="2026-12-30", profile="company", title="Sync", app="sound")
+    return m
+
+
+def stamp(second: float) -> str:
+    return f"12:{int(second // 60):02d}:{second % 60:04.1f}"
+
+
+async def say(m: Meeting, second: float, text: str, name: str = "Anna") -> int:
+    speaker = "me" if name == "You" else "others"
+    await m.phrase(stamp(second), speaker=speaker, name=name, lang="en", text=text)
+    return max(m.phrases)
+
+
+def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> bool | None:
+    """Runs `async def` tests; the project has no pytest plugin for them."""
+    if not inspect.iscoroutinefunction(pyfuncitem.obj):
+        return None
+    names = pyfuncitem._fixtureinfo.argnames
+    asyncio.run(pyfuncitem.obj(**{name: pyfuncitem.funcargs[name] for name in names}))
+    return True

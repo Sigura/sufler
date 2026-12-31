@@ -1,0 +1,239 @@
+"""The service the hub streams a meeting's sound to.
+
+Protocol, over one WebSocket per meeting:
+- hub: {"hello": "hub", "token": "...", "languages": ["en", "ru"], "words": [...]}
+- hub: binary frames, the first byte the stream (0 = your microphone, 1 = the others), then
+  16 kHz mono signed 16-bit little-endian samples
+- service: {"type": "phrase", "stream": "me" | "others", "voice": "v2", "suggest": "Anna" | null,
+  "text": "...", "lang": "en", "start": 12.3, "end": 15.1}, seconds since the stream began
+- hub: {"type": "label", "voice": "v2", "name": "Anna"} keeps the label for later meetings;
+  {"type": "forget", "name": "Anna"} drops it
+- hub: {"type": "end"}; the service sends the phrases still being worked, then {"type": "ended"};
+  labels are still taken until the hub closes the socket
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hmac
+import json
+import os
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from websockets.asyncio.server import ServerConnection, serve
+from websockets.exceptions import ConnectionClosed
+
+from .engine import FRAME, RATE, Engine
+from .voices import Groups, Labels
+
+SPEECH_ABOVE = 0.5
+END_SILENCE_S = 0.6
+PRE_ROLL_S = 0.3
+MIN_PIECE_S = 0.3
+MAX_PIECE_S = 15.0
+# Shorter pieces give unreliable voice embeddings: they keep the voice heard last.
+EMBED_MIN_S = 1.0
+STREAMS = {0: "me", 1: "others"}
+TOKEN_ENV = "SUFLER_SPEECH_TOKEN"
+FRAME_BYTES = FRAME * 2
+
+
+@dataclass
+class Piece:
+    stream: str
+    pcm: bytes
+    start: float
+    end: float
+
+
+@dataclass
+class Cutter:
+    """Cuts one stream into speech pieces at the pauses."""
+
+    stream: str
+    chance: Callable[[bytes], float]
+    buffer: bytearray = field(default_factory=bytearray)
+    piece: bytearray = field(default_factory=bytearray)
+    pre: bytearray = field(default_factory=bytearray)
+    samples: int = 0
+    start: float = 0.0
+    silence: int = 0
+    voiced: int = 0
+
+    def feed(self, data: bytes) -> list[Piece]:
+        self.buffer += data
+        out: list[Piece] = []
+        while len(self.buffer) >= FRAME_BYTES:
+            frame = bytes(self.buffer[:FRAME_BYTES])
+            del self.buffer[:FRAME_BYTES]
+            self.samples += FRAME
+            speech = self.chance(frame) > SPEECH_ABOVE
+            if not self.piece:
+                self.pre += frame
+                del self.pre[: max(0, len(self.pre) - int(PRE_ROLL_S * RATE) * 2)]
+                if speech:
+                    self.piece, self.pre = bytearray(self.pre), bytearray()
+                    self.start = self.samples / RATE - len(self.piece) / 2 / RATE
+                    self.silence, self.voiced = 0, FRAME
+                continue
+            self.piece += frame
+            self.silence = 0 if speech else self.silence + FRAME
+            self.voiced += FRAME if speech else 0
+            too_long = len(self.piece) / 2 / RATE >= MAX_PIECE_S
+            if self.silence / RATE >= END_SILENCE_S or too_long:
+                piece = self.cut()
+                if piece:
+                    out.append(piece)
+        return out
+
+    def cut(self) -> Piece | None:
+        pcm, self.piece = bytes(self.piece), bytearray()
+        voiced, self.voiced = self.voiced, 0
+        # Pre-roll and the closing pause do not count: a cough is not a phrase.
+        if voiced / RATE < MIN_PIECE_S:
+            return None
+        return Piece(self.stream, pcm, round(self.start, 2), round(self.samples / RATE, 2))
+
+
+class Session:
+    """One meeting: pieces are worked in the order they were cut, one at a time."""
+
+    def __init__(self, engine: Engine, labels: Labels, languages: list[str], words: list[str]):
+        self.engine, self.labels = engine, labels
+        self.languages, self.words = languages or ["en"], words
+        self.cutters = {n: Cutter(name, engine.new_vad()) for n, name in STREAMS.items()}
+        self.groups = Groups()
+        self.queue: asyncio.Queue[Piece | None] = asyncio.Queue()
+
+    def feed(self, data: bytes) -> None:
+        cutter = self.cutters.get(data[0]) if data else None
+        if cutter:
+            for piece in cutter.feed(data[1:]):
+                self.queue.put_nowait(piece)
+
+    def close(self) -> None:
+        for cutter in self.cutters.values():
+            piece = cutter.cut()
+            if piece:
+                self.queue.put_nowait(piece)
+        self.queue.put_nowait(None)
+
+    async def work(self, send: Callable[[dict[str, Any]], Any]) -> None:
+        while (piece := await self.queue.get()) is not None:
+            phrase = await self.phrase(piece)
+            if phrase:
+                await send(phrase)
+
+    async def phrase(self, piece: Piece) -> dict[str, Any] | None:
+        text, lang = await asyncio.to_thread(
+            self.engine.transcribe, piece.pcm, self.languages, self.words
+        )
+        if not text:
+            return None
+        voice, suggest = "me", None
+        if piece.stream == "others":
+            if piece.end - piece.start >= EMBED_MIN_S or not self.groups.last:
+                vector = await asyncio.to_thread(self.engine.embed, piece.pcm)
+                voice = self.groups.assign(vector)
+            else:
+                voice = self.groups.last
+            suggest = self.labels.suggest(self.groups.means[voice][0])
+        return {
+            "type": "phrase",
+            "stream": piece.stream,
+            "voice": voice,
+            "suggest": suggest,
+            "text": text,
+            "lang": lang,
+            "start": piece.start,
+            "end": piece.end,
+        }
+
+    def label(self, voice: str, name: str) -> bool:
+        group = self.groups.means.get(voice)
+        if not group or not name:
+            return False
+        self.labels.give(name, *group)
+        return True
+
+
+class Service:
+    def __init__(self, engine: Engine, labels: Labels, token: str) -> None:
+        self.engine, self.labels, self.token = engine, labels, token
+
+    async def handle(self, ws: ServerConnection) -> None:
+        try:
+            hello = json.loads(await ws.recv())
+        except (ConnectionClosed, ValueError):
+            return
+        if not isinstance(hello, dict) or hello.get("hello") != "hub":
+            return
+        if self.token and not hmac.compare_digest(str(hello.get("token", "")), self.token):
+            await ws.close(4001, "wrong token")
+            return
+        session = Session(
+            self.engine,
+            self.labels,
+            [str(x) for x in hello.get("languages", [])],
+            [str(x) for x in hello.get("words", [])][:200],
+        )
+
+        async def send(message: dict[str, Any]) -> None:
+            await ws.send(json.dumps(message, ensure_ascii=False))
+
+        worker = asyncio.create_task(session.work(send))
+        try:
+            async for message in ws:
+                if isinstance(message, bytes):
+                    if not worker.done():
+                        session.feed(message)
+                    continue
+                msg = json.loads(message)
+                if msg.get("type") == "end" and not worker.done():
+                    # The meeting ended: the last pieces are still worked and sent. The voice
+                    # groups stay until the hub closes, for labels given after the meeting.
+                    session.close()
+                    await worker
+                    await send({"type": "ended"})
+                    continue
+                if msg.get("type") == "label":
+                    ok = session.label(str(msg.get("voice")), str(msg.get("name", "")).strip())
+                    await send({"type": "labelled", "voice": msg.get("voice"), "ok": ok})
+                elif msg.get("type") == "forget":
+                    ok = self.labels.forget(str(msg.get("name", "")))
+                    await send({"type": "forgotten", "name": msg.get("name"), "ok": ok})
+        except ConnectionClosed:
+            pass
+        # Gone without "end": nobody is left to receive what is queued.
+        worker.cancel()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="sufler-speech", description=__doc__.splitlines()[0])
+    parser.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to serve your network")
+    parser.add_argument("--port", type=int, default=8790)
+    parser.add_argument("--whisper", default="large-v3", help="faster-whisper model")
+    parser.add_argument("--device", default="cuda", help="cuda, cuda:1 or cpu")
+    data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "sufler-speech"
+    parser.add_argument("--data", type=Path, default=data, help="labels and model cache")
+    args = parser.parse_args()
+    token = os.environ.get(TOKEN_ENV, "")
+    if args.host not in ("127.0.0.1", "localhost") and not token:
+        parser.error(f"serving the network needs a token in {TOKEN_ENV}")
+    from .engine import Models
+
+    print("Loading the models...", flush=True)
+    service = Service(
+        Models(args.whisper, args.device, args.data), Labels(args.data / "labels.json"), token
+    )
+
+    async def run() -> None:
+        async with serve(service.handle, args.host, args.port, max_size=2**20):
+            print(f"sufler-speech listens on ws://{args.host}:{args.port}", flush=True)
+            await asyncio.Future()
+
+    asyncio.run(run())

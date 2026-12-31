@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import struct
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+
+from sufler_speech.engine import RATE
+from sufler_speech.server import Cutter, Service
+from sufler_speech.voices import Groups, Labels
+
+LOUD, QUIET = 1000, 0
+
+
+def tone(seconds: float, level: int) -> bytes:
+    """Samples whose first value tells the fake detector speech from silence, and whose second
+    names the voice for the fake embedder."""
+    return struct.pack("<h", level) * int(seconds * RATE)
+
+
+class Fake:
+    """Stands in for the models: speech is a loud frame, the voice is the sample value."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    def new_vad(self) -> Callable[[bytes], float]:
+        return lambda frame: 1.0 if struct.unpack_from("<h", frame)[0] else 0.0
+
+    def transcribe(self, pcm: bytes, languages: list[str], words: list[str]) -> tuple[str, str]:
+        level = struct.unpack_from("<h", pcm, len(pcm) // 2 // 2 * 2)[0]
+        return f"said at {level}", languages[0]
+
+    def embed(self, pcm: bytes) -> list[float]:
+        level = struct.unpack_from("<h", pcm, len(pcm) // 2 // 2 * 2)[0]
+        return [1.0, 0.0] if level < 2000 else [0.0, 1.0]
+
+
+def test_pieces_are_cut_at_pauses_with_their_times() -> None:
+    cutter = Cutter("others", Fake().new_vad())
+    pieces = cutter.feed(tone(1.0, QUIET) + tone(2.0, LOUD) + tone(1.0, QUIET))
+    assert len(pieces) == 1
+    piece = pieces[0]
+    assert 0.65 < piece.start < 0.8  # the pre-roll keeps the first syllable
+    assert abs(piece.end - 3.6) < 0.05  # cut after 0.6 s of silence
+    assert cutter.feed(tone(0.1, LOUD) + tone(1.0, QUIET)) == []  # too short to be speech
+
+
+def test_a_long_monologue_is_cut_every_15_seconds() -> None:
+    pieces = Cutter("others", Fake().new_vad()).feed(tone(31, LOUD))
+    assert [round(p.end - p.start) for p in pieces] == [15, 15]
+
+
+def test_voices_are_grouped_and_a_label_comes_back_as_a_suggestion(tmp_path: Path) -> None:
+    groups = Groups()
+    assert [groups.assign(v) for v in ([1, 0], [0.9, 0.1], [0, 1])] == ["v1", "v1", "v2"]
+    labels = Labels(tmp_path / "labels.json")
+    labels.give("Anna", *groups.means["v2"])
+    again = Labels(tmp_path / "labels.json")
+    assert again.suggest([0.1, 0.9]) == "Anna"
+    assert again.suggest([1, 0]) is None
+    assert (tmp_path / "labels.json").stat().st_mode & 0o777 == 0o600
+    assert again.forget("Anna") and Labels(tmp_path / "labels.json").items == {}
+
+
+async def _run(tmp_path: Path, token: str, frames: list[bytes], hello: dict[str, Any]) -> list[Any]:
+    service = Service(Fake(), Labels(tmp_path / "labels.json"), token)
+    got: list[Any] = []
+
+    async def until(kind: str, count: int) -> None:
+        async with asyncio.timeout(2):
+            while len([m for m in got if m["type"] == kind]) < count:
+                got.append(json.loads(await ws.recv()))
+
+    async with serve(service.handle, "127.0.0.1", 0) as server:
+        port = next(iter(server.sockets)).getsockname()[1]
+        async with connect(f"ws://127.0.0.1:{port}") as ws:
+            try:
+                await ws.send(json.dumps(hello))
+                for frame in frames:
+                    await ws.send(frame)
+                await until("phrase", len(frames))
+                await ws.send(json.dumps({"type": "label", "voice": "v1", "name": "Anna"}))
+                await until("labelled", 1)
+            except ConnectionClosed as exc:
+                got.append({"closed": exc.rcvd.code if exc.rcvd else None})
+    return got
+
+
+def test_the_service_sends_phrases_by_stream_and_voice(tmp_path: Path) -> None:
+    me = b"\x00" + tone(1.5, 500) + tone(1, QUIET)
+    anna = b"\x01" + tone(2, 1000) + tone(1, QUIET)
+    boris = b"\x01" + tone(2, 3000) + tone(1, QUIET)
+    hello = {"hello": "hub", "token": "t", "languages": ["ru", "en"]}
+    got = asyncio.run(_run(tmp_path, "t", [me, anna, boris], hello))
+    phrases = [
+        (m["stream"], m["voice"], m["text"], m["lang"]) for m in got if m["type"] == "phrase"
+    ]
+    assert phrases == [
+        ("me", "me", "said at 500", "ru"),
+        ("others", "v1", "said at 1000", "ru"),
+        ("others", "v2", "said at 3000", "ru"),
+    ]
+    assert got[-1] == {"type": "labelled", "voice": "v1", "ok": True}
+    assert "Anna" in Labels(tmp_path / "labels.json").items
+
+
+def test_a_wrong_token_gets_nothing(tmp_path: Path) -> None:
+    frames = [b"\x01" + tone(2, 1000) + tone(1, QUIET)]
+    got = asyncio.run(_run(tmp_path, "secret", frames, {"hello": "hub", "token": "nope"}))
+    assert got == [{"closed": 4001}]
+
+
+async def _end(tmp_path: Path, frames: list[bytes]) -> list[Any]:
+    service = Service(Fake(), Labels(tmp_path / "labels.json"), "")
+    got: list[Any] = []
+    async with serve(service.handle, "127.0.0.1", 0) as server:
+        port = next(iter(server.sockets)).getsockname()[1]
+        async with connect(f"ws://127.0.0.1:{port}") as ws:
+            await ws.send(json.dumps({"hello": "hub"}))
+            for frame in frames:
+                await ws.send(frame)
+            await ws.send(json.dumps({"type": "end"}))
+            async with asyncio.timeout(2):
+                while not got or got[-1]["type"] != "ended":
+                    got.append(json.loads(await ws.recv()))
+                # The voice groups stay for a label given in the view after the meeting.
+                await ws.send(json.dumps({"type": "label", "voice": "v1", "name": "Anna"}))
+                got.append(json.loads(await ws.recv()))
+    return got
+
+
+def test_end_sends_the_phrase_still_being_said(tmp_path: Path) -> None:
+    got = asyncio.run(_end(tmp_path, [b"\x01" + tone(2, 1000)]))
+    assert [m["type"] for m in got] == ["phrase", "ended", "labelled"]
+    assert got[0]["lang"] == "en"
+    assert got[-1] == {"type": "labelled", "voice": "v1", "ok": True}
+    assert "Anna" in Labels(tmp_path / "labels.json").items
+
+
+def test_end_after_a_pause_sends_no_phrase_twice(tmp_path: Path) -> None:
+    got = asyncio.run(_end(tmp_path, [b"\x01" + tone(2, 1000) + tone(2, QUIET)]))
+    assert [m["type"] for m in got] == ["phrase", "ended", "labelled"]

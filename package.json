@@ -1,0 +1,11 @@
+{
+  "name": "sufler",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p web"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1",
+    "typescript": "^5.6.0"
+  }
+}

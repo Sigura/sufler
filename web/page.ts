@@ -1,0 +1,530 @@
+// The bare page: a view of the hub's event log. Meeting text is untrusted, so it only ever
+// reaches the screen through textContent. During the call it shows no phrase of the talk
+// (win-17): the transcript appears only in the view after the meeting.
+
+interface Section { id: number; title: string; level: number; open: boolean; grey: boolean; t: string; phrases: number; lines: string[] }
+interface Tile { id: string; group: string; size: string; title: string; line: string; points: string[]; source: string }
+interface Said { id: number; t: string; speaker: string; name: string; voice: string | null; text: string }
+interface Talk { title: string; level: number; phrases: Said[] }
+interface Details { explain: string; example: string; sources: { path: string; title: string }[] }
+interface Message {
+  type: string;
+  t?: string;
+  [key: string]: unknown;
+}
+
+const ALERT_MS = 8000;
+const ACTIONS = ["pause", "new_section", "undo_section", "private", "stop"];
+const SIZES: Record<string, string> = { word: "r0", sticker: "r1", card: "r2", large: "r3" };
+const GROUPS: Record<string, string> = { agenda: "Agenda", last: "Last time", tasks: "Your task", prep: "Prepared", talk: "From the talk" };
+
+function el<T extends HTMLElement>(id: string): T {
+  const found = document.getElementById(id);
+  if (!found) throw new Error(`no #${id} in the page`);
+  return found as T;
+}
+
+function node(tag: string, className: string, text = ""): HTMLElement {
+  const made = document.createElement(tag);
+  made.className = className;
+  made.textContent = text;
+  return made;
+}
+
+const tiles = el<HTMLDivElement>("tiles");
+const outline = el<HTMLElement>("outline");
+const strip = el<HTMLDivElement>("strip");
+const expanded = new Set<number>();
+const talk = el<HTMLDivElement>("talk");
+const alertBar = el<HTMLDivElement>("alert");
+let socket: WebSocket | null = null;
+let offer: string | null = null;
+let alertTimer = 0;
+let presetPending = false;
+let inMeeting = false;
+// The tiles of the call: their nodes, their order and the size the talk gives them. While you
+// gather a tile the frame decides the sizes; letting go returns to the talk's sizes.
+const tileNodes = new Map<string, HTMLElement>();
+let order: string[] = [];
+const talkSize = new Map<string, string>();
+const changedAt = new Map<string, number>();
+let gathered: { tile: string; related: string[] } | null = null;
+// No tile changes size while the pointer is over the tiles: the layout waits until it leaves.
+let pointerOver = false;
+let layoutWaiting = false;
+const NEW_TILE_MS = 300;
+const DOUBLE_CLICK_MS = 250;
+let clickTimer = 0;
+let dividing: string | null = null;
+let dismissing: string | null = null;
+const pinned = new Set<string>();
+// Tiles that came while one is gathered wait behind a counter, so the frame keeps its place.
+let waiting: string[] = [];
+let hovered: string | null = null;
+// The hub places each tile at the size of a word beside the larger tile closest to it.
+let near: Record<string, { above: string[]; below: string[] }> = {};
+const wordHost = new Map<string, string>();
+
+function send(message: object): void {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+}
+
+function warning(m: Message): string {
+  const parts: string[] = [];
+  if (m.sound_trouble) parts.push(String(m.sound_trouble));
+  if (m.no_speech === true) {
+    parts.push("No speech heard for 20 s. Is the right microphone and output chosen in [speech]?");
+  }
+  if (m.sound !== true) parts.push("No speech service is set: add a [speech] section to the config.");
+  return parts.join(" ");
+}
+
+function showState(m: Message): void {
+  const listening = m.listening === true;
+  const paused = m.paused === true;
+  inMeeting = listening || paused;
+  el("dot").className = listening ? "on" : paused ? "paused" : "";
+  el("status").textContent = listening ? "Listening" : paused ? "Paused" : "Not listening";
+  const packs = (m.packs ?? {}) as Record<string, string>;
+  const type = m.kind === "interview" ? ` · ${packs[String(m.pack)] ?? String(m.pack)}` : "";
+  el("meta").textContent = inMeeting ? `${String(m.title ?? "")} · ${String(m.profile ?? "")}${type}` : "";
+  fillPacks(el<HTMLSelectElement>("pack"), packs, String(m.default_pack ?? ""));
+  const callPack = el<HTMLSelectElement>("callpack");
+  fillPacks(callPack, packs, String(m.pack ?? ""));
+  callPack.value = String(m.pack ?? "");
+  callPack.hidden = !inMeeting || m.kind !== "interview";
+  for (const id of ACTIONS) el(id).hidden = !inMeeting;
+  el("private").hidden = !inMeeting || m.profile === "private";
+  el("pause").textContent = paused ? "Resume" : "Pause";
+  el("launch").hidden = inMeeting || m.sound !== true;
+  el("warn").textContent = warning(m);
+  el("warn").hidden = !el("warn").textContent;
+  if (inMeeting) offer = null;
+  showOffer();
+}
+
+// The interview types; a choice you made stays while the list is refreshed.
+function fillPacks(select: HTMLSelectElement, packs: Record<string, string>, fallback: string): void {
+  const chosen = select.value || fallback;
+  select.replaceChildren(
+    ...Object.entries(packs).map(([value, title]) => {
+      const option = node("option", "", title) as HTMLOptionElement;
+      option.value = value;
+      return option;
+    }),
+  );
+  if (chosen in packs) select.value = chosen;
+}
+
+function preset(): { kind: string; pack: string; profile: string } {
+  return {
+    kind: el<HTMLSelectElement>("kind").value,
+    pack: el<HTMLSelectElement>("pack").value,
+    profile: el<HTMLSelectElement>("profile").value,
+  };
+}
+
+function showOffer(): void {
+  el("offer").classList.toggle("show", offer !== null);
+  if (offer !== null) el("offer-title").textContent = `${offer}: start listening to your microphone and speakers?`;
+}
+
+function askBrief(): void {
+  el("offer").classList.toggle("interview", el<HTMLSelectElement>("kind").value === "interview");
+  if (offer !== null) send({ type: "brief", title: offer, ...preset() });
+}
+
+function tileNode(t: Tile): HTMLElement {
+  const box = node("div", `tile g-${t.group} ${SIZES[t.size] ?? "r1"}`);
+  box.dataset.tile = t.id;
+  box.append(node("div", "kind", GROUPS[t.group] ?? t.group), node("div", "title", t.title));
+  if (t.line) box.append(node("div", "line", t.line));
+  if (t.points.length) {
+    const list = node("ul", "");
+    for (const point of t.points) list.append(node("li", "", point));
+    box.append(list);
+  }
+  if (t.source) box.append(node("div", "src", t.source));
+  return box;
+}
+
+function sized(id: string, size: string): HTMLElement | undefined {
+  const box = tileNodes.get(id);
+  if (!box) return undefined;
+  const cls = SIZES[size] ?? "r1";
+  if (!box.classList.contains(cls)) {
+    box.classList.remove(...Object.values(SIZES));
+    box.classList.add(cls);
+    changedAt.set(id, performance.now());
+  }
+  return box;
+}
+
+function showCount(): void {
+  const count = tiles.querySelector<HTMLElement>(".box .count");
+  if (count) count.textContent = waiting.length ? `${waiting.length} new` : "";
+}
+
+function layout(force = false): void {
+  if (pointerOver && !force) {
+    layoutWaiting = true;
+    return;
+  }
+  layoutWaiting = false;
+  if (!gathered) {
+    tiles.replaceChildren(...order.flatMap(withWords));
+    return;
+  }
+  const g = gathered;
+  const frame = node("div", "box");
+  const label = node("div", "label", "Gathered");
+  label.append(node("span", "count"));
+  frame.append(label);
+  frame.append(...[g.tile, ...g.related].flatMap((id) => sized(id, id === g.tile ? "large" : "card") ?? []));
+  const rest = order.filter((id) => id !== g.tile && !g.related.includes(id) && !waiting.includes(id));
+  const restSize = (id: string) => (pinned.has(id) ? talkSize.get(id) ?? "sticker" : "sticker");
+  tiles.replaceChildren(frame, ...rest.flatMap((id) => sized(id, restSize(id)) ?? []));
+  showCount();
+}
+
+function isWord(id: string): boolean {
+  return talkSize.get(id) === "word";
+}
+
+function withWords(id: string): HTMLElement[] {
+  const host = Object.keys(near).find((h) => [...near[h].above, ...near[h].below].includes(id));
+  if (isWord(id) && host && !isWord(host)) return [];
+  const box = sized(id, talkSize.get(id) ?? "sticker");
+  if (!box) return [];
+  if (wordHost.delete(id)) changedAt.set(id, performance.now());
+  const beside = near[id];
+  if (!beside || isWord(id)) return [box];
+  const row = (ids: string[]) => {
+    const words = node("div", "words");
+    for (const w of ids.filter(isWord)) {
+      const word = sized(w, "word");
+      if (!word) continue;
+      // A word that moved to another tile may have moved under the pointer.
+      if (wordHost.get(w) !== id) changedAt.set(w, performance.now());
+      wordHost.set(w, id);
+      words.append(word);
+    }
+    return words;
+  };
+  const group = node("div", "near");
+  group.append(row(beside.above), box, row(beside.below));
+  return [group];
+}
+
+function liveTile(t: Tile): HTMLElement {
+  const box = tileNode(t);
+  const acts = node("div", "acts");
+  const pin = node("button", "", "Pin");
+  pin.dataset.act = "pin";
+  pin.title = "Pin: keep this size (P)";
+  const dismiss = node("button", "", "×");
+  dismiss.dataset.act = "dismiss";
+  dismiss.title = "Dismiss: a wrong tile (Delete)";
+  acts.append(pin, dismiss);
+  box.prepend(acts);
+  return box;
+}
+
+function showTile(m: Message): void {
+  const id = String(m.id);
+  if (m.op === "add") {
+    const box = liveTile(m as unknown as Tile);
+    tileNodes.set(id, box);
+    if (gathered && dividing === null) waiting.push(id);
+    changedAt.set(id, performance.now());
+    const after = typeof m.after === "string" ? order.indexOf(m.after) : -1;
+    // A part of a divided tile takes the place of the tile it came from.
+    if (after >= 0) order.splice(after + 1, 0, id);
+    else order.push(id);
+  } else if (m.op === "remove") {
+    tileNodes.delete(id);
+    order = order.filter((o) => o !== id);
+    waiting = waiting.filter((o) => o !== id);
+    pinned.delete(id);
+  }
+  if (m.op !== "remove") talkSize.set(id, String(m.size));
+  // The parts of a tile you divided show at once; the tile goes last, after its parts came.
+  // A tile you dismissed goes at once too.
+  const yours = m.op === "remove" && (dividing === id || dismissing === id);
+  if (m.op === "add" && waiting.includes(id)) showCount();
+  else layout(yours);
+  if (yours) dividing = dismissing = null;
+}
+
+// The details grow in place inside the tile: nothing else in the frame moves.
+function showDetails(m: Message): void {
+  const box = tileNodes.get(String(m.tile));
+  if (!box) return;
+  const d = m as unknown as Details;
+  const part = node("div", "details");
+  part.append(node("p", "explain", d.explain));
+  if (d.example) part.append(node("p", "example", d.example));
+  for (const s of d.sources) part.append(node("div", "src", s.path));
+  box.querySelector(".details")?.remove();
+  box.append(part);
+}
+
+function showPin(m: Message): void {
+  const id = String(m.tile);
+  if (m.on === true) pinned.add(id);
+  else pinned.delete(id);
+  tileNodes.get(id)?.classList.toggle("pinned", m.on === true);
+}
+
+function showFocus(m: Message): void {
+  gathered = typeof m.tile === "string" ? { tile: m.tile, related: m.related as string[] } : null;
+  if (!gathered) waiting = [];
+  layout(true); // your own click never waits for the pointer to leave
+}
+
+function clickedTile(event: MouseEvent): string | null {
+  const box = (event.target as HTMLElement).closest<HTMLElement>(".tile");
+  const id = box?.dataset.tile;
+  if (!id || !inMeeting) return null;
+  // A tile that just appeared or changed size may have moved under the pointer.
+  return performance.now() - (changedAt.get(id) ?? 0) < NEW_TILE_MS ? null : id;
+}
+
+// The preset last used with this title is offered once, when you name the call; it is applied
+// only when you start (win-11).
+function offerPreset(last: Record<string, string> | null): boolean {
+  if (!presetPending) return false;
+  presetPending = false;
+  let changed = false;
+  for (const id of ["kind", "pack", "profile"]) {
+    const select = el<HTMLSelectElement>(id);
+    const value = last?.[id];
+    if (value && value !== select.value && [...select.options].some((o) => o.value === value)) {
+      select.value = value;
+      changed = true;
+    }
+  }
+  if (changed) askBrief();
+  return changed;
+}
+
+function showBrief(m: Message): void {
+  if (inMeeting) return; // during the call the tiles come from the log
+  if (offerPreset(m.preset as Record<string, string> | null)) return; // a new brief follows
+  const list = m.tiles as Tile[];
+  tiles.replaceChildren(...list.map(tileNode));
+  // The agenda of the pack opens its sections, unless you wrote your own.
+  const agenda = el<HTMLTextAreaElement>("agenda");
+  if (offer !== null && !agenda.value.trim()) {
+    agenda.value = list.filter((t) => t.group === "agenda").map((t) => t.title).join("\n");
+  }
+}
+
+function nameVoice(voice: string, suggest: string): void {
+  const label = window.prompt("Name for this voice", suggest)?.trim();
+  if (label) send({ type: "label_voice", voice, name: label });
+}
+
+function showTalk(sections: Talk[]): void {
+  talk.replaceChildren(
+    ...sections.map((s) => {
+      const part = node("div", "part");
+      const head = node("div", "divider", s.title);
+      head.style.paddingLeft = `${(s.level - 1) * 16 + 8}px`;
+      part.append(head);
+      for (const p of s.phrases) {
+        const row = node("div", p.speaker === "me" ? "phrase me" : "phrase");
+        const name = node("span", "name", p.name);
+        if (p.voice) {
+          // Voices are labelled here, after the meeting: the label goes to all its phrases.
+          const voice = p.voice;
+          row.dataset.voice = voice;
+          name.classList.add("voice");
+          name.title = "Click to name this voice";
+          name.addEventListener("click", () => nameVoice(voice, name.textContent?.replace(/\?$/, "") ?? ""));
+        }
+        row.append(node("span", "time", p.t), name, node("span", "text", p.text));
+        part.append(row);
+      }
+      return part;
+    }),
+  );
+}
+
+function showVoice(m: Message): void {
+  for (const name of talk.querySelectorAll<HTMLElement>(`[data-voice="${CSS.escape(String(m.voice))}"] .name`)) {
+    name.textContent = String(m.name);
+  }
+}
+
+function showAlert(m: Message): void {
+  alertBar.textContent = `${String(m.name)}: ${String(m.text)}`;
+  alertBar.classList.remove("show");
+  void alertBar.offsetWidth; // restarts the flash when alerts follow each other
+  alertBar.classList.add("show");
+  window.clearTimeout(alertTimer);
+  alertTimer = window.setTimeout(() => alertBar.classList.remove("show"), ALERT_MS);
+}
+
+// The left column is the history: top-level sections the talk has left, each with its compact
+// lines; a click shows its subsections. The open section and its subsections are a strip of
+// titles above the tiles, followed by the agenda items nobody has talked about yet.
+function showOutline(sections: Section[]): void {
+  const tops: { top: Section; subs: Section[] }[] = [];
+  for (const s of sections) {
+    if (s.level === 1 || !tops.length) tops.push({ top: s, subs: [] });
+    else tops[tops.length - 1].subs.push(s);
+  }
+  const current = tops.find((g) => g.top.open || g.subs.some((s) => s.open));
+  const history = tops
+    // A section that lost all its phrases to the next one, as "Opening" often does, is no history.
+    .filter((g) => g !== current && !g.top.grey && [g.top, ...g.subs].some((s) => s.phrases > 0))
+    .sort((a, b) => a.top.t.localeCompare(b.top.t));
+  outline.replaceChildren(
+    ...history.map((g) => {
+      const row = node("div", "section");
+      row.append(node("div", "title", g.top.title));
+      for (const line of g.top.lines) row.append(node("div", "lines", line));
+      if (g.subs.length && expanded.has(g.top.id)) {
+        for (const s of g.subs) {
+          const sub = node("div", "sub", s.title);
+          sub.style.paddingLeft = `${(s.level - 1) * 14}px`;
+          row.append(sub);
+          for (const line of s.lines) row.append(node("div", "lines", line));
+        }
+      }
+      if (g.subs.length) {
+        row.classList.add("more");
+        row.addEventListener("click", () => {
+          if (!expanded.delete(g.top.id)) expanded.add(g.top.id);
+          showOutline(sections);
+        });
+      }
+      return row;
+    }),
+  );
+  if (history.length) outline.scrollTop = outline.scrollHeight;
+  const parts: HTMLElement[] = [];
+  if (current) {
+    for (const s of [current.top, ...current.subs]) {
+      if (parts.length) parts.push(node("span", "sep", s.level > 1 ? "›" : "·"));
+      parts.push(node("span", s.open ? "open" : "", s.title));
+    }
+  }
+  for (const g of tops.filter((g) => g !== current && g.top.grey)) parts.push(node("span", "later", g.top.title));
+  strip.replaceChildren(...parts);
+}
+
+function showDone(m: Message): void {
+  el("done").classList.add("show");
+  el("done-title").textContent = m.folder
+    ? `Meeting ended. Files are in ${String(m.folder)}`
+    : "Private meeting ended. Nothing was stored.";
+  el("done-text").textContent = String(m.summary ?? "");
+  showTalk((m.sections as Talk[] | undefined) ?? []);
+  el("talk-title").hidden = !talk.childElementCount;
+  tiles.replaceChildren();
+  outline.replaceChildren();
+}
+
+function receive(m: Message): void {
+  switch (m.type) {
+    case "state": showState(m); break;
+    case "reset":
+      tiles.replaceChildren();
+      strip.replaceChildren();
+      expanded.clear();
+      tileNodes.clear();
+      order = [];
+      talkSize.clear();
+      gathered = null;
+      pinned.clear();
+      waiting = [];
+      near = {};
+      wordHost.clear();
+      outline.replaceChildren();
+      talk.replaceChildren();
+      el("done").classList.remove("show");
+      break;
+    case "brief": showBrief(m); break;
+    case "tile": showTile(m); break;
+    case "focus": showFocus(m); break;
+    case "details": showDetails(m); break;
+    case "divide": dividing = String(m.tile); break;
+    case "pin": showPin(m); break;
+    case "words_view":
+      near = m.near as typeof near;
+      layout();
+      break;
+    case "dismiss": dismissing = String(m.tile); break;
+    case "voice": showVoice(m); break;
+    case "alert": showAlert(m); break;
+    case "outline_view": showOutline(m.sections as Section[]); break;
+    case "done": showDone(m); break;
+  }
+}
+
+function connect(): void {
+  socket = new WebSocket(`ws://${location.host}`);
+  socket.onopen = () => send({ hello: "page" });
+  socket.onmessage = (event) => receive(JSON.parse(String(event.data)) as Message);
+  socket.onclose = () => {
+    el("status").textContent = "Hub not reachable";
+    el("dot").className = "";
+    window.setTimeout(connect, 1000);
+  };
+}
+
+function start(): void {
+  if (offer === null) return;
+  send({ type: "start", title: offer, agenda: el<HTMLTextAreaElement>("agenda").value, ...preset() });
+}
+
+for (const id of ACTIONS) el(id).addEventListener("click", () => send({ type: "action", name: id }));
+el("start").addEventListener("click", start);
+el("sound").addEventListener("click", () => {
+  offer = el<HTMLInputElement>("title").value.trim() || "Call";
+  presetPending = true;
+  showOffer();
+  askBrief();
+});
+for (const id of ["profile", "kind", "pack"]) el(id).addEventListener("change", askBrief);
+el("callpack").addEventListener("change", () => send({ type: "pack", pack: el<HTMLSelectElement>("callpack").value }));
+tiles.addEventListener("pointerenter", () => { pointerOver = true; });
+tiles.addEventListener("pointerover", (event) => {
+  hovered = (event.target as HTMLElement).closest<HTMLElement>(".tile")?.dataset.tile ?? null;
+});
+tiles.addEventListener("pointerleave", () => {
+  pointerOver = false;
+  hovered = null;
+  if (layoutWaiting) layout();
+});
+tiles.addEventListener("click", (event) => {
+  const id = clickedTile(event);
+  if (!id) return;
+  const act = (event.target as HTMLElement).closest<HTMLElement>("button[data-act]")?.dataset.act;
+  if (act) {
+    send({ type: act, tile: id });
+    return;
+  }
+  window.clearTimeout(clickTimer);
+  // A double click divides; the first click of it must not gather.
+  clickTimer = window.setTimeout(() => {
+    send({ type: "focus", tile: gathered?.tile === id ? null : id });
+  }, DOUBLE_CLICK_MS);
+});
+tiles.addEventListener("dblclick", (event) => {
+  window.clearTimeout(clickTimer);
+  const id = clickedTile(event);
+  if (id) send({ type: "divide", tile: id });
+});
+document.addEventListener("keydown", (event) => {
+  const typing = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement;
+  if (event.key === "Enter" && offer !== null && !typing) start();
+  if (event.key === "Escape" && gathered) send({ type: "focus", tile: null });
+  if (hovered && inMeeting && !typing && tileNodes.has(hovered)) {
+    if (event.key === "p" || event.key === "P") send({ type: "pin", tile: hovered });
+    if (event.key === "Delete") send({ type: "dismiss", tile: hovered });
+  }
+});
+connect();

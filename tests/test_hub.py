@@ -1,0 +1,998 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import socket
+import sys
+import time
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import LOCAL, OUTSIDE, Script, make_config, say
+from websockets.asyncio.client import ClientConnection, connect
+from websockets.asyncio.server import Server, serve
+from websockets.exceptions import InvalidStatus
+from websockets.typing import Origin
+
+from sufler import config as config_module
+from sufler import meeting as meeting_module
+from sufler import writer
+from sufler.config import Config, ConfigError, Profile, ProviderConfig, SpeechConfig
+from sufler.events import read_log
+from sufler.hub import Hub
+from sufler.meeting import Meeting
+from sufler.provider import Gate, ProviderError
+from sufler.replay import replay, score
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+class FakeSpeech:
+    """Stands in for the speech service: counts the sound per stream and answers on cue."""
+
+    def __init__(self) -> None:
+        self.bytes = {0: 0, 1: 0}
+        self.texts: list[dict[str, Any]] = []
+        self.ws: Any = None
+        self.connected = asyncio.Event()
+        self.last_words: list[str] = []
+
+    async def handle(self, ws: Any) -> None:
+        self.ws = ws
+        self.texts.append(json.loads(await ws.recv()))
+        self.connected.set()
+        async for raw in ws:
+            if isinstance(raw, bytes):
+                self.bytes[raw[0]] += len(raw) - 1
+                continue
+            msg = json.loads(raw)
+            self.texts.append(msg)
+            if msg["type"] == "end":
+                for text in self.last_words:
+                    await self.say("others", "v2", text, 30)
+                await ws.send(json.dumps({"type": "ended"}))
+
+    async def say(self, stream: str, voice: str, text: str, start: float) -> None:
+        phrase = {"type": "phrase", "stream": stream, "voice": voice, "suggest": None}
+        await self.ws.send(json.dumps(phrase | {"text": text, "lang": "en", "start": start}))
+
+
+def recorder(device: str) -> list[str]:
+    # One second of sound, then the recorder stays open like parec does.
+    code = (
+        "import sys,time; sys.stdout.buffer.write(bytes(32000)); sys.stdout.flush(); time.sleep(60)"
+    )
+    return [sys.executable, "-c", code]
+
+
+class Rig:
+    """A hub on a free port with a page connected, and a fake speech service behind it."""
+
+    def __init__(
+        self, tmp_path: Path, config: Config, script: Script, languages: tuple[str, ...] = ("en",)
+    ) -> None:
+        self.tmp, self.config, self.script = tmp_path, config, script
+        self.languages = languages
+        self.port = free_port()
+        self.messages: list[dict[str, Any]] = []
+        self.speech = FakeSpeech()
+
+    async def __aenter__(self) -> Rig:
+        (self.tmp / "state").mkdir(exist_ok=True)
+        self.speech_server: Server = await serve(self.speech.handle, "127.0.0.1", 0)
+        speech_port = next(iter(self.speech_server.sockets)).getsockname()[1]
+        url = f"ws://127.0.0.1:{speech_port}"
+        config = replace(self.config, speech=SpeechConfig(url, languages=self.languages))
+        self.hub = Hub(config, state=self.tmp / "state", chat=self.script)
+        self.hub.recorder = recorder
+        ready = asyncio.Event()
+        self.server = asyncio.create_task(self.hub.serve("127.0.0.1", self.port, ready))
+        await ready.wait()
+        self.page = await self.client(f"http://127.0.0.1:{self.port}", "page")
+        self.reader = asyncio.create_task(self._read())
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        self.reader.cancel()
+        await self.page.close()
+        self.server.cancel()
+        await asyncio.gather(self.server, self.reader, return_exceptions=True)
+        if self.hub.sound:
+            await self.hub.sound.stop()
+        if self.hub.last_sound:
+            await self.hub.last_sound.close()
+        self.speech_server.close()
+        await self.speech_server.wait_closed()
+
+    async def client(self, origin: str, role: str) -> ClientConnection:
+        ws = await connect(f"ws://127.0.0.1:{self.port}", origin=Origin(origin))
+        await ws.send(json.dumps({"hello": role}))
+        return ws
+
+    async def _read(self) -> None:
+        async for raw in self.page:
+            self.messages.append(json.loads(raw))
+
+    async def send(self, ws: ClientConnection, **message: Any) -> None:
+        await ws.send(json.dumps(message))
+        await asyncio.sleep(0.05)
+
+    async def start(self, **message: Any) -> None:
+        await self.send(self.page, type="start", **message)
+        await asyncio.wait_for(self.speech.connected.wait(), 2)
+
+    async def say(self, text: str, voice: str = "v1", start: float = 1) -> None:
+        stream = "me" if voice == "me" else "others"
+        await self.speech.say(stream, voice, text, start)
+        await asyncio.sleep(0.05)
+
+    async def wait(self, kind: str) -> dict[str, Any]:
+        for _ in range(100):
+            for m in self.messages:
+                if m["type"] == kind:
+                    return m
+            await asyncio.sleep(0.05)
+        raise AssertionError(f"no '{kind}' message; got {[m['type'] for m in self.messages]}")
+
+    def last_state(self) -> dict[str, Any]:
+        return [m for m in self.messages if m["type"] == "state"][-1]
+
+
+async def test_cap_06_listens_only_between_start_and_stop(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        first = await rig.wait("state")
+        assert not first["listening"] and first["sound"]
+        assert rig.speech.ws is None  # nothing is recorded or sent before you start
+        await rig.start(title="Mobile sync", agenda="- Release\n- Budget")
+        assert rig.last_state()["listening"] and rig.last_state()["profile"] == "company"  # win-08
+        assert rig.last_state()["title"] == "Mobile sync"
+        await rig.say("We ship on Friday. Artur, is the rollback ready?")
+        await rig.say("Yes, it is a feature flag.", voice="me", start=3)
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+        assert rig.hub.meeting is None and not rig.last_state()["listening"]
+        assert rig.hub.sound is None
+
+        # kb-06: the files come from the event log, in a local folder.
+        folder = Path(done["folder"])
+        assert folder.is_relative_to(config.kb / "meetings")
+        transcript = (folder / "transcript.md").read_text()
+        assert "**Person 1**: We ship on Friday." in transcript
+        assert "**You**: Yes, it is a feature flag." in transcript
+        assert "Line one" in (folder / "summary.md").read_text()
+        assert "(not discussed)" in (folder / "outline.md").read_text()
+        assert not list(folder.glob("*.wav")) and not list(folder.glob("*.ogg"))
+        alerts = [m for m in rig.messages if m["type"] == "alert"]
+        assert [a["text"] for a in alerts] == ["Artur, is the rollback ready?"]  # cap-05
+
+
+async def test_your_own_name_in_your_own_speech_raises_no_alert(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start()
+        await rig.say("This is Artur speaking.", voice="me")
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+        assert [m for m in rig.messages if m["type"] == "alert"] == []
+
+
+async def test_kb_06_summary_is_written_with_no_model_in_reach(
+    tmp_path: Path, script: Script
+) -> None:
+    config = make_config(tmp_path, company=())
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start()
+        await rig.say("We ship on Friday.")
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+        assert "- Opening" in Path(done["folder"], "summary.md").read_text()
+        assert script.calls == []
+
+
+async def test_cap_03_private_leaves_no_file_and_calls_local_only(
+    tmp_path: Path, script: Script
+) -> None:
+    config = make_config(tmp_path, company=(OUTSIDE, LOCAL))
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start()
+        await rig.say("We ship on Friday.")
+        await asyncio.sleep(0.3)  # the keeper asks the company provider
+        assert ("outside", "keeper") in script.calls
+        await rig.send(rig.page, type="action", name="private")
+        before = len(script.calls)
+        await rig.say("This part is private.", start=4)
+        await rig.send(rig.page, type="label_voice", voice="v1", name="Anna")
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+        assert {name for name, _ in script.calls[before:]} == {"local"}
+        assert not any(m.get("type") == "label" for m in rig.speech.texts)
+        left = [p for p in tmp_path.rglob("*") if p.is_file()]
+        assert left == []
+
+
+async def test_cap_03_a_running_call_does_not_reach_the_next_outside_provider(
+    tmp_path: Path, script: Script
+) -> None:
+    second = ProviderConfig("outside2", "https://api2.example.com", "m")
+    config = make_config(tmp_path, company=(OUTSIDE, second))
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start()
+        gate = rig.hub.gate
+        assert gate
+        called: list[str] = []
+
+        def first_fails_after_private(provider: ProviderConfig, system: str, material: str):
+            called.append(provider.name)
+            rig.hub.make_private()
+            raise ProviderError(f"{provider.name} timed out")
+
+        gate._chat = first_fails_after_private
+        assert await gate.chat("keeper", "", "text") is None
+        assert called == ["outside"]
+
+
+async def test_socket_refuses_other_sites(tmp_path: Path, config: Config, script: Script) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        with pytest.raises(InvalidStatus):
+            await rig.client("https://evil.example", "page")
+        with pytest.raises(InvalidStatus):
+            await connect(
+                f"ws://127.0.0.1:{rig.port}",
+                origin=Origin(f"http://evil.example:{rig.port}"),
+                additional_headers={"Host": f"evil.example:{rig.port}"},
+            )
+
+
+async def test_arch_02_killed_hub_continues_from_the_log(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start()
+        await rig.say("We ship on Friday.")
+        await rig.say("The rollback is a flag.", start=3)
+        assert rig.hub.meeting
+        log = rig.hub.meeting.log.path
+    # Killed: no `end` event, and the last line cut in the middle of a write.
+    with log.open("a") as f:
+        f.write('{"t":"12:00:00.0","type":"phr')
+    async with Rig(tmp_path, config, script) as rig:
+        assert rig.hub.meeting is not None
+        # The recovered meeting listens again by itself.
+        await asyncio.wait_for(rig.speech.connected.wait(), 2)
+        await rig.say("And then we rest.", start=1)
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+    phrases = [e for e in read_log(log) if e["type"] == "phrase"]
+    assert [p["text"] for p in phrases] == [
+        "We ship on Friday.",
+        "The rollback is a flag.",
+        "And then we rest.",
+    ]
+    assert [p["id"] for p in phrases] == [1, 2, 3]
+
+
+async def test_arch_01_replay_gives_the_same_outline_and_marks(
+    tmp_path: Path, config: Config, meeting: Meeting, script: Script
+) -> None:
+    script.keeper = [
+        {"op": "append"},
+        {"op": "append"},
+        {"op": "new", "title": "Rollback", "marks": [{"phrase": 3, "mark": "question_to_me"}]},
+        {"op": "sub", "title": "Feature flag"},
+        {"op": "append", "marks": [{"phrase": 5, "mark": "decision"}]},
+    ]
+    for i, text in enumerate(
+        [
+            "Hello all",
+            "Release is on Friday",
+            "Next topic: what is the rollback plan?",
+            "A feature flag",
+            "We go with the flag",
+        ]
+    ):
+        await say(meeting, i * 4, text)
+    meeting.action("new_section", "12:00:22.0")
+    await say(meeting, 24, "Something else")
+    await meeting.finish()
+    events = read_log(meeting.log.path)
+    calls = len(script.calls)
+
+    again = await replay(events, tmp_path / "replayed.jsonl", config)
+    assert again.gate is None and len(script.calls) == calls
+    assert again.outline.view() == meeting.outline.view()
+    assert again.marks == meeting.marks
+    assert read_log(tmp_path / "replayed.jsonl") == events
+
+    result = score(events, {"boundaries": [3, 6], "questions": [3]})
+    assert result["boundaries_found"] == 2 and result["boundaries_false"] == 1
+    assert result["questions_found"] == 1 and result["questions_missed"] == []
+
+
+async def test_win_08_company_calls_only_its_listed_providers(
+    meeting: Meeting, script: Script
+) -> None:
+    script.down = {"local"}
+    await say(meeting, 0, "Hello")
+    await meeting.finish()
+    calls = [e for e in read_log(meeting.log.path) if e["type"] == "call"]
+    assert calls and {c["provider"] for c in calls} == {"local"}
+    assert all("error" in c for c in calls)
+
+
+def test_private_profile_cannot_list_an_outside_provider(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    base = '[providers.out]\nurl = "https://api.example.com"\nmodel = "m"\n'
+    path.write_text(base + '[profiles.private]\nproviders = ["out"]\n')
+    with pytest.raises(ConfigError, match="local providers only"):
+        config_module.load(path)
+    path.write_text(base.replace('model = "m"', 'model = "m"\nlocal = true'))
+    with pytest.raises(ConfigError, match="marked local"):
+        config_module.load(path)
+
+
+async def test_no_speech_warning_comes_and_goes(
+    tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sufler.hub.NO_SPEECH_S", 0.6)
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start()
+        assert not rig.last_state()["no_speech"]
+        await asyncio.sleep(1.2)
+        assert rig.last_state()["no_speech"]
+        await rig.say("We ship on Friday.")
+        assert not rig.last_state()["no_speech"]
+        await rig.send(rig.page, type="action", name="pause")
+        await asyncio.sleep(1.2)
+        assert not rig.last_state()["no_speech"]
+
+
+async def test_sec_01_live_shift_flag_does_not_hold_up_the_phrases(
+    tmp_path: Path, script: Script
+) -> None:
+    config = make_config(tmp_path, company=(replace(LOCAL, embed_model="e"),))
+    async with Rig(tmp_path, config, script) as rig:
+
+        def slow_embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
+            time.sleep(0.2)
+            return ([1.0, 0.1] if "budget" in text else [0.1, 1.0]), 1
+
+        rig.hub.embed = slow_embed
+        await rig.start()
+        for i in range(6):
+            await rig.speech.say("others", "v1", f"The budget, part {i}.", i)
+        await rig.speech.say("others", "v1", "Now hiring: two engineers.", 6)
+        await asyncio.sleep(0.3)
+        assert len([m for m in rig.messages if m["type"] == "phrase"]) == 7
+        await asyncio.sleep(2)
+        flags = [m for m in rig.messages if m["type"] == "flag"]
+        assert [(f["phrase"], f["reason"]) for f in flags] == [(7, "shift")]
+
+
+async def test_a_meeting_from_sound_with_voices_you_name(tmp_path: Path, script: Script) -> None:
+    async with Rig(tmp_path, make_config(tmp_path), script, languages=("ru",)) as rig:
+        fake = rig.speech
+        fake.last_words = ["One more thing before we go."]
+        await rig.start(title="Standup")
+        assert fake.texts[0]["languages"] == ["ru"] and fake.texts[0]["words"] == [
+            "Artur",
+            "Артур",
+        ]
+        await rig.say("Artur, can you take the release?", "v1", 1)
+        await rig.say("Yes, I will.", "me", 3)
+        await rig.say("Then I do the notes.", "v2", 5)
+        await asyncio.sleep(0.3)
+        assert fake.bytes[0] >= 32000 and fake.bytes[1] >= 32000
+        names = [(m["name"], m["text"]) for m in rig.messages if m["type"] == "phrase"]
+        assert names == [
+            ("Person 1", "Artur, can you take the release?"),
+            ("You", "Yes, I will."),
+            ("Person 2", "Then I do the notes."),
+        ]
+        assert [m["name"] for m in rig.messages if m["type"] == "alert"] == ["Artur"]
+        await rig.send(rig.page, type="label_voice", voice="v2", name="Boris")
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+    assert {"type": "label", "voice": "v2", "name": "Boris"} in fake.texts
+    assert fake.texts[-1] == {"type": "end"}
+    transcript = Path(done["folder"], "transcript.md").read_text()
+    assert "**Boris**: Then I do the notes." in transcript
+    assert "**Boris**: One more thing before we go." in transcript
+    assert "**Person 1**: Artur, can you take the release?" in transcript
+
+
+def test_the_speech_service_must_be_on_your_network(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('[speech]\nurl = "ws://speech.example.com:8790"\n')
+    with pytest.raises(ConfigError, match="not a loopback or private"):
+        config_module.load(path)
+    path.write_text('[speech]\nurl = "ws://10.0.0.5:8790"\n')
+    assert config_module.load(path).speech == SpeechConfig("ws://10.0.0.5:8790")
+
+
+def stored(kb: Path, name: str, title: str, decisions: list[str], tasks: list[str]) -> None:
+    folder = kb / "meetings" / name[:4] / name[5:7] / name
+    folder.mkdir(parents=True)
+    (folder / "meeting.md").write_text(f"# {title}\n\n- date: {name[:10]}\n- profile: company\n")
+    lines = ["# Summary", "", "- Line one", "", "## Decisions", ""]
+    lines += [f"- 12:00:01 **Anna**: {d}" for d in decisions] or ["None marked."]
+    lines += ["", "## Tasks for me", ""] + [f"- 12:00:02 **Boris**: {t}" for t in tasks]
+    (folder / "summary.md").write_text("\n".join(lines) + "\n")
+
+
+async def test_brief_tiles_come_from_the_agenda_and_the_series(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    pack = config.kb / "packs" / "standup"
+    pack.mkdir(parents=True)
+    (pack / "agenda.md").write_text("# Agenda\n- Release\n  - date\n  - rollback\n- Budget\n")
+    stored(config.kb, "2026-12-28-0900-standup", "Standup", ["Old decision"], ["Write the plan"])
+    stored(config.kb, "2026-12-29-0900-standup", "Standup", ["Ship on Friday"], ["Write the plan"])
+    stored(config.kb, "2026-12-29-1000-other", "Other", ["Not this series"], ["Not mine"])
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.send(rig.page, type="brief", title="Standup", profile="company")
+        brief = await rig.wait("brief")
+        tiles = [
+            (t["group"], t["size"], t["title"], t["line"], t["points"]) for t in brief["tiles"]
+        ]
+        assert tiles == [
+            ("agenda", "card", "Release", "", ["date", "rollback"]),
+            ("agenda", "card", "Budget", "", []),
+            ("last", "sticker", "Ship on Friday", "Anna, 2026-12-29", []),
+            ("tasks", "card", "Write the plan", "Boris, 2026-12-29", []),
+        ]
+        await rig.send(rig.page, type="brief", title="Standup", profile="private")
+        assert [t["group"] for t in rig.messages[-1]["tiles"]] == ["agenda", "agenda"]
+
+        # The tiles stay on screen during the call, for a page that opens late too.
+        rig.messages.clear()
+        await rig.start(title="Standup", agenda="Release\nBudget")
+        await asyncio.sleep(0.1)
+        added = [m for m in rig.messages if m["type"] == "tile"]
+        assert [m["id"] for m in added] == [t["id"] for t in brief["tiles"]]
+        late = await rig.client(f"http://127.0.0.1:{rig.port}", "page")
+        seen: list[dict[str, Any]] = []
+        async with asyncio.timeout(2):
+            while len([m for m in seen if m["type"] == "tile"]) < len(added):
+                seen.append(json.loads(await late.recv()))
+        await late.close()
+
+
+async def test_voices_are_labelled_in_the_view_after_the_meeting(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(title="Standup")
+        await rig.say("We ship on Friday.", "v2", 1)
+        await rig.say("Good.", "me", 3)
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+        rows = [(p["name"], p["voice"], p["text"]) for s in done["sections"] for p in s["phrases"]]
+        assert rows == [("Person 2", "v2", "We ship on Friday."), ("You", None, "Good.")]
+        assert [s["title"] for s in done["sections"]] == ["Opening"]
+
+        folder = Path(done["folder"])
+        (folder / "meeting.md").write_text("# Standup\n\nedited by you\n")
+        await rig.send(rig.page, type="label_voice", voice="v2", name="Boris")
+        await asyncio.sleep(0.1)
+        assert {"type": "label", "voice": "v2", "name": "Boris"} in rig.speech.texts
+        assert "**Boris**: We ship on Friday." in (folder / "transcript.md").read_text()
+        assert (folder / "meeting.md").read_text() == "# Standup\n\nedited by you\n"  # kb-02
+        assert "Line one" in (folder / "summary.md").read_text()
+        assert rig.messages[-1] == {"type": "voice", "voice": "v2", "name": "Boris"}
+        voices = [e for e in read_log(folder / "events.jsonl") if e["type"] == "voice"]
+        assert [(v["voice"], v["name"]) for v in voices] == [("v2", "Boris")]
+        assert rig.hub.done and rig.hub.done["sections"][0]["phrases"][0]["name"] == "Boris"
+
+
+def add_tile(
+    meeting: Meeting, tile_id: str, keys: list[str], size: str = "word", source: str = ""
+) -> None:
+    meeting.emit(
+        "tile",
+        t="12:00:00.0",
+        op="add",
+        id=tile_id,
+        group="prep",
+        title=tile_id,
+        line="",
+        points=[],
+        keys=keys,
+        size=size,
+        source=source,
+    )
+
+
+def sizes(meeting: Meeting) -> dict[str, str]:
+    return {i: t["size"] for i, t in meeting.tiles.items()}
+
+
+async def test_pack_08_your_own_key_word_gives_a_sticker_at_most(meeting: Meeting) -> None:
+    add_tile(meeting, "p", ["p-value"])
+    for i in range(3):
+        await say(meeting, i * 3, "So the p-value is small here?", name="You")
+    assert sizes(meeting) == {"p": "sticker"}
+
+
+async def test_pack_09_the_last_question_makes_its_tile_large_until_the_next_one(
+    meeting: Meeting, script: Script
+) -> None:
+    add_tile(meeting, "p", ["p-value", "п-значение"])
+    add_tile(meeting, "ab", ["A/B test"])
+    await say(meeting, 1, "We ran an A/B test last week.")
+    assert sizes(meeting) == {"p": "word", "ab": "sticker"}
+    await say(meeting, 3, "And what does the П-значение tell us?")
+    assert sizes(meeting) == {"p": "large", "ab": "sticker"}
+    signals = [(e["tile"], e["why"]) for e in read_log(meeting.log.path) if e["type"] == "signal"]
+    assert signals == [("ab", "others"), ("p", "question")]
+    # A question with no key word leaves it; the next one with a key word takes its place.
+    await say(meeting, 5, "Anything else?")
+    assert sizes(meeting) == {"p": "large", "ab": "sticker"}
+    await say(meeting, 7, "How long did the A/B test run?")
+    assert sizes(meeting) == {"p": "card", "ab": "large"}
+    # A section that closes takes the subject of its last question with it.
+    script.keeper = [{"op": "new", "title": "Hiring", "from": 5}]
+    await say(meeting, 20, "Let's move on to hiring.")
+    assert sizes(meeting) == {"p": "card", "ab": "card"}
+
+
+async def test_a_question_to_you_makes_its_tile_large(meeting: Meeting, script: Script) -> None:
+    add_tile(meeting, "p", ["p-value"])
+    script.keeper = [{"op": "append", "marks": [{"phrase": 1, "mark": "question_to_me"}]}]
+    await say(meeting, 1, "Artur, what is a p-value?")
+    assert sizes(meeting) == {"p": "large"}
+
+
+async def test_win_10_limits_shrink_the_oldest_card_and_large_tile(meeting: Meeting) -> None:
+    for n in range(7):
+        add_tile(meeting, f"t{n}", [f"topic{n}"])
+    for n in range(7):
+        await say(meeting, n, f"What about topic{n}?")
+    # Each question's tile is large until the next question makes it a card.
+    expected = {"t0": "sticker"} | {f"t{n}": "card" for n in range(1, 6)} | {"t6": "large"}
+    assert sizes(meeting) == expected
+    for n in range(3):
+        add_tile(meeting, f"L{n}", [f"big{n}"], size="card")
+        meeting._grow(None, f"L{n}", 3)
+    large = [i for i, size in sizes(meeting).items() if size == "large"]
+    assert large == ["L1", "L2"]
+    assert list(sizes(meeting).values()).count("card") == 5
+
+
+async def test_a_tile_with_no_signal_for_2_minutes_shrinks_one_size(meeting: Meeting) -> None:
+    add_tile(meeting, "p", ["p-value"], size="card")
+    await say(meeting, 119, "Something else.")
+    assert sizes(meeting) == {"p": "card"}
+    await say(meeting, 121, "Still something else.")
+    assert sizes(meeting) == {"p": "sticker"}
+    await say(meeting, 125, "Back to the p-value.")
+    await say(meeting, 124, "Earlier words, said late by the other stream.")
+    assert sizes(meeting) == {"p": "sticker"}
+
+
+def test_notes_of_the_pack_are_tiles_with_their_key_words(tmp_path: Path) -> None:
+    notes = tmp_path / "notes" / "interview"
+    notes.mkdir(parents=True)
+    (notes / "ab-test.md").write_text(
+        "---\ntags: [ab-test, p-value]\naliases: [A/B test, сплит-тест]\n---\n"
+        "# A/B tests\n\nSplit the users at random.\n"
+    )
+    tile = writer.brief(tmp_path, "Interview", "company")[0]
+    assert tile["title"] == "A/B tests" and tile["line"] == "Split the users at random."
+    assert tile["keys"] == ["ab-test", "p-value", "A/B test", "сплит-тест"]
+    assert (tile["group"], tile["size"], tile["source"]) == (
+        "prep",
+        "sticker",
+        "notes/interview/ab-test.md",
+    )
+
+
+async def test_a_replay_of_the_phrases_gives_the_same_tile_sizes(
+    tmp_path: Path, config: Config, meeting: Meeting
+) -> None:
+    add_tile(meeting, "p", ["p-value"])
+    await say(meeting, 1, "What is a p-value?")
+    await meeting.finish()
+    again = await replay(
+        read_log(meeting.log.path), tmp_path / "again.jsonl", config, phrases_only=True
+    )
+    assert sizes(again) == sizes(meeting) == {"p": "large"}
+
+
+async def test_win_02_a_click_gathers_the_tile_with_its_related_ones(meeting: Meeting) -> None:
+    add_tile(meeting, "p", ["p-value"])
+    add_tile(meeting, "ab", ["A/B test", "p-value"])
+    add_tile(meeting, "n", ["sample size"])
+    add_tile(meeting, "far", ["budget"])
+    await say(meeting, 1, "The sample size and the p-value go together.")
+    meeting.focus("p", "12:00:02.0")
+    focus = [e for e in read_log(meeting.log.path) if e["type"] == "focus"][-1]
+    assert (focus["tile"], focus["related"]) == ("p", ["ab", "n"])
+    assert sizes(meeting) == {"p": "card", "ab": "card", "n": "card", "far": "word"}
+
+    # The gathered tile neither fades nor gives way to newer cards.
+    for n in range(6):
+        add_tile(meeting, f"t{n}", [f"topic{n}"])
+        await say(meeting, 3 + n, f"What about topic{n}?")
+    await say(meeting, 200, "Much later.")
+    assert meeting.focused == "p" and sizes(meeting)["p"] == "card"
+    meeting.focus(None, "12:03:30.0")
+    assert meeting.focused is None
+
+
+async def test_win_16_a_double_click_divides_a_tile_into_its_points(
+    tmp_path: Path, config: Config, meeting: Meeting
+) -> None:
+    meeting.emit(
+        "tile",
+        t="12:00:00.0",
+        op="add",
+        id="release",
+        group="agenda",
+        title="Release",
+        line="",
+        points=["date", "rollback", "flag"],
+        keys=["Release"],
+        size="card",
+        source="packs/standup/agenda.md",
+    )
+    meeting.focus("release", "12:00:01.0")
+    meeting.divide("release", "12:00:02.0")
+    parts = {i: (t["group"], t["title"], t["keys"], t["size"]) for i, t in meeting.tiles.items()}
+    assert parts == {
+        "release.1": ("agenda", "date", ["date"], "card"),
+        "release.2": ("agenda", "rollback", ["rollback"], "card"),
+        "release.3": ("agenda", "flag", ["flag"], "card"),
+    }
+    assert meeting.focused is None
+    meeting.focus("release.2", "12:00:03.0")  # a part can be gathered
+    await say(meeting, 4, "Is the rollback ready?")
+    await meeting.finish()
+    again = await replay(
+        read_log(meeting.log.path), tmp_path / "again.jsonl", config, phrases_only=True
+    )
+    assert sizes(again) == sizes(meeting) and again.focused == "release.2"
+
+
+async def test_win_10_a_pinned_card_keeps_its_size_and_the_oldest_unpinned_shrinks(
+    tmp_path: Path, config: Config, meeting: Meeting
+) -> None:
+    for n in range(7):
+        add_tile(meeting, f"t{n}", [f"topic{n}"])
+    for n in range(6):
+        await say(meeting, n, f"What about topic{n}?")
+    meeting.pin("t0", "12:00:06.0")
+    await say(meeting, 7, "What about topic6?")
+    expected = {"t1": "sticker", "t6": "large"} | {f"t{n}": "card" for n in (0, 2, 3, 4, 5)}
+    assert sizes(meeting) == expected
+    # A pinned tile neither fades nor grows.
+    await say(meeting, 200, "Much later.")
+    assert sizes(meeting)["t0"] == "card"
+    meeting.pin("t0", "12:03:21.0")
+    await say(meeting, 330, "Even later.")
+    assert sizes(meeting)["t0"] == "sticker"
+    await meeting.finish()
+    again = await replay(
+        read_log(meeting.log.path), tmp_path / "again.jsonl", config, phrases_only=True
+    )
+    assert sizes(again) == sizes(meeting)
+
+
+async def test_dismiss_removes_the_tile_and_counts_it_as_not_useful(
+    tmp_path: Path, config: Config, meeting: Meeting
+) -> None:
+    add_tile(meeting, "p", ["p-value"])
+    add_tile(meeting, "ab", ["A/B test"])
+    await say(meeting, 1, "What is a p-value?")
+    meeting.focus("p", "12:00:02.0")
+    meeting.dismiss("p", "12:00:03.0")
+    assert sizes(meeting) == {"ab": "word"} and meeting.focused is None
+    dismissed = [e for e in read_log(meeting.log.path) if e["type"] == "dismiss"]
+    assert [(e["tile"], e["useful"]) for e in dismissed] == [("p", False)]
+    await say(meeting, 4, "The p-value again?")
+    await meeting.finish()
+    again = await replay(
+        read_log(meeting.log.path), tmp_path / "again.jsonl", config, phrases_only=True
+    )
+    assert sizes(again) == sizes(meeting)
+
+
+async def test_win_15_words_sit_beside_the_tile_closest_to_them(meeting: Meeting) -> None:
+    add_tile(meeting, "host", ["release"], size="sticker")
+    add_tile(meeting, "card", ["budget"], size="card")
+    for n in range(4):
+        add_tile(meeting, f"w{n}", ["release"])
+    add_tile(meeting, "alone", ["holiday"])
+    # A sticker takes 2 words, the closest next to it on either side; a word with no close
+    # tile, and words over the count, are not placed.
+    assert meeting.words() == {"host": {"above": ["w0"], "below": ["w1"]}}
+    meeting._resize(None, "host", 2, "signal")
+    assert meeting.words() == {"host": {"above": ["w2", "w0"], "below": ["w1", "w3"]}}
+
+
+async def test_win_15_a_word_that_faded_sits_by_the_tile_it_was_said_with(
+    meeting: Meeting,
+) -> None:
+    add_tile(meeting, "budget", ["budget"])
+    add_tile(meeting, "rollback", ["rollback"])
+    await say(meeting, 1, "The budget for the rollback.")
+    await say(meeting, 100, "What about the budget?")
+    await say(meeting, 125, "Something else.")
+    assert sizes(meeting) == {"budget": "large", "rollback": "word"}
+    assert meeting.words() == {"budget": {"above": ["rollback"], "below": []}}
+
+
+async def test_win_15_a_click_on_a_word_gathers_its_subject(meeting: Meeting) -> None:
+    add_tile(meeting, "host", ["release"], size="card")
+    add_tile(meeting, "w", ["release", "date"])
+    add_tile(meeting, "d", ["date"])
+    meeting.focus("w", "12:00:01.0")
+    assert meeting.focused == "w"
+    assert sizes(meeting) == {"host": "card", "w": "card", "d": "card"}
+
+
+async def test_a_question_no_tile_covers_becomes_a_large_tile_from_the_talk(
+    tmp_path: Path, config: Config, meeting: Meeting, script: Script
+) -> None:
+    add_tile(meeting, "p", ["p-value"])
+    seen: list[dict[str, Any]] = []
+
+    def second(material: dict[str, Any]) -> dict[str, Any]:
+        seen.append(material)
+        return {
+            "op": "append",
+            "tiles": [
+                # Covered by the p-value tile, and by the tile from the first question.
+                {"phrase": 2, "title": "P-values", "keys": ["p-value"]},
+                {"phrase": 2, "title": "Sample size again", "keys": ["sample size"]},
+                # A key word nobody said leaves the subject with none.
+                {"phrase": 2, "title": "Budget", "keys": ["budget"]},
+                {"phrase": 2, "title": "Seasonality of the traffic", "keys": ["seasonality"]},
+            ],
+        }
+
+    first = {
+        "op": "append",
+        "marks": [{"phrase": 1, "mark": "question_to_me"}],
+        "tiles": [
+            {"phrase": 1, "title": "Choice of sample size", "keys": ["sample size", "power"]}
+        ],
+    }
+    script.keeper = [first, second]
+    await say(meeting, 1, "Artur, how do you pick the sample size?")
+    await say(meeting, 5, "We looked at the p-value and the seasonality.")
+    talk = {
+        i: (t["title"], t["keys"], t["size"])
+        for i, t in meeting.tiles.items()
+        if t["group"] == "talk"
+    }
+    assert talk == {
+        "talk-1": ("Choice of sample size", ["sample size"], "large"),
+        "talk-2": ("Seasonality of the traffic", ["seasonality"], "sticker"),
+    }
+    assert seen[0]["tiles"] == ["p", "Choice of sample size"]
+    # The title is the keeper's wording: no phrase of the talk on screen (win-17).
+    assert not {t[0] for t in talk.values()} & {p["text"] for p in meeting.phrases.values()}
+    # Later phrases give it signals like any other tile.
+    await say(meeting, 9, "And the seasonality, what about it?")
+    assert sizes(meeting)["talk-2"] == "large"
+    await meeting.finish()
+    # A replay of the phrases makes the tiles from the talk again from the keeper; it does not
+    # copy them from the log. With no keeper in reach it makes none.
+    again = await replay(
+        read_log(meeting.log.path), tmp_path / "again.jsonl", config, phrases_only=True
+    )
+    assert sizes(again) == {"p": "sticker"}
+
+
+async def test_win_02_03_details_are_written_once_from_your_note(
+    tmp_path: Path, config: Config, meeting: Meeting, script: Script
+) -> None:
+    note = config.kb / "notes" / "sync" / "ab-test.md"
+    note.parent.mkdir(parents=True)
+    note.write_text("# A/B tests\n\nPower 0.8 at alpha 0.05.\n")
+    (tmp_path / "secret.md").write_text("not part of the knowledge base")
+    add_tile(meeting, "ab", ["A/B test"], source="notes/sync/ab-test.md")
+    add_tile(meeting, "p", ["A/B test", "p-value"], source="../secret.md")
+    add_tile(meeting, "far", ["budget"])
+    await say(meeting, 1, "Did the A/B test reach significance?")
+    seen: list[dict[str, Any]] = []
+
+    def written(material: dict[str, Any]) -> dict[str, Any]:
+        seen.append(material)
+        # A document that was not listed is no source.
+        return {"explain": "Power 0.8 at alpha 0.05.", "example": "Two buttons.", "sources": [1, 9]}
+
+    script.details = [written, lambda m: seen.append(m) or {"explain": "The p-value."}]
+    meeting.focus("ab", "12:00:02.0")
+    await asyncio.gather(*meeting._details)
+    assert seen[0]["note"] == note.read_text()
+    assert seen[0]["said"] == [{"name": "Anna", "text": "Did the A/B test reach significance?"}]
+    assert [d["path"] for d in seen[0]["documents"]] == ["notes/sync/ab-test.md", "../secret.md"]
+    assert meeting.tiles["ab"]["details"] == {
+        "explain": "Power 0.8 at alpha 0.05.",
+        "example": "Two buttons.",
+        "sources": [{"path": "notes/sync/ab-test.md", "title": "ab"}],
+    }
+    # Let go and gather again: the details show at once and are not written again.
+    meeting.focus(None, "12:00:03.0")
+    meeting.focus("ab", "12:00:04.0")
+    assert not meeting._details
+    # Another tile gets its own; a source outside the knowledge base is never read.
+    meeting.focus("p", "12:00:05.0")
+    await meeting.finish()
+    assert seen[1]["note"] == ""
+    assert [stage for _, stage in script.calls].count("details") == 2
+    again = await replay(read_log(meeting.log.path), tmp_path / "again.jsonl", config)
+    assert again.tiles["ab"]["details"] == meeting.tiles["ab"]["details"]
+
+
+async def until(check: Any) -> None:
+    async with asyncio.timeout(3):
+        while not check():
+            await asyncio.sleep(0.05)
+
+
+async def test_win_07_14_an_interview_loads_its_type_and_can_change_it(
+    tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(meeting_module, "KEEPER_EVERY_S", 0.2)
+    backend = config.kb / "packs" / "backend"
+    (backend / "skills" / "system-design").mkdir(parents=True)
+    (backend / "PACK.md").write_text("# Backend\n")
+    (backend / "skills" / "system-design" / "SKILL.md").write_text(
+        "Design a service.\n\nParts, a diagram, 2 trade-offs.\n"
+    )
+    notes = config.kb / "notes" / "data-scientist"
+    notes.mkdir(parents=True)
+    (notes / "ab.md").write_text("---\ntags: [A/B test]\n---\n# A/B tests\n")
+    (config.kb / "notes" / "backend").mkdir()
+    (config.kb / "notes" / "backend" / "queues.md").write_text(
+        "---\ntags: [Kafka]\n---\n# Queues\n"
+    )
+    seen: list[list[dict[str, str]]] = []
+
+    def first(material: dict[str, Any]) -> dict[str, Any]:
+        seen.append(material["skills"])
+        return {
+            "op": "append",
+            # Not a skill of the Data Scientist pack: the mark stays, the skill goes.
+            "marks": [{"phrase": 1, "mark": "question_to_me", "skill": "system-design"}],
+            "tiles": [{"phrase": 1, "title": "Test length", "keys": ["how long"]}],
+        }
+
+    def second(material: dict[str, Any]) -> dict[str, Any]:
+        seen.append(material["skills"])
+        return {
+            "op": "append",
+            "marks": [{"phrase": 2, "mark": "question_to_me", "skill": "system-design"}],
+        }
+
+    script.keeper = [first, second]
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.send(rig.page, type="brief", title="Acme", profile="company", kind="interview")
+        assert [t["title"] for t in (await rig.wait("brief"))["tiles"]] == ["A/B tests"]
+        await rig.start(title="Acme", kind="interview")
+        state = rig.last_state()
+        assert (state["kind"], state["pack"]) == ("interview", "data-scientist")
+        assert state["packs"] == {"backend": "Backend", "data-scientist": "Data Scientist"}
+        await rig.say("Artur, how long should the A/B test run?")
+        await until(lambda: "talk-1" in (rig.hub.meeting.tiles if rig.hub.meeting else {}))
+        m = rig.hub.meeting
+        assert m
+        outline = [(s["id"], s["title"]) for s in m.outline.view()]
+
+        await rig.send(rig.page, type="pack", pack="backend")
+        assert rig.last_state()["pack"] == "backend"
+        await rig.say("Artur, how would you design the event collector?", start=3)
+        await until(lambda: len(seen) == 2)
+        await until(lambda: len(m.marks) == 2)
+        assert [s["name"] for s in seen[0]] == ["behaviour", "case", "coding", "estimate", "plain"]
+        assert seen[1] == [{"name": "system-design", "when": "Design a service."}]
+        assert [(k["phrase"], k.get("skill")) for k in m.marks] == [(1, None), (2, "system-design")]
+        # The outline and the tiles from the talk stay; the notes are those of the new type.
+        assert [(s["id"], s["title"]) for s in m.outline.view()] == outline
+        assert {t["title"] for t in m.tiles.values()} == {"Queues", "Test length"}
+        assert m.tiles["prep-backend-1"]["source"] == "notes/backend/queues.md"
+        # Back to the first type and its notes; nothing changes for the type already in use.
+        await rig.send(rig.page, type="pack", pack="data-scientist")
+        await rig.send(rig.page, type="pack", pack="data-scientist")
+        assert {t["title"] for t in m.tiles.values()} == {"A/B tests", "Test length"}
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+    again = await replay(read_log(m.log.path), tmp_path / "again.jsonl", config, phrases_only=True)
+    assert {t["title"] for t in again.tiles.values() if t["group"] == "prep"} == {"A/B tests"}
+
+
+async def test_a_meeting_has_no_interview_type(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(title="Mobile sync", pack="backend")
+        await rig.send(rig.page, type="pack", pack="data-scientist")
+        m = rig.hub.meeting
+        assert m and (m.header["kind"], m.pack, m.skills) == ("meeting", "mobile-sync", [])
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+
+
+def by_meaning(meeting: Meeting) -> list[str]:
+    """A stand-in embedding model: text about splitting users is close to the A/B test note."""
+    embedded: list[str] = []
+
+    def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
+        embedded.append(text)
+        about = any(w in text.lower() for w in ("split", "сплит", "a/b"))
+        return ([1.0, 0.1] if about else [0.1, 1.0]), 1
+
+    profile = Profile("company", (replace(LOCAL, embed_model="e"),), True)
+    assert meeting.gate
+    meeting.gate = Gate(profile, lambda **f: meeting.emit("call", **f), meeting.gate._chat, embed)
+    return embedded
+
+
+async def test_pack_05_a_key_word_and_a_close_embedding_make_a_card(meeting: Meeting) -> None:
+    embedded = by_meaning(meeting)
+    add_tile(meeting, "ab", ["A/B test", "сплит-тест"])
+    add_tile(meeting, "far", ["budget"])
+    await say(meeting, 1, "Мы запускали сплит-тест на прошлой неделе.")
+    assert sizes(meeting) == {"ab": "card", "far": "word"}
+    signals = [(e["tile"], e["why"]) for e in read_log(meeting.log.path) if e["type"] == "signal"]
+    assert signals == [("ab", "others"), ("ab", "embedding")]
+    # Each tile is embedded once, then only the phrases.
+    await say(meeting, 3, "Something else entirely.")
+    assert len(embedded) == 4
+
+
+async def test_pack_06_only_a_close_embedding_gives_a_sticker(meeting: Meeting) -> None:
+    by_meaning(meeting)
+    add_tile(meeting, "ab", ["A/B test"])
+    await say(meeting, 1, "We split the users at random into two groups?")
+    assert sizes(meeting) == {"ab": "sticker"}
+    meeting.focus("ab", "12:00:02.0")
+    assert meeting.focused == "ab"
+
+
+async def test_pack_08_your_own_phrase_gives_one_weak_signal_by_meaning_too(
+    meeting: Meeting,
+) -> None:
+    by_meaning(meeting)
+    add_tile(meeting, "ab", ["A/B test"])
+    add_tile(meeting, "split", ["holdout"])
+    await say(meeting, 1, "I ran an A/B test with a holdout split.", name="You")
+    assert sizes(meeting) == {"ab": "sticker", "split": "sticker"}
+    signals = [(e["tile"], e["why"]) for e in read_log(meeting.log.path) if e["type"] == "signal"]
+    assert signals == [("ab", "own"), ("split", "own")]
+
+
+async def test_win_11_the_last_preset_of_a_title_is_offered(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(title="Acme", kind="interview")
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+        rig.messages.clear()
+        await rig.send(rig.page, type="brief", title="Acme", profile="company")
+        assert (await rig.wait("brief"))["preset"] == {
+            "kind": "interview",
+            "profile": "company",
+            "pack": "data-scientist",
+        }
+        rig.messages.clear()
+        await rig.send(rig.page, type="brief", title="Other", profile="company")
+        assert (await rig.wait("brief"))["preset"] is None
+    # A private meeting leaves no trace of its title.
+    async with Rig(tmp_path, config, Script()) as rig:
+        await rig.start(title="Secret", profile="private")
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+    assert "Secret" not in (config.kb / "presets.json").read_text()

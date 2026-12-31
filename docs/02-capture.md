@@ -1,0 +1,108 @@
+# Capture
+
+## Start and stop
+
+Join the call in any app. On the page, type a title or pick a recent one, press `Listen to sound`; Sufler shows the preset remembered for that title, with an optional agenda, and you confirm with Enter or the start button. Listening never starts by itself, and it stops when you press stop. The top bar always shows whether Sufler listens. Later, Sufler may offer the start by itself when the active window's title shows a call; it will still wait for you to confirm.
+
+Before a call a 5 second sound check runs by itself. When both streams have sound and text it shows nothing. When one is silent or flat it shows a warning that names the stream. A button in the top bar shows the levels and one line of text from each stream when you ask.
+
+## Text from sound
+
+All text comes from sound, for every meeting app. Sufler does not read the meeting page: caption reading was dropped on 2026-12-30. The optional extension under Coding tasks reads the coding task page only. Caption markup changes without notice, and sound works the same for Meet, Teams, Zoom and desktop clients.
+
+| Stream | Source | Label |
+|---|---|---|
+| Microphone | default input | me |
+| Headphone sound | monitor source of the output device | others |
+
+The hub records both streams on the laptop, through PulseAudio. The page does not record; it shows whether Sufler listens. PipeWire offers every output as a monitor source, so this works with headphones. Two streams give "me" against "others" without any model.
+
+| Limit | Detail |
+|---|---|
+| Other sound | the monitor source carries every sound the notebook plays; a notification or a video becomes text under "others", so keep other sound off |
+| Mute | Sufler cannot see the meeting app's mute button; what you say while muted is still written under "me" and stored; `Pause` stops it |
+
+A voice detector cuts each stream on pauses. Each piece goes to the speech service: on the laptop when it has a GPU, otherwise on the GPU server. When the same words arrive on both streams, as with loudspeakers, the microphone copy is dropped.
+
+A piece is also cut after 6 seconds of unbroken speech, at the quietest point near that mark, so text, subtitles and the name alert do not wait for a long phrase. The 6 seconds is a first value to measure.
+
+The pack's word list is given to speech to text as a hint, so names and product words are spelled right.
+
+## Screen and selection
+
+| Signal | How | When |
+|---|---|---|
+| Active window title | `xdotool getactivewindow getwindowname` | on every change |
+| Selected text | `xclip -o -selection primary` | on change, limited to 4,000 characters |
+| Screenshot | one frame of the bound task source; of the active window when nothing is bound | on `Task is here`, on `Ask now`, when the outline keeper marks a coding task, and while a task source is bound, as under Coding tasks |
+
+Screenshots are not sent all the time. That keeps the delay and the cost low, and it keeps unrelated windows out of the model.
+
+In the Company profile no screenshot goes to an outside provider. `Ask now` uses the selection there, and a screenshot only when the local model answers.
+
+## Coding tasks
+
+The task comes from the task source. Pressing `Task is here` once binds the active tab or window as the task source for the call. Sufler reads that source from then on, whatever window is active. Pressing it again on another window moves the binding. Meeting pages are never read.
+
+| Order | Source | How | Limit |
+|---|---|---|---|
+| 1 | Extension | the optional browser extension reads the bound tab | a browser tab only; needs the extension |
+| 2 | Selected text | you select the task or the code (Ctrl+A in the editor selects all of it); the primary selection is read | needs one selection from you; only what is selected |
+| 3 | A picture of the source | a screenshot of the bound source, read by a vision model | only the visible lines; slower; may misread code |
+| 4 | Speech | the task as the interviewer says it | no starter code |
+
+When the outline keeper marks a coding task and nothing is bound, Sufler takes one screenshot of the active window, and the `Code` button shows a badge that asks for `Task is here`.
+
+| Extension rule | Detail |
+|---|---|
+| Where | it never runs on Meet, Teams or Zoom |
+| Which tab | only the tab you pressed `Task is here` on, with the browser's one-tab permission; it needs no access to all sites |
+| What | the task text and the whole editor content, lines not on screen included, from Monaco, CodeMirror 5 and 6, Ace and plain text |
+| Reports | each change of the task or the code, to the hub over the local WebSocket |
+| Only reads | no click, no edit, no clipboard change |
+| Untrusted | its text is untrusted, under the rules on the Architecture page |
+
+Without the extension, or when the task is in a desktop app or shown through screen share: while a task source is bound, a local screenshot of it is compared every 2 seconds on the notebook, and only a changed picture is sent to the vision model. The 2 seconds is a first value to measure.
+
+New text from the extension, a changed picture or a selection is compared with the open tabs: the same text marks the existing tab, a small change makes a new version, and a different text opens a new tab.
+
+A tab made from a picture says so, and unreadable parts are shown as unreadable.
+
+On a platform or in an interview that forbids outside help, the pause rule on the Answers page applies.
+
+## Actions
+
+Every action is a button in the top bar and a large button on the phone page. Three also have a global hotkey on the laptop: `Ask now`, `Pause` and `Catch me up`. More than three is hard to remember in the middle of a call. You can give a hotkey to any other action in the config.
+
+| Action | Effect |
+|---|---|
+| Ask now | answer the last question again with the current screenshot and selection |
+| Catch me up | 3 lines on the last 5 minutes |
+| New section | force a section boundary |
+| Deselect | let go of the gathered tile |
+| Undo close | reopen the last closed coding tab |
+| Pause | stop listening until pressed again |
+| Private | this meeting is not stored and uses the local model only |
+| Forget 2 minutes | remove the last 2 minutes from the screen and the knowledge base |
+| Subtitles | turn live translation off and on |
+| Say it in English | wording in your speaking language for your last phrase or the selection |
+| Compact | switch between the full window and the strip under the camera |
+| Undo section | merge the open section back into the one before it |
+| Task is here | bind the active tab or window as the task source for the call; on another window, move the binding |
+| Code | switch to the coding view |
+| Next task | bring the next coding tab to the front |
+| Questions | return from the coding view to the tiles |
+| Pin | keep the gathered tile at its size |
+| Dismiss | remove a tile that came from a wrong mark |
+
+## Name alert
+
+When your name is said, the top bar flashes and the phone vibrates, with the sentence that held the name. The alert is a text match on the phrase and needs no model beyond speech to text.
+
+The phone also vibrates once, more briefly, when a question to you is marked.
+
+## Speaker names
+
+The speech service groups voices within a meeting as Person 1, 2, 3 from voice embeddings (ECAPA). Click a name in the transcript of the view after the meeting to give it a label; the label goes into the meeting's files, and the speech service keeps it for later meetings. A label saved from an earlier meeting comes back only as a suggestion, never as a confirmed name. Grouping is weaker when people talk over each other.
+
+Voice embeddings and labels stay on the host that runs the speech service and can be removed by name.

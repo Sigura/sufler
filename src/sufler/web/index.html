@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sufler</title>
+<style>
+  :root { color-scheme: dark; --bg: #111317; --panel: #181b21; --raised: #20242c; --line: #2a2f38;
+          --text: #e6e8eb; --dim: #8a929f; --faint: #5d6470; --accent: #6cb6ff; --me: #8fd19e;
+          --red: #ff5d5d; --amber: #ffc857; --violet: #c4a7ff; --teal: #5fd4c4; --radius: 8px; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, sans-serif;
+         display: flex; flex-direction: column; }
+  * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: var(--panel);
+           border-bottom: 1px solid var(--line); flex-wrap: wrap; min-height: 52px; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: var(--faint); flex: none; }
+  #dot.on { background: var(--red); box-shadow: 0 0 0 4px rgb(255 93 93 / 18%); }
+  #dot.paused { background: var(--amber); }
+  #status { font-weight: 600; font-size: 0.9em; }
+  #meta { color: var(--dim); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+          padding-left: 10px; margin-left: 2px; border-left: 1px solid var(--line); }
+  #meta:empty { border: 0; }
+  button, select, textarea, input { font: inherit; color: var(--text); background: var(--raised);
+           border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; }
+  header button { font-size: 0.85em; padding: 5px 11px; }
+  button { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+  button:hover { border-color: var(--accent); }
+  button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible {
+           outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.primary { background: var(--accent); color: #0b1016; border-color: var(--accent); font-weight: 600; }
+  #stop { color: var(--red); border-color: rgb(255 93 93 / 45%); }
+  #stop:hover { background: rgb(255 93 93 / 12%); border-color: var(--red); }
+  #alert { display: none; padding: 10px 16px; background: var(--red); color: #fff; font-weight: 600; }
+  #alert.show { display: block; animation: flash 0.5s 4; }
+  @keyframes flash { 50% { background: #7a1f1f; } }
+  @media (prefers-reduced-motion: reduce) { #alert.show { animation: none; } button { transition: none; } }
+  #warn { padding: 7px 16px; color: var(--amber); background: rgb(255 200 87 / 8%);
+          border-bottom: 1px solid var(--line); font-size: 0.85em; }
+  #launch, #offer, #done { width: min(720px, calc(100% - 32px)); margin: 16px auto 0; }
+  #launch .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: var(--dim); }
+  #launch input { flex: 1; min-width: 12em; }
+  #offer, #done { display: none; padding: 16px 18px; background: var(--panel);
+           border: 1px solid var(--line); border-radius: var(--radius); }
+  #offer.show, #done.show { display: block; }
+  #done { width: min(960px, calc(100% - 32px)); max-height: calc(100vh - 90px); overflow-y: auto; }
+  #offer-title, #done-title { font-weight: 600; margin-bottom: 10px; }
+  #offer label { color: var(--dim); font-size: 0.85em; }
+  #offer textarea { display: block; width: 100%; min-height: 96px; margin: 6px 0 12px; resize: vertical; }
+  #offer .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  #offer .row .primary { margin-left: auto; }
+  #offer:not(.interview) .for-interview { display: none; }
+  header select { font-size: 0.85em; padding: 4px 8px; }
+  #done pre { white-space: pre-wrap; font: inherit; margin: 0; color: var(--text); }
+  #talk-title { margin: 18px 0 4px; color: var(--faint); font-size: 0.75em; font-weight: 600;
+                letter-spacing: 0.08em; text-transform: uppercase; }
+  main { flex: 1; display: flex; min-height: 0; }
+  #outline { width: 290px; flex: none; overflow-y: auto; padding: 14px 10px; background: var(--panel);
+             border-right: 1px solid var(--line); }
+  #outline:empty { display: none; }
+  #outline::before { content: "Earlier"; display: block; padding: 0 10px 8px; color: var(--faint);
+             font-size: 0.75em; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+  #outline .section { padding: 6px 10px; margin-bottom: 2px; border-left: 2px solid transparent; border-radius: 0 6px 6px 0; }
+  #outline .title { font-weight: 600; font-size: 0.95em; line-height: 1.35; }
+  #outline .more { cursor: pointer; }
+  #outline .more > .title::after { content: " ›"; color: var(--faint); }
+  #outline .sub { color: var(--dim); font-size: 0.85em; font-weight: 600; margin-top: 6px; }
+  #center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 7px 16px; font-size: 0.88em;
+           color: var(--dim); background: var(--panel); border-bottom: 1px solid var(--line); }
+  #strip:empty { display: none; }
+  #strip span { padding: 2px 10px; border-radius: 999px; }
+  #strip .open { color: var(--accent); background: rgb(108 182 255 / 12%); font-weight: 600; }
+  #strip .sep { padding: 0; color: var(--faint); }
+  #strip .later { color: var(--faint); }
+  #outline .lines { color: var(--dim); font-size: 0.8em; line-height: 1.4; margin-top: 2px; }
+  #tiles { flex: 1; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start;
+           justify-content: center; gap: 8px 14px; padding: 14px 26px; overflow-y: auto; }
+  .tile { border-radius: var(--radius); border: 1px solid transparent; --g: var(--dim); }
+  .tile .kind { font-size: 0.62rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--g); }
+  .tile .title { font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+  .tile .line { color: var(--dim); }
+  .tile ul { margin: 6px 0 0; padding-left: 1.1em; }
+  .tile .src { margin-top: 6px; font-size: 0.75em; color: var(--accent); overflow-wrap: anywhere; }
+  /* the four sizes: r0 a word, r1 a sticker, r2 a card, r3 the subject of the talk now */
+  .r0 { padding: 2px 8px; color: var(--faint); font-size: 0.82em; }
+  .r0 .kind, .r0 .line, .r0 ul, .r0 .src { display: none; }
+  .r0 .title { font-weight: 500; border-bottom: 2px solid color-mix(in srgb, var(--g) 45%, transparent); }
+  .r1 { width: 215px; padding: 8px 12px; background: var(--panel); border-color: var(--line);
+        border-left: 3px solid var(--g); font-size: 0.86em; }
+  .r1 ul, .r1 .src { display: none; }
+  .r2 { width: 330px; padding: 12px 16px; background: var(--panel); border-color: var(--line);
+        border-left: 3px solid var(--g); }
+  .r2 .title { font-size: 1.18em; }
+  .r2 .src { display: none; }
+  .r3 { width: 500px; padding: 16px 20px; background: var(--raised); border-color: var(--accent);
+        box-shadow: 0 0 0 4px rgb(108 182 255 / 10%); font-size: 1.08em; }
+  .r3 .title { font-size: 1.5em; }
+  .r3 .line { color: var(--text); }
+  /* level 2, written by the sub agent when you gather a tile; shown only at the large size */
+  .details { display: none; }
+  .r3 .details { display: block; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .details p { margin: 0 0 6px; }
+  .details .example { color: var(--dim); }
+  .details .example::before { content: "Example: "; color: var(--faint); }
+  .r3 .details .src { display: block; }
+  .g-agenda { --g: var(--accent); } .g-last { --g: var(--amber); } .g-tasks { --g: var(--red); }
+  .g-people { --g: var(--me); } .g-prep { --g: var(--violet); } .g-talk { --g: var(--teal); }
+  .tile { cursor: pointer; position: relative; }
+  .tile .acts { position: absolute; top: 4px; right: 6px; display: none; gap: 4px; }
+  .tile:hover .acts, .tile.pinned .acts { display: flex; }
+  .tile.pinned .acts [data-act="dismiss"] { display: none; }
+  .tile:hover.pinned .acts [data-act="dismiss"] { display: inline; }
+  .tile .acts button { font-size: 0.7rem; padding: 1px 6px; line-height: 1.3; }
+  .tile.pinned .acts [data-act="pin"] { color: var(--accent); border-color: var(--accent); }
+  .r0 .acts { display: none !important; }
+  .box .count:not(:empty)::before { content: " · "; }
+  .box .count { color: var(--amber); }
+  .near { display: flex; flex-direction: column; align-items: center; gap: 4px; width: min-content; }
+  .near > .words { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 4px; width: 100%; }
+  .near > .words:empty { display: none; }
+  .box { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: 8px 14px;
+         position: relative; flex-basis: 100%; padding: 24px 14px 10px; border: 1px solid var(--line);
+         border-radius: 14px; background: rgb(108 182 255 / 4%); }
+  .box > .label { position: absolute; top: 5px; left: 14px; color: var(--accent); font-size: 0.66rem;
+         font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+  .phrase { display: grid; grid-template-columns: 4.6em 7.5em 1fr; column-gap: 12px; align-items: baseline;
+            padding: 5px 8px; border-radius: 6px; }
+  .phrase:hover { background: var(--panel); }
+  .phrase .time { color: var(--faint); font-size: 0.78em; font-variant-numeric: tabular-nums; }
+  .phrase .name { font-weight: 600; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .phrase .name.voice { cursor: pointer; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; }
+  .phrase.me .name { color: var(--me); }
+  .phrase .text { overflow-wrap: anywhere; }
+  .divider { display: flex; align-items: center; gap: 10px; margin: 18px 0 6px; padding: 0 8px; color: var(--dim);
+             font-size: 0.8em; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+  .divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+  .part:first-child .divider { margin-top: 0; }
+  @media (max-width: 700px) {
+    body { font-size: 16px; }
+    header { padding: 8px 12px; gap: 6px 8px; }
+    header button { font-size: 0.78em; padding: 4px 8px; }
+    #meta { flex-basis: 100%; order: 1; border: 0; padding: 0; }
+    main { flex-direction: column; }
+    #outline { width: auto; max-height: 30vh; border-right: 0; border-bottom: 1px solid var(--line); }
+    #tiles { padding: 10px; }
+    .r1, .r2, .r3 { width: 100%; }
+    .phrase { grid-template-columns: auto 1fr; row-gap: 1px; }
+    .phrase .time { grid-row: 1; grid-column: 1; }
+    .phrase .name { grid-row: 1; grid-column: 2; }
+    .phrase .text { grid-column: 1 / -1; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <span id="dot"></span><span id="status">Connecting</span><span id="meta"></span>
+  <select id="callpack" title="Interview type: another pack, the outline and tiles stay" hidden></select>
+  <button id="pause" hidden>Pause</button>
+  <button id="new_section" hidden>New section</button>
+  <button id="undo_section" hidden>Undo section</button>
+  <button id="private" hidden>Private</button>
+  <button id="stop" hidden>Stop</button>
+</header>
+<div id="alert" role="alert"></div>
+<div id="warn" role="status" hidden></div>
+<section id="offer">
+  <div id="offer-title"></div>
+  <label for="agenda">Agenda, one item per line (optional)</label>
+  <textarea id="agenda"></textarea>
+  <div class="row">
+    <label for="kind">Preset</label>
+    <select id="kind"><option value="meeting">Meeting</option><option value="interview">Interview</option></select>
+    <label for="pack" class="for-interview">Type</label>
+    <select id="pack" class="for-interview"></select>
+    <label for="profile">Profile</label>
+    <select id="profile"><option value="company">Company</option><option value="private">Private</option></select>
+    <button id="start" class="primary">Start (Enter)</button>
+  </div>
+</section>
+<section id="done">
+  <div id="done-title"></div><pre id="done-text"></pre>
+  <div id="talk-title" hidden>Transcript · click a name to label the voice</div>
+  <div id="talk"></div>
+</section>
+<section id="launch">
+  <div class="row">
+    <label for="title">Call</label>
+    <input id="title" placeholder="title, e.g. Standup" size="40">
+    <button id="sound" title="Your microphone and what your speakers play">Listen to sound</button>
+  </div>
+</section>
+<main>
+  <nav id="outline" aria-label="Earlier sections"></nav>
+  <div id="center">
+    <div id="strip" aria-label="Open section"></div>
+    <div id="tiles" aria-live="off"></div>
+  </div>
+</main>
+<script type="module" src="/page.js"></script>
+</body>
+</html>

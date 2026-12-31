@@ -1,0 +1,178 @@
+# The window
+
+Sufler is one window. You put it on a screen you do not share, and it stays there. The same layout opens as a page on the phone and the second notebook.
+
+The window never shows the transcript. You hear the talk; the window shows what helps with it: subjects prepared for the call, what was said about them before, and what may come next. The transcript is still written, for the stages and for the stored files.
+
+## Tiles
+
+Every subject Sufler has for the call is a tile: one you prepared, one taken from stored meetings, or one that came up in the talk. Nobody knows in advance how a call will go, so before it starts all the predicted subjects are on screen. Once the call runs, the tiles close to the talk grow and show more, and you see what is likely in the next 40 seconds.
+
+| Tiles | From |
+|---|---|
+| Agenda | one per item of `agenda.md` |
+| Last time | decisions and open points of the last meeting in the series |
+| Your tasks | open tasks for you, with dates |
+| People | one per person labelled in earlier meetings of the series: what they asked or decided before |
+| Prepared subjects | your subject documents for the pack, and for an interview the cues from `questions.md` |
+| From the talk | questions to you, and subjects that no other tile covers, found by the outline keeper; the title is the keeper's wording, never the phrase; a question to you arrives large, a task or design question as a card, any other subject as a sticker |
+
+A tile has one of four sizes. The size says how close the subject is to the talk now. The signals that set it are on the Packs page.
+
+| Size | Shows | When |
+|---|---|---|
+| Word | the title in small type, beside the tile it is closest to | no signal |
+| Sticker | the title and one line | before the call; in the call, after a weak signal |
+| Card | the answer line and up to 3 points | after a strong signal, or gathered by your click |
+| Large | the points, the exact facts and a link to your note | the subject of the talk now |
+
+| Rule | Detail |
+|---|---|
+| Before the call | every tile is a sticker; agenda items and your tasks are cards |
+| Words | a tile shows the words closest to it above and below: 2 by a sticker, 4 by a card, 6 by a large tile, the closest next to the tile; closeness is the key words two tiles share plus the phrases that gave both a signal; a word with no close tile, or over the count, keeps its place in the order |
+| Colour | the colour of the edge says which group of the first table the tile belongs to |
+| Next | a tile expected in the next 40 seconds has a dashed border and the mark "next" |
+| Limit | at most 2 large tiles and 5 cards; when a sixth card arrives, the oldest one shrinks to a sticker |
+| Fading | a tile with no new signal for 2 minutes shrinks one size, down to a word |
+| Place | tiles keep their order; a change of size never reorders them |
+| Mouse over | no tile changes size while the mouse pointer is over the tiles |
+| New tile | a tile that appeared or changed size less than 0.3 seconds ago ignores a click |
+| While you speak | tiles do not change, except the tile for a question asked before you began to speak |
+| Pin | a pinned tile keeps its size for the whole call: it neither grows, fades nor gives way to the limit, though it still counts in it; `Pin` on the tile, or P with the pointer over it, pins it and again lets it go |
+| Dismiss | Delete with the pointer over a tile, or × on it, removes a tile that came from a wrong mark; it counts as not useful |
+| Scope | Company and Personal tiles never mix |
+| Same look | tiles look and behave the same in the meeting and interview layouts; only what fills them differs |
+
+The "next" mark is a forecast, and each preset makes it from different material.
+
+| Preset | "Next" comes from |
+|---|---|
+| Interview | the sections likely to come next, from `questions.md` and the type's topics; terms the interviewer just used |
+| Meeting | subjects linked to the open section in stored meetings: decisions, open tasks, people |
+
+## Presets
+
+You pick a preset before the call. You know what the call will be, so nothing is guessed. Sufler remembers the last preset for the title you type or pick at the start and offers it as the default. The active window's title only orders the list of recent titles. Enter accepts it.
+
+The language, and for an interview the type, can be changed from the top bar during the call. A new type loads its pack and skill list from the next phrase on. The outline and the tiles stay.
+
+| Preset | You choose | Loads |
+|---|---|---|
+| Meeting + language + profile | the meeting language and the profile, Company or Personal; Company is the default | that profile, a meeting pack, the meeting layout |
+| Interview + language | the interview language and a type | the Interview profile, the pack of that type, the interview layout |
+
+The default interview type is `Data Scientist`. Other types are packs you add.
+
+## Layout
+
+| Area | Shows | Size |
+|---|---|---|
+| Top bar | preset, type, languages, listening state, delay, cost, actions | one line |
+| Outline | the open section and its subsections as a strip of titles, then the agenda items nobody has talked about yet | one line at the top of the main area, above the tiles; in the coding view of an interview, a column at the right end, as a list |
+| Earlier sections | the top-level sections the talk has left, each with its 2 compact lines, newest at the bottom; a click on one shows its subsections | a narrow column on the left; in the coding view of an interview, under the outline list at the right end; hidden at the start, until the talk leaves its first section |
+| Subtitles | the last 2 phrases of others, translation only | strip under the outline; hidden when no translation is needed |
+| Tiles | every subject of the call, sized by how close it is to the talk | the main area; in the coding view of an interview, a column on the right |
+| Coding space | one tab per coding task | interview only: the large area on the left of the coding view |
+
+The meeting and interview layouts place the outline and the earlier sections the same way. When a top-level section closes, it moves from the strip to the column as one entry, its subsections folded into it. When the talk goes back to it, it returns to the strip.
+
+A meeting has no coding view. On the phone the areas become tabs: outline, tiles, code.
+
+## Compact layout
+
+Looking at another screen shows on camera. The compact layout is a narrow strip that you put under the camera, so your eyes stay near it. It shows the listening state and, for the largest tile, the title, the first line and the facts. The `Compact` action switches between the strip and the full window.
+
+## Gather and divide
+
+You can direct the forecast. A click tells Sufler which subject matters now, and it brings everything related to it together.
+
+| Input | Effect |
+|---|---|
+| A click on a tile | the tile becomes large, and the tiles related to it gather beside it as cards in one frame; the other tiles shrink to stickers below, except pinned ones |
+| A click on a word | the same, for the subject of that word |
+| A second click, or Esc | lets go; sizes follow the talk again, and the sub agent stops after the level it is writing |
+| A double click on a tile | divides it into tiles of the same kind, one per point, each with its own words; a part can be gathered and divided again |
+| Arrow keys and Enter | move between tiles and gather one |
+
+| Rule | Detail |
+|---|---|
+| Strong signal | your click counts as a strong signal for the subject and for those related to it, so the next forecast starts from them |
+| Details | a sub agent writes level 2 for the gathered tile, and it grows in place |
+| Analysis goes on | the outline, the subtitles, other tiles and the coding tabs keep updating while tiles are gathered |
+| Nothing moves under your eyes | the frame keeps its place; new tiles wait behind a counter in the frame's label and show when you let go |
+| Kept | what was written stays with the tile and shows at once the next time |
+| One at a time | gathering another tile moves the sub agent to it |
+| Text | selectable and copyable; a tile never redraws while you hold a selection |
+
+## What a tile holds
+
+The content of a tile has levels, and each level is filled only when needed.
+
+| Level | Content | Filled |
+|---|---|---|
+| 0 | title, 12 words at most, and one line | at once |
+| 1 | the answer line and up to 3 points | at once, for questions to you and for subjects from your prepared documents |
+| 2 | explanation in plain words, an example, a diagram, sources with links | when you gather the tile; a sub agent writes it |
+| 3 | a deeper dive on one point | when you divide the tile and gather that part |
+
+## Questions view and coding view
+
+An interview has two views. The questions view is the tiles. The coding view gives the large area to the code. The talk goes on during a coding task and questions keep coming, so the tiles stay on screen in the coding view, as a column.
+
+| Action | Effect |
+|---|---|
+| `Code` | switches to the coding view; the button shows how many tasks there are, with a badge for a new one |
+| `Next task` | brings the next coding tab to the front |
+| `Questions` | returns to the questions view |
+
+| Rule | Detail |
+|---|---|
+| First task | the `Code` button appears with the first coding task; Sufler never switches the view by itself |
+| Columns | left to right: the code, the tile column, then the outline column at the right end |
+| Tile column | in the coding view the tiles are one column beside the code, the largest on top; below the first three, a tile is one line |
+| Outline column | the open section and its subsections as a list, with the earlier sections under it |
+| Click on a tile | opens the tile in the details column: the details become a column view, the way columns open in a file manager, with the tile at full size and the tiles related to it; a click in that view opens the next column there |
+| Code keeps its place | the code keeps at least half of the window; when a new column in the details does not fit, the leftmost of those columns closes |
+| Let go | a second click or Esc closes the columns opened from that tile; when none is left, the details show the outline again |
+| Question to you | its tile arrives large on top of the column, as it does in the questions view |
+| Same tiles | both views show the same tiles with the same sizes and signals; only their arrangement differs |
+
+## Coding space
+
+| Rule | Detail |
+|---|---|
+| A tab per task | the title comes from the task; the task text is shown as captured, with its source: extension, selection, screenshot or speech |
+| Bound source | the task is read from the tab or window bound with `Task is here`; a change there makes a new version or a new tab with nobody saying it aloud |
+| Same task again | the existing tab gets a mark; no second tab |
+| Task changed a little | a new version inside the same tab, with the difference shown |
+| New task | a new tab with a badge; the tab you are reading stays in front |
+| Inside a tab | the task, the approach in 3 lines, the code, complexity, the check result, follow-up questions |
+| Check | the code checker lints the code, then runs it on the examples from the task in the in-memory sandbox described on the Architecture page; the tab says pass, fail or not run |
+| Type size | chosen once for each block when it appears, from its length, in 3 fixed steps; a block on screen never changes size, and all text can be selected |
+| Languages | code and names in the language of the task; comments in the language you speak |
+| Close | a tab closes with a click; `Undo close` brings it back |
+| Your own code | with the extension, the tab compares the code you type with the checked solution and marks where they differ |
+
+## The window itself
+
+| Rule | Detail |
+|---|---|
+| Keyboard | the window never takes the keyboard from the app you type in |
+| Place | you place it and it stays there; Sufler never moves it, and only reads which screen it is on, for the warning |
+| Warning | a red mark when it sits on the screen that holds the meeting |
+| Type | large, with a dark theme |
+
+X11 cannot hide a window from screen capture, so keeping it on a screen you do not share is what keeps it out of the call.
+
+## After the meeting
+
+A summary view opens for you to confirm. The same text goes to Telegram once the assistant bot exists.
+
+| Part | Content |
+|---|---|
+| Summary | 5 lines |
+| Transcript | the whole talk by section, with voices and times; the only place the window shows it |
+| Decisions | each with the person who made it |
+| Tasks for me | each with a date when one was said |
+| Tiles and coding tabs | tiles that were a card or larger, and the tabs, marked used or not useful; you mark the ones that are still unmarked |
+| Prep list | questions that got a weak answer, and words that were misspelled, offered as additions to the pack |

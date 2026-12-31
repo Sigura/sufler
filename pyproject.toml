@@ -1,0 +1,40 @@
+[project]
+name = "sufler"
+version = "0.1.0"
+description = "Dialog helper: live transcript, sections and a summary for a meeting"
+requires-python = ">=3.12"
+dependencies = [
+    "websockets>=15",
+]
+
+[project.scripts]
+sufler = "sufler.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "mypy>=1.11",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.13"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["build", "release", "node_modules"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+# Russian cue phrases and names are part of the code; "ambiguous Unicode" warnings are noise here.
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src"]

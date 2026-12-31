@@ -1,0 +1,62 @@
+[project]
+name = "sufler-speech"
+version = "0.1.0"
+description = "Speech service of Sufler for the GPU server: speech pieces, text and voice groups"
+requires-python = ">=3.12"
+dependencies = [
+    "websockets>=15",
+]
+
+[project.optional-dependencies]
+# The models; the tests run without them.
+engine = [
+    "faster-whisper>=1.1",
+    "silero-vad>=5.1",
+    "speechbrain>=1.0",
+    # ctranslate2 (faster-whisper) is built for CUDA 12; torch from PyPI brings CUDA 13.
+    # torchaudio must match torch's release, and 2.11 is the newest pair built for CUDA 12.
+    "torch>=2.11,<2.12",
+    "torchaudio>=2.11,<2.12",
+]
+
+[project.scripts]
+sufler-speech = "sufler_speech.server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "mypy>=1.11",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu126" }
+torchaudio = { index = "pytorch-cu126" }
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[build-system]
+requires = ["uv_build>=0.9,<0.13"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["faster_whisper", "silero_vad", "speechbrain.*", "torch", "numpy"]
+ignore_missing_imports = true

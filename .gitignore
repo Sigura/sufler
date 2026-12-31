@@ -1,0 +1,12 @@
+.venv/
+node_modules/
+__pycache__/
+dist/
+build/
+release/
+src/sufler/web/*.js
+.devbox/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+drive2.mjs

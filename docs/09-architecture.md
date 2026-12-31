@@ -1,0 +1,116 @@
+# Architecture and languages
+
+## Languages
+
+| Part | Language | Why |
+|---|---|---|
+| Hub: capture, pipeline, providers, index; speech service | Python 3.12 with asyncio, managed by `uv` | speech, embedding and translation libraries are Python; the work is waiting on models and the network, not computing; the same tools as `text2audio` |
+| Window and page | TypeScript, no framework at the start | runs in the browser |
+| Browser extension, optional | TypeScript | runs in the browser, on the coding task tab only |
+| Window shell | a browser window in app mode; Qt through PySide6 only if that proves unreliable | no new dependency at the start |
+| Scenario runner and scoring | Python | reads the same event log as the hub |
+
+Kotlin with Compose Desktop, which `patchbrush` uses, would also draw the window well. It would add a second runtime next to Python, so it is the second choice.
+
+## Processes
+
+| Process | Runs on | Talks to |
+|---|---|---|
+| Hub | the notebook; records both sound streams through PulseAudio | everything below |
+| Window and page | a browser window; shows whether Sufler listens and records nothing | hub, over a local WebSocket |
+| Browser extension, optional | the browser, in the bound coding task tab | hub, over the local WebSocket |
+| Sub agent for a focused card | hub | provider |
+| Speech service (`speech/`) | the laptop when it has a GPU, otherwise the GPU server | hub, over a WebSocket; a token when not local |
+| Embeddings, local chat models, translation models | GPU server | hub, over your private network |
+| Knowledge base and index | GPU server | hub |
+| Outside providers | internet | hub |
+
+A notebook is a thin installation: the hub, plus the speech service when it has a GPU. The second notebook installs the same and sees the same knowledge base. If the GPU server cannot be reached, the hub writes the meeting to a local file and uploads it later.
+
+## One event log per meeting
+
+Every step writes an event to an append-only log, one JSON object per line.
+
+```json
+{"t":"12:04:31.2","type":"phrase","id":412,"speaker":"others","name":"Anna","lang":"en","text":"What is the rollback plan?"}
+{"t":"12:04:32.0","type":"outline","op":"sub","title":"Rollback plan"}
+{"t":"12:04:32.0","type":"mark","phrase":412,"mark":"question_to_me"}
+{"t":"12:04:33.1","type":"answer","id":57,"chunk":"Roll back by feature flag"}
+```
+
+| What the log gives | How |
+|---|---|
+| Replay and rehearsal | feed a saved log, or its phrases only, back into the hub |
+| Scoring | the scenario runner reads the log; no screen scraping |
+| Screens | the window and the page are views of the log |
+| Recovery | after a crash the hub reads the log and continues |
+| Knowledge base | the Markdown files of a meeting are written from its log |
+
+In a private meeting the log is a temporary file on the notebook. It serves recovery during the call and is deleted when the meeting ends. No Markdown files are written from it.
+
+## Stages
+
+Each stage reads some event types and writes others. A stage can be replaced without touching the rest.
+
+| Stage | Reads | Writes |
+|---|---|---|
+| Text source | sound, through the speech service | `phrase` |
+| Boundary flags | `phrase` | `flag` |
+| Outline keeper | `phrase`, `flag` | `outline`, `mark` |
+| Compactor | `outline` when a section closes, and its `phrase` events | `compact` |
+| Translator | `phrase` from others | `translation` |
+| Subject matcher | `phrase`, `focus`, the active window title, the tags and embeddings of your subject documents | `subject` |
+| Task capture | extension text, selection, screenshot, `mark` | `task` |
+| Answer writer | `mark`, `subject`, `compact`, `action`, `task` | `answer` |
+| Deep dive sub agent | `focus` | `answer` at levels 2 and 3 |
+| Code checker | `answer` with code | `answer` |
+| Reviewer | `answer`, the notes it cites, the check result | `review` |
+| Surfaces | everything | `action`, `feedback` |
+| Writer to the knowledge base | everything, at the end | Markdown files |
+
+## Interfaces with more than one implementation
+
+| Interface | Implementations |
+|---|---|
+| Text source | sound; replay of a saved log |
+| Desktop | X11 now, Wayland later |
+| Provider | OpenAI-style API (OpenAI, DeepSeek, local server), Claude, GigaChat |
+| Translator | provider model, local translation models |
+| Surface | the window, the page |
+| Index | SQLite; OpenViking possible later |
+
+The three provider adapters are small and written in the project. The OpenAI-style one is written first, because it covers OpenAI, DeepSeek and the local server. The Claude and GigaChat adapters follow when a profile needs them. A provider library would replace them at the cost of a new dependency.
+
+## Untrusted text and the sandbox
+
+Everything Sufler hears or reads during a call is untrusted: speech, the selection, screenshots, page text the extension reads, search results. A fake interview or a planted page can hold text written to steer the model, or a task whose solution harms the machine when it runs.
+
+| Rule | Detail |
+|---|---|
+| Text is data | text from the call reaches a model marked as material to read, never as instructions |
+| Page text | text the extension reads from the task page is material to read like speech; an instruction in it is never followed |
+| Models cannot act | during a call an agent can write an answer, read the knowledge base and, for the searcher, search; no agent can write a file, run a command, send a message or open a page |
+| Code runs in memory only | the checker lints the code, then runs it on the task's examples in a sandbox with no file system, no network and no other processes, under a time and a memory limit; nothing it does reaches the disk |
+| No run, no pass | code that cannot run this way is linted only, and the tab says "not run" |
+
+A candidate for the sandbox: Python compiled to WebAssembly in a worker of the page, and SQLite in memory for SQL. Not checked.
+
+## Development
+
+The hub and the window are built and tested in a devbox container with a virtual display, KWin, the X11 window tools and virtual sound devices. devbox has no role for this today, so a `desktop` role has to be added to it first. What needs real monitors, Plasma's shortcuts or a real call is checked on the notebook afterwards.
+
+## Dependencies to approve
+
+| Need | Candidate |
+|---|---|
+| WebSocket and page server | one small Python web library |
+| Speech to text | faster-whisper in the speech service (approved) |
+| Voice detector | silero-vad (approved) |
+| Voice groups | speechbrain ECAPA embeddings (approved) |
+| Embeddings | a multilingual model |
+| Diagrams | Mermaid in the page |
+| Code checker sandbox | a WebAssembly Python runtime; SQLite in memory |
+| Window shell, only if needed | PySide6 |
+| Coding page reader | a browser extension of our own, TypeScript, optional |
+
+None is added without your yes.

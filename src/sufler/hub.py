@@ -1,0 +1,452 @@
+"""The hub process: serves the page and its WebSocket, and runs the meeting from sound."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import shutil
+import tempfile
+import time
+from datetime import datetime
+from http import HTTPStatus
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+from websockets.asyncio.server import ServerConnection, broadcast, serve
+from websockets.datastructures import Headers
+from websockets.exceptions import ConnectionClosed
+from websockets.http11 import Request, Response
+
+from . import writer
+from .config import Config
+from .events import Event, EventLog, clock, read_log
+from .meeting import Meeting
+from .provider import Chat, Embed, Gate, chat_once, embed_once
+from .sound import Sound, parec
+
+TICK_S = 0.5
+STATIC = {"/": ("index.html", "text/html"), "/page.js": ("page.js", "text/javascript")}
+VIEW_EVENTS = {"phrase", "outline", "compact"}
+WORD_EVENTS = {"tile", "signal"}
+# A wrong microphone or output device is costly to notice late.
+NO_SPEECH_S = 20
+
+
+def state_dir() -> Path:
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    base = Path(runtime) if runtime else Path(tempfile.gettempdir()) / f"sufler-{os.getuid()}"
+    path = base / "sufler" if runtime else base
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path
+
+
+class Hub:
+    def __init__(
+        self,
+        config: Config,
+        allow_hosts: tuple[str, ...] = (),
+        state: Path | None = None,
+        chat: Chat = chat_once,
+        embed: Embed = embed_once,
+    ):
+        self.chat = chat
+        self.embed = embed
+        self.config = config
+        self.hosts = {"127.0.0.1", "localhost", *allow_hosts}
+        self.state = state or state_dir()
+        self.pointer = self.state / "current"
+        self.meeting: Meeting | None = None
+        self.gate: Gate | None = None
+        self.pages: set[ServerConnection] = set()
+        self.done: dict[str, Any] | None = None
+        self.last_heard = 0.0
+        self.no_speech = False
+        self.sound: Sound | None = None
+        self.recorder = parec
+        self.sound_trouble = ""
+        # The meeting that just ended, its files as written and its speech session: voices are
+        # labelled in the view after the meeting.
+        self.last: Meeting | None = None
+        self.last_sound: Sound | None = None
+        self.written: dict[str, str] = {}
+
+    # ── meeting life ────────────────────────────────────────────────────────
+
+    def _gate(self, profile: str) -> Gate:
+        def log_call(**fields: Any) -> None:
+            if self.meeting and not self.meeting.ended:
+                self.meeting.emit("call", **fields)
+
+        return Gate(self.config.profile(profile), log_call, self.chat, self.embed)
+
+    def _attach(self, meeting: Meeting) -> None:
+        self.meeting = meeting
+        self.gate = meeting.gate = self._gate(meeting.profile)
+        self.last_heard = time.monotonic()
+        meeting.log.listeners.append(self._on_event)
+        self.pointer.write_text(str(meeting.log.path))
+
+    def recover(self) -> bool:
+        """arch-02: a meeting that was open when the hub died goes on from its log."""
+        if not self.pointer.exists():
+            return False
+        path = Path(self.pointer.read_text())
+        if not path.exists():
+            self.pointer.unlink()
+            return False
+        meeting = Meeting.resume(path, self.config)
+        if meeting.ended:
+            meeting.log.close()
+            self.pointer.unlink()
+            return False
+        self._attach(meeting)
+        if self.config.speech:
+            self._start_sound()
+        return True
+
+    def start(
+        self,
+        profile: str,
+        agenda: list[str],
+        title: str = "",
+        kind: str = "meeting",
+        pack: str = "",
+    ) -> None:
+        """An interview loads the pack of its type, `Data Scientist` when none is chosen (win-07);
+        a meeting loads the pack named after the call, when you made one."""
+        title = title or "Call"
+        kind, pack = self._preset(kind, pack, title)
+        now = datetime.now()
+        if self.config.profile(profile).store:
+            name = f"{now:%Y-%m-%d-%H%M}-{writer.slug(title)}"
+            path = self.config.kb / "meetings" / f"{now:%Y}" / f"{now:%m}" / name / "events.jsonl"
+        else:
+            path = self.state / "private.jsonl"
+        header = {
+            "date": f"{now:%Y-%m-%d}",
+            "profile": profile,
+            "title": title,
+            "app": "sound",
+            "kind": kind,
+        }
+        self.done, self.last, self.written = None, None, {}
+        self._broadcast({"type": "reset"})
+        meeting = Meeting(EventLog(path), self.config, None)
+        meeting.profile = profile
+        self._attach(meeting)
+        meeting.emit("meeting", **header)
+        meeting.emit("pack", pack=pack, skills=writer.skills(self.config.kb, pack))
+        for index, item in enumerate(agenda, 1):
+            meeting.emit("outline", op="agenda", id=index, title=item)
+        # The tiles of the brief go into the log, so replay and recovery keep their sizes.
+        for tile in writer.brief(self.config.kb, title, profile, pack):
+            meeting.emit("tile", op="add", **tile)
+        self._start_sound()
+        self._announce()
+
+    def _preset(self, kind: str, pack: str, title: str) -> tuple[str, str]:
+        if kind != "interview":
+            return "meeting", writer.slug(title)
+        return kind, pack if pack in writer.packs(self.config.kb) else writer.DEFAULT_PACK
+
+    def _start_sound(self) -> None:
+        meeting, speech = self.meeting, self.config.speech
+        assert meeting and speech
+
+        async def heard(msg: dict[str, Any], at: datetime) -> None:
+            self.last_heard = time.monotonic()
+            if self.no_speech:
+                self.no_speech = False
+                self._announce()
+            await meeting.heard(
+                clock(at),
+                str(msg.get("stream")),
+                str(msg.get("voice", "")),
+                msg.get("suggest") if isinstance(msg.get("suggest"), str) else None,
+                str(msg.get("text", "")),
+                str(msg.get("lang", "en")),
+            )
+
+        def trouble(text: str) -> None:
+            if text != self.sound_trouble:
+                self.sound_trouble = text
+                self._announce()
+
+        self.sound = Sound(
+            speech, list(self.config.names), heard, trouble, lambda: meeting.paused, self.recorder
+        )
+        self.sound.start()
+
+    def make_private(self) -> None:
+        """cap-03: from here on only local models are called, and nothing of the meeting stays."""
+        meeting = self.meeting
+        if not meeting or meeting.profile == "private":
+            return
+        meeting.emit("action", name="private")
+        old = meeting.log.path
+        listeners = meeting.log.listeners
+        meeting.log.close()
+        new = self.state / "private.jsonl"
+        shutil.move(old, new)
+        with contextlib.suppress(OSError):  # the folder may hold files of the user: then it stays
+            old.parent.rmdir()
+        meeting.log = EventLog(new)
+        meeting.log.listeners = listeners
+        if self.gate:
+            self.gate.close()
+        self.gate = meeting.gate = self._gate("private")
+        self.pointer.write_text(str(new))
+        self._announce()
+
+    async def finish(self) -> None:
+        meeting = self.meeting
+        if not meeting:
+            return
+        sound, self.sound, self.sound_trouble = self.sound, None, ""
+        if sound:
+            await sound.stop()
+        await meeting.finish(clock())
+        meeting.log.close()
+        self.done = {"type": "done", "profile": meeting.profile}
+        if self.config.profile(meeting.profile).store:
+            folder = meeting.log.path.parent
+            self.written = await writer.write(meeting, folder, self.gate)
+            # Written only now: a meeting made private leaves no trace, its title included.
+            kind = meeting.header.get("kind", "meeting")
+            chosen = {"kind": kind, "profile": meeting.profile}
+            if kind == "interview":
+                chosen["pack"] = meeting.pack
+            writer.remember(self.config.kb, str(meeting.header.get("title", "")), chosen)
+            self.last, self.last_sound = meeting, sound
+            self._done_view()
+        else:
+            if sound:
+                await sound.close()
+            meeting.log.path.unlink()
+        self.pointer.unlink(missing_ok=True)
+        self.meeting = self.gate = None
+        self._broadcast(self.done)
+        self._announce()
+
+    def _done_view(self) -> None:
+        assert self.last and self.done
+        self.done |= {
+            "folder": str(self.last.log.path.parent),
+            "summary": self.written["summary.md"],
+            "sections": writer.sections(self.last),
+        }
+
+    async def _label_after(self, voice: str, label: str) -> None:
+        """A label given in the view after the meeting: into the log, the files that still hold
+        what Sufler wrote, and the speech service for later meetings."""
+        last = self.last
+        assert last
+        last.log = EventLog(last.log.path)
+        last.emit("voice", voice=voice, name=label)
+        last.log.close()
+        folder = last.log.path.parent
+        for name, text in writer.relabelled(last, self.written).items():
+            path = folder / name
+            # kb-02: a file you changed since the meeting is yours and is not written again.
+            if path.is_file() and path.read_text(encoding="utf-8") == self.written[name]:
+                path.write_text(text, encoding="utf-8")
+                self.written[name] = text
+        if self.last_sound:
+            await self.last_sound.label(voice, label)
+        self._done_view()
+        self._broadcast({"type": "voice", "voice": voice, "name": label})
+
+    def _brief(self, title: str, profile: str, pack: str) -> dict[str, Any]:
+        known = profile in self.config.profiles
+        tiles = writer.brief(self.config.kb, title, profile, pack) if known else []
+        last = writer.preset(self.config.kb, title)
+        if last and last.get("profile") not in self.config.profiles:
+            last = None
+        return {"type": "brief", "title": title, "profile": profile, "tiles": tiles, "preset": last}
+
+    def change_pack(self, pack: str) -> None:
+        """win-14: another interview type during the call. The next keeper call gets its skill
+        list, and the notes and agenda of the old type give way to those of the new one; the
+        outline and every other tile stay."""
+        m = self.meeting
+        kb = self.config.kb
+        if not m or m.header.get("kind") != "interview" or pack == m.pack:
+            return
+        if pack in writer.packs(kb):
+            old = m.pack
+            m.emit("pack", pack=pack, skills=writer.skills(kb, pack))
+            title = str(m.header.get("title", ""))
+            tiles = [
+                t | {"id": f"{t['group']}-{pack}-{n}"}
+                for n, t in enumerate(writer.brief(kb, title, m.profile, pack), 1)
+                if t["group"] in ("prep", "agenda")
+            ]
+            m.swap_notes(old, tiles)
+            self._announce()
+
+    # ── clients ─────────────────────────────────────────────────────────────
+
+    def _state(self) -> dict[str, Any]:
+        m = self.meeting
+        return {
+            "type": "state",
+            "listening": bool(m and not m.paused),
+            "paused": bool(m and m.paused),
+            "profile": m.profile if m else None,
+            "title": m.header.get("title") if m else None,
+            "kind": m.header.get("kind", "meeting") if m else None,
+            "pack": m.pack if m else None,
+            "packs": writer.packs(self.config.kb),
+            "default_pack": writer.DEFAULT_PACK,
+            "me": list(self.config.names),
+            "no_speech": bool(m and not m.paused and self.no_speech),
+            "sound": self.config.speech is not None,
+            "sound_trouble": self.sound_trouble,
+        }
+
+    def _broadcast(self, message: dict[str, Any]) -> None:
+        broadcast(self.pages, json.dumps(message, ensure_ascii=False))
+
+    def _announce(self) -> None:
+        self._broadcast(self._state())
+
+    def _on_event(self, event: Event) -> None:
+        self._broadcast(event)
+        if self.meeting and event["type"] in VIEW_EVENTS:
+            self._broadcast({"type": "outline_view", "sections": self.meeting.outline.view()})
+        if self.meeting and event["type"] in WORD_EVENTS:
+            self._broadcast({"type": "words_view", "near": self.meeting.words()})
+
+    async def _from_page(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+        kind, m = msg.get("type"), self.meeting
+        if kind == "brief" and not m:
+            title = str(msg.get("title") or "Call")[:200]
+            _, pack = self._preset(str(msg.get("kind")), str(msg.get("pack") or ""), title)
+            brief = self._brief(title, str(msg.get("profile") or "company"), pack)
+            await ws.send(json.dumps(brief, ensure_ascii=False))
+        elif kind == "start" and not m and self.config.speech:
+            profile = str(msg.get("profile") or "company")
+            agenda = [line.strip("-*• \t") for line in str(msg.get("agenda", "")).splitlines()]
+            agenda = [line for line in agenda if line]
+            if profile in self.config.profiles:
+                if self.last_sound:
+                    await self.last_sound.close()
+                    self.last_sound = None
+                self.start(
+                    profile,
+                    agenda,
+                    str(msg.get("title", ""))[:200],
+                    str(msg.get("kind") or "meeting"),
+                    str(msg.get("pack") or ""),
+                )
+        elif kind == "pack" and isinstance(msg.get("pack"), str):
+            self.change_pack(msg["pack"])
+        elif kind == "label_voice":
+            voice, label = str(msg.get("voice", "")), str(msg.get("name", "")).strip()[:60]
+            if not voice or voice == "me" or not label:
+                return
+            if m:
+                m.emit("voice", voice=voice, name=label)
+                # A private meeting leaves nothing behind, a label included.
+                if self.sound and self.config.profile(m.profile).store:
+                    await self.sound.label(voice, label)
+            elif self.last:
+                await self._label_after(voice, label)
+        elif kind == "focus" and m:
+            tile = msg.get("tile")
+            m.focus(tile if isinstance(tile, str) else None)
+        elif kind == "divide" and m and isinstance(msg.get("tile"), str):
+            m.divide(msg["tile"])
+        elif kind == "pin" and m and isinstance(msg.get("tile"), str):
+            m.pin(msg["tile"])
+        elif kind == "dismiss" and m and isinstance(msg.get("tile"), str):
+            m.dismiss(msg["tile"])
+        elif kind == "action" and m:
+            name = msg.get("name")
+            if name == "stop":
+                await self.finish()
+            elif name == "private":
+                self.make_private()
+            elif isinstance(name, str):
+                m.action(name)
+                if name == "pause":
+                    self.last_heard, self.no_speech = time.monotonic(), False
+                self._announce()
+
+    async def _handle(self, ws: ServerConnection) -> None:
+        role = None
+        try:
+            async for raw in ws:
+                msg = json.loads(raw)
+                if not isinstance(msg, dict):
+                    continue
+                if role is None:
+                    role = msg.get("hello")
+                    if role != "page":
+                        return
+                    await self._welcome(ws)
+                else:
+                    await self._from_page(ws, msg)
+        except ConnectionClosed:
+            pass
+        finally:
+            self.pages.discard(ws)
+
+    async def _welcome(self, ws: ServerConnection) -> None:
+        """A screen is a view of the log: a page that opens late gets the whole log first."""
+        await ws.send(json.dumps(self._state(), ensure_ascii=False))
+        await ws.send(json.dumps({"type": "reset"}))
+        if self.meeting:
+            for event in read_log(self.meeting.log.path):
+                await ws.send(json.dumps(event, ensure_ascii=False))
+            view = {"type": "outline_view", "sections": self.meeting.outline.view()}
+            await ws.send(json.dumps(view, ensure_ascii=False))
+            words = {"type": "words_view", "near": self.meeting.words()}
+            await ws.send(json.dumps(words, ensure_ascii=False))
+        elif self.done:
+            await ws.send(json.dumps(self.done, ensure_ascii=False))
+        self.pages.add(ws)
+
+    def _request(self, connection: ServerConnection, request: Request) -> Response | None:
+        # A web page on any site can reach a local port, and through DNS rebinding even under
+        # its own name. So the Host must be ours, and a socket opens only for our own page.
+        host = request.headers.get("Host", "")
+        if host.rsplit(":", 1)[0] not in self.hosts:
+            return connection.respond(HTTPStatus.FORBIDDEN, "unknown host\n")
+        if "Upgrade" in request.headers:
+            origin = request.headers.get("Origin", "")
+            if origin == f"http://{host}":
+                return None
+            return connection.respond(HTTPStatus.FORBIDDEN, "unknown origin\n")
+        if request.path not in STATIC:
+            return connection.respond(HTTPStatus.NOT_FOUND, "not found\n")
+        name, mime = STATIC[request.path]
+        body = resources.files("sufler").joinpath("web", name).read_bytes()
+        headers = Headers(
+            {
+                "Content-Type": f"{mime}; charset=utf-8",
+                "Content-Length": str(len(body)),
+                "Cache-Control": "no-store",
+            }
+        )
+        return Response(HTTPStatus.OK, "OK", headers, body)
+
+    async def _tick(self) -> None:
+        while True:
+            await asyncio.sleep(TICK_S)
+            if self.meeting and self.meeting.realtime and not self.meeting.paused:
+                self.meeting.fade(clock())
+                silent = time.monotonic() - self.last_heard >= NO_SPEECH_S
+                if silent != self.no_speech:
+                    self.no_speech = silent
+                    self._announce()
+
+    async def serve(self, host: str, port: int, ready: asyncio.Event | None = None) -> None:
+        self.recover()
+        async with serve(self._handle, host, port, process_request=self._request):
+            if ready:
+                ready.set()
+            await self._tick()
