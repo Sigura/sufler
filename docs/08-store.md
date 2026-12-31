@@ -27,6 +27,7 @@ sufler-kb/
 | `speech_check_s` | `10` | seconds between looks for a better speech service while a call is on a lesser one |
 | `power_check_s` | `10` | seconds between power checks of the laptop's own speech service (`sufler serve --role laptop`) |
 | `cpu_whisper_model` | `"small"` | the whisper model a speech service with no GPU starts with, on the laptop or the server |
+| `always_hq` | `false` | `true` never offers the small model on the laptop's CPU: sound waits for the server or a GPU. The Always HQ button in the top bar writes it |
 
 Sound is not kept.
 

@@ -134,6 +134,8 @@ class Settings:
     power_check_s: float = 10.0
     # The whisper model a speech service with no GPU starts with (scripts/start-speech.sh).
     cpu_whisper_model: str = "small"
+    # Never offer the small model on the laptop's CPU: sound waits for the server or a GPU.
+    always_hq: bool = False
 
 
 @dataclass(frozen=True)

@@ -154,9 +154,11 @@ class Sound:
         ),
         check_s: float = Settings.speech_check_s,
         on_ask: Callable[[bool], None] = lambda ask: None,
+        always_hq: bool = False,
     ) -> None:
         self.check_s, self.on_ask = check_s, on_ask
         self.cpu_ok = self.cpu_ask = False
+        self.cpu_declined = always_hq
         self.wake = asyncio.Event()
         self.config, self.words = config, words
         self.on_phrase, self.on_trouble, self.paused = on_phrase, on_trouble, paused
@@ -193,6 +195,11 @@ class Sound:
         self._ask(False)
         self.wake.set()
 
+    def decline_cpu(self) -> None:
+        """You keep the small model out: the sound waits for the server or a GPU."""
+        self.cpu_declined = True
+        self._ask(False)
+
     def _choose(self, option: str) -> None:
         if option != self.option:
             self.option = option
@@ -228,7 +235,7 @@ class Sound:
                     cpu = any(
                         name == LAPTOP_CPU for name, _ in options(self.config, self.machine())
                     )
-                    self._ask(cpu and not self.cpu_ok)
+                    self._ask(cpu and not self.cpu_ok and not self.cpu_declined)
                     self._choose(OFF if self.private() else KEEP)
                     self.wake.clear()
                     with contextlib.suppress(TimeoutError):

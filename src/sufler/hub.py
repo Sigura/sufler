@@ -12,6 +12,7 @@ import shutil
 import tempfile
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from http import HTTPStatus
 from importlib import resources
@@ -24,7 +25,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from . import writer
-from .config import CONFIG_PATH, Config, Machine, machine_for
+from .config import CONFIG_PATH, SETTINGS_NAME, Config, Machine, machine_for
 from .events import Event, EventLog, clock, read_log
 from .kb import write_whole
 from .meeting import Meeting
@@ -216,6 +217,7 @@ class Hub:
             kept,
             self.config.settings.speech_check_s,
             ask,
+            self.config.settings.always_hq,
         )
         self.sound.start()
 
@@ -415,6 +417,13 @@ class Hub:
             m.swap_notes(old, tiles)
             self._announce()
 
+    def always_hq(self) -> None:
+        """Writes `always_hq` into settings.json of the knowledge base, keeping its other keys."""
+        path = self.config.kb / SETTINGS_NAME
+        raw = json.loads(path.read_text()) if path.exists() else {}
+        write_whole(path, json.dumps(raw | {"always_hq": True}, indent=2) + "\n")
+        self.config = replace(self.config, settings=replace(self.config.settings, always_hq=True))
+
     # ── clients ─────────────────────────────────────────────────────────────
 
     def _state(self) -> dict[str, Any]:
@@ -479,6 +488,11 @@ class Hub:
         elif kind == "confirm_cpu" and m and self.sound:
             self.sound.confirm_cpu()
             self._announce()
+        elif kind == "dismiss_cpu" and m and self.sound:
+            self.sound.decline_cpu()
+        elif kind == "always_hq" and m and self.sound:
+            self.always_hq()
+            self.sound.decline_cpu()
         elif kind == "pack" and isinstance(msg.get("pack"), str):
             self.change_pack(msg["pack"])
         elif kind == "label_voice":

@@ -582,6 +582,42 @@ async def test_a_private_call_asks_for_the_cpu_and_keeps_nothing_meanwhile(
         assert rig.last_state()["speech"] == "laptop CPU"
 
 
+async def test_dismiss_keeps_the_cpu_out_of_the_call_and_always_hq_out_of_every_call(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    on_mains = Machine(gpu=False, mains=True)
+    async with Rig(tmp_path, config, script, machine=on_mains) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        await asyncio.sleep(0.1)
+        assert rig.last_state()["cpu_ask"]
+        await rig.send(rig.page, type="dismiss_cpu")
+        await asyncio.sleep(sound_module.RETRY_S + 0.2)
+        assert rig.last_state()["speech"] == "keep" and not rig.last_state()["cpu_ask"]
+        assert rig.speech.ws is None
+        assert not (config.kb / "settings.json").exists()  # Dismiss is for this call only
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+    config.kb.mkdir(parents=True, exist_ok=True)
+    (config.kb / "settings.json").write_text('{"speech_check_s": 5}')
+    (tmp_path / "hq").mkdir()
+    async with Rig(tmp_path / "hq", config, script, machine=on_mains) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        await asyncio.sleep(0.1)
+        assert rig.last_state()["cpu_ask"]
+        await rig.send(rig.page, type="always_hq")
+        assert not rig.last_state()["cpu_ask"]
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+    saved = config_module.load_settings(config.kb)
+    assert saved.always_hq and saved.speech_check_s == 5
+    hq = replace(config, settings=saved)
+    (tmp_path / "next").mkdir()
+    async with Rig(tmp_path / "next", hq, script, machine=on_mains) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        await asyncio.sleep(0.1)
+        assert rig.last_state()["speech"] == "keep" and not rig.last_state()["cpu_ask"]
+
+
 def test_kept_sound_is_encrypted_and_a_cut_last_record_is_skipped(tmp_path: Path) -> None:
     kept = sound_module.Kept(tmp_path / "kept" / "call", tmp_path / "kept.key", "events.jsonl")
     kept.write(0, b"\x01\x02" * 1600)
