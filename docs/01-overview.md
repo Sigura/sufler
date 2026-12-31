@@ -2,7 +2,7 @@
 
 Sufler (суфлёр, the theatre prompter) is a dialog helper. It listens to a meeting and shows you, in real time, what is being discussed, what was asked of you, and a short answer in plain words. It is for you only. Main uses are company meetings and interviews.
 
-This is a plan. Pieces 1 and 2 are built, and the sound capture and speech service are built but not yet run with the real models. Facts about Linux, the meeting apps and the tools are from memory unless a line says otherwise. Every time and percentage is a goal to measure against.
+This started as a plan. The Progress table in [12-pieces.md](12-pieces.md) says what is built; the sound capture and speech service have not run with the real models yet. Facts about Linux, the meeting apps and the tools are from memory unless a line says otherwise. Every time and percentage is a goal to measure against.
 
 ## The idea
 
