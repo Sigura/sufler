@@ -10,3 +10,4 @@ src/sufler/web/*.js
 .pytest_cache/
 .ruff_cache/
 drive2.mjs
+.sync/

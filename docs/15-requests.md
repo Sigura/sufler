@@ -104,6 +104,24 @@ Add scenario tests, including a second round that finds the first.
 
 State on 2026-12-31: built in src/sufler/writer.py, not merged yet. `meeting.md` gets the title without its tags and a `- tags:` line. A series is the stored meetings of the same profile whose tags share one with yours. On either side, a meeting with no tag joins only the meetings of the same title. A call started without a title is called `<date> <time> meeting` during the call; when it ends it takes the title of the first tile you clicked, or else a name from its talk (`TITLE_PROMPT` on the summary stage), and has no series before that.
 
+### 8. Laptop and server roles: do the most that can be done
+
+A decision of 2026-12-31. The same code runs on both machines, each as a devbox service in its role: `devbox serve sufler -- sufler serve --role laptop` and `--role server`. At every moment Sufler does as much as it can with what it reaches.
+
+| Laptop situation | Speech and embeddings run on |
+|---|---|
+| the server answers | the server's GPU |
+| no server, the laptop has a GPU | the laptop's GPU |
+| no GPU, on mains power | the laptop's CPU, with a smaller model |
+| no GPU, on battery | nothing during the call: the sound is kept and transcribed when the server or mains power comes back |
+
+1. The order above, checked again when the server comes or goes, so a call never stops because one option went away. The top bar says which one is in use.
+2. Kept sound: encrypted on disk, deleted as soon as its text is written, never kept for a Private call (decided 2026-12-31). The meeting files are written once its text is there.
+3. Power: on battery the laptop does no speech or embedding work on its CPU.
+4. Each role is one `devbox serve` command in docs/09-architecture.md, beside `scripts/sync.sh` for the folder.
+
+Needs from devbox: a service on the laptop must reach the server's ports (Syncthing at 22000, the speech service at 8790). With `FIREWALL=proxy` a container reaches only the proxy, which passes web requests by host name. devbox lets model servers through by address and port already; the request is the same for a named peer (Still open).
+
 ## 1. Capture: sound only
 
 - Meeting text comes only from OS sound. The microphone is me; the monitor source (speakers or headphones) is everyone else.
@@ -212,5 +230,6 @@ State on 2026-12-31: built in src/sufler/writer.py, not merged yet. `meeting.md`
 - Build the Interview profile.
 - Split a piece when the voice changes.
 - Review TinyASR.
+- devbox: let a service reach a peer machine by address and port, for the laptop and server roles (Next, task 8).
 - The coding view.
 - 5 real calls for milestone 1.

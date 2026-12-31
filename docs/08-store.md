@@ -180,6 +180,14 @@ On both machines, kept in sync by Syncthing. The laptop works from its own copy,
 
 Syncthing was chosen on 2026-12-31. It runs on both machines and syncs both ways a few seconds after a change, so no job has to be scheduled, and the laptop catches up after working offline. `.index/` is listed in `.stignore`.
 
+It runs as a devbox service on each side, from `scripts/sync.sh`. The script writes the whole Syncthing config on every start: one folder, one peer, no discovery, no relays, no NAT traversal and no web page, so it talks to the other machine only. Keys stay in `.sync/` of the project.
+
+1. On each machine, mount the folder into the devbox (`RW_MOUNTS`) and run `scripts/sync.sh id` for its device ID.
+2. Server: `devbox serve sync --port 22000 -- scripts/sync.sh run --role server --peer <laptop ID>`.
+3. Laptop: `devbox serve sync -- scripts/sync.sh run --role laptop --peer <server ID> --address tcp://<server>:22000`.
+
+The laptop's service can reach the server only once devbox lets a service through to a peer's address and port (docs/15-requests.md, task 8).
+
 Not chosen: rclone bisync runs only on a schedule and can stop for a manual `--resync`; git would commit `events.jsonl` all through a call; Unison needs the same version on both machines and a schedule.
 
 ## One module
