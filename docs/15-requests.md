@@ -210,7 +210,6 @@ State on 2026-12-31: built in src/sufler/writer.py, not merged yet. `meeting.md`
 
 - Tune the embedding threshold.
 - Build the Interview profile.
-- Embed a note's full text, not only its title and key words.
 - Split a piece when the voice changes.
 - Review TinyASR.
 - The coding view.

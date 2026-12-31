@@ -25,6 +25,7 @@ from sufler import writer
 from sufler.config import Config, ConfigError, Profile, ProviderConfig, SpeechConfig
 from sufler.events import read_log
 from sufler.hub import Hub
+from sufler.kb import index
 from sufler.meeting import Meeting
 from sufler.provider import Gate, ProviderError
 from sufler.replay import replay, score
@@ -1361,6 +1362,24 @@ async def test_pack_06_only_a_close_embedding_gives_a_sticker(meeting: Meeting) 
     assert sizes(meeting) == {"ab": "sticker"}
     meeting.focus("ab", "12:00:02.0")
     assert meeting.focused == "ab"
+
+
+async def test_a_note_is_matched_by_its_full_text_not_only_its_title(meeting: Meeting) -> None:
+    embedded = by_meaning(meeting)
+    meeting.emit("pack", pack="growth", skills=[])
+    note = meeting.config.kb / "notes" / "growth" / "experiments.md"
+    note.parent.mkdir(parents=True)
+    note.write_text("# Experiments\n\nHow we learn.\n\n## Method\n\nSplit the users at random.\n")
+
+    def vectors(texts: list[str]) -> list[list[float]]:
+        return [[1.0, 0.1] if "split" in t.lower() else [0.1, 1.0] for t in texts]
+
+    index.update(meeting.config.kb, vectors, "e")
+    add_tile(meeting, "experiments", ["experiments"], source="notes/growth/experiments.md")
+    await say(meeting, 1, "Do we split the users into two groups?")
+    assert sizes(meeting) == {"experiments": "sticker"}
+    # The note's vector comes from the index; only the phrases are embedded in the call.
+    assert not [t for t in embedded if "experiments" in t.lower()]
 
 
 async def test_pack_08_your_own_phrase_gives_one_weak_signal_by_meaning_too(
