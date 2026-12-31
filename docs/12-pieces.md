@@ -48,26 +48,35 @@ State on 2026-12-31, from the pieces above, the tasks on the Requests page and t
 
 ✅ built and merged · 🟡 built, waits for a run with the real models or real calls · 🔨 in an open pull request · ⬜ not started
 
-| Milestone | Step | Task | | Main features |
-|---|---|---|---|---|
-| 1. Live transcript | pieces 0, 1 | hub, event log, replay, profiles | ✅ | log, replay, Company and Private, name alert, `transcript.md`, `summary.md` |
-| 1 | piece 2 | outline with agenda | ✅ | sections, agenda, compact form |
-| 1 | piece 7 | capture and speech | 🟡 | microphone and monitor, silero and whisper, cut at 6 s and where the voice changes |
-| 1 | piece 10 | voice groups | 🟡 | Person 1, 2, 3, labels, suggestions |
-| 1 | exit | 5 real calls | ⬜ | waits for a run with the real models |
-| 2. Meeting helper | piece 3 | window, presets, cards | 🟡 | tile desk, presets, level-2 details, answers prepared (#9); no answer card yet |
-| 2 | piece 4 | gather, divide, pin, dismiss | ✅ | dismiss spreads, near duplicates merge, order (#14) |
-| 2 | piece 6, part 1 | subtitle strip | ⬜ | live translation |
-| 3. Interview helper | pieces 5, 5b | coding tasks, extension | ⬜ | `Task is here`, screenshot, tabs, checker |
-| 3 | piece 8 | knowledge base | 🟡 | index, search, `sufler add`, lookup log (#5, #6, #12, #13); no Telegram |
-| 3 | piece 9 | packs, signals | 🟡 | Data Scientist pack, type changed during the call, signals size the tiles; no Interview or Personal profile |
-| 3 | piece 12 | preparation | 🟡 | brief, series by tag or title (#15); no likely questions, no rehearsal |
-| 4. Rest | pieces 6 part 2, 11 | two-language cards, Wayland | ⬜ | |
-| Next | tasks 1 to 7 | matching, answers, sources, kb module, lookup log, tiles, series | ✅ | #8 to #16 |
-| Next | task 8, step 1 | order of speech options | ✅ | server GPU, laptop GPU, laptop CPU on mains, move without stopping the call (#17) |
-| Next | task 8, step 2 | kept sound | ✅ | encrypted, transcribed later, calls that wait for their text (#17) |
-| Next | task 8, step 3 | no CPU work on battery | 🔨 | embeddings skip the laptop's CPU, the index waits for mains power (#18) |
-| Next | task 8, step 4 | one command per role | 🔨 | `sufler serve --role`, `devbox serve` with `--peer` (#18); not run on the two machines yet |
+| Milestone | # | Step | Task | | Main features |
+|---|---|---|---|---|---|
+| 1. Live transcript | 1/5 | pieces 0, 1 | hub, event log, replay, profiles | ✅ | log, replay, Company and Private, name alert, `transcript.md`, `summary.md` |
+| 1 | 2/5 | piece 2 | outline with agenda | ✅ | sections, agenda, compact form |
+| 1 | 3/5 | piece 7 | capture and speech | 🟡 | microphone and monitor, silero and whisper, cut at 6 s and where the voice changes |
+| 1 | 4/5 | piece 10 | voice groups | 🟡 | Person 1, 2, 3, labels, suggestions |
+| 1 | 5/5 | exit | 5 real calls | ⬜ | waits for a run with the real models |
+| 2. Meeting helper | 1/3 | piece 3 | window, presets, cards | 🟡 | tile desk, presets, level-2 details, answers prepared (#9); no answer card yet |
+| 2 | 2/3 | piece 4 | gather, divide, pin, dismiss | ✅ | dismiss spreads, near duplicates merge, order (#14) |
+| 2 | 3/3 | piece 6, part 1 | subtitle strip | ⬜ | live translation |
+| 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | ⬜ | `Task is here`, screenshot, tabs, checker |
+| 3 | 2/4 | piece 8 | knowledge base | 🟡 | index, search, `sufler add`, lookup log (#5, #6, #12, #13); no Telegram |
+| 3 | 3/4 | piece 9 | packs, signals | 🟡 | Data Scientist pack, type changed during the call, signals size the tiles; no Interview or Personal profile |
+| 3 | 4/4 | piece 12 | preparation | 🟡 | brief, series by tag or title (#15); no likely questions, no rehearsal |
+| 4. Rest | 1/1 | pieces 6 part 2, 11 | two-language cards, Wayland | ⬜ | |
+| Next | 1–7/11 | tasks 1 to 7 | matching, answers, sources, kb module, lookup log, tiles, series | ✅ | #8 to #16 |
+| Next | 8/11 | task 8, step 1 | order of speech options | ✅ | server GPU, laptop GPU, laptop CPU on mains, move without stopping the call (#17) |
+| Next | 9/11 | task 8, step 2 | kept sound | ✅ | encrypted, transcribed later, calls that wait for their text (#17) |
+| Next | 10/11 | task 8, step 3 | no CPU work on battery | 🔨 | embeddings skip the laptop's CPU, the index waits for mains power (#18) |
+| Next | 11/11 | task 8, step 4 | one command per role | 🔨 | `sufler serve --role`, `devbox serve` with `--peer` (#18); checked in one container, not on the two machines yet |
+
+| Milestone | ✅ | 🟡 | 🔨 | ⬜ | Tasks |
+|---|---|---|---|---|---|
+| 1. Live transcript | 2 | 2 | | 1 | 5 |
+| 2. Meeting helper | 1 | 1 | | 1 | 3 |
+| 3. Interview helper | | 3 | | 1 | 4 |
+| 4. Rest | | | | 1 | 1 |
+| Next | 9 | | 2 | | 11 |
+| All | 12 | 6 | 2 | 4 | 24 |
 
 ## Open questions
 
