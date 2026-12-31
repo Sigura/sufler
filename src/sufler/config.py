@@ -136,6 +136,9 @@ class Settings:
     cpu_whisper_model: str = "small"
     # Never offer the small model on the laptop's CPU: sound waits for the server or a GPU.
     always_hq: bool = False
+    # In a call the store is searched on a question to you, on a change of topic, and otherwise
+    # at most once in this many seconds of talk.
+    search_every_s: float = 15.0
 
 
 @dataclass(frozen=True)

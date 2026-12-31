@@ -92,6 +92,8 @@ class Meeting:
         self._store_opened = False
         self._store_off = False  # the reason the store gives no tiles was shown once
         self._model = ""  # the model of the phrase vectors and the tile vectors
+        self._embeds: list[Event] = []  # the embedding calls, for the load of the call
+        self._last_search = ""  # the time of the phrase the last search was made for
         self.focused: str | None = None  # the gathered tile
         self.first_picked: str | None = None  # the title of the first tile you clicked
         self._details: set[asyncio.Task[None]] = set()
@@ -154,8 +156,15 @@ class Meeting:
             self._fold_tile(e)
         elif kind == "lookup":
             self._lookup_count += 1
+            # A question's search can be logged before an earlier phrase's: the time never goes
+            # back.
+            said = self.phrases[e["phrase"]]["t"]
+            if not self._last_search or elapsed(self._last_search, said) < 43200:
+                self._last_search = said
         elif kind == "store_off":
             self._store_off = True
+        elif kind == "call" and e.get("stage") == "embed" and "chars" in e:
+            self._embeds.append(e)
         elif kind == "focus":
             self.focused = e["tile"]
             if e["tile"] in self.tiles and self.first_picked is None:
@@ -692,28 +701,51 @@ class Meeting:
         the topic-shift flag; the query around it searches the index, even when the meeting's
         profile has no embedding model."""
         assert self.gate
-        shifted, text = None, event["text"]
-        found = await self.gate.embed_with_model(text)
-        if found is not None:
-            vector, self._model = found
-            recent = [v for i, v in sorted(self._vectors.items()) if i < event["id"]]
-            self._vectors[event["id"]] = vector
-            shifted = "shift" if shift and keeper.shift(recent, vector) else None
-            # The shift compares bare phrases: the same titles in front of each would hide it.
-            context = self._context()
-            if context and (self.tiles or self._open_store()):
-                text = f"{context} {text}"
-                found = await self.gate.embed_with_model(text)
-            if found is not None:
-                await self._close_tiles(event, *found)
         store = self._open_store()
-        if store:
-            query = self._query(event["id"])
-            same = found is not None and query == text and found[1] == store.model
-            searched = found[0] if found and same else await self._store_vector(event["t"], query)
+        # The shift compares bare phrases: the same titles in front of each would hide it.
+        texts, whys = [event["text"]], ["phrase"]
+        context = self._context()
+        if context and (self.tiles or store):
+            texts.append(f"{context} {event['text']}")
+            whys.append("context")
+        query = self._query(event["id"]) if store else ""
+        # A search comes on a change of topic, and otherwise at most once in `search_every_s`;
+        # a boundary the flags found already counts as a change of topic.
+        due = bool(store) and (not shift or self._search_due(event["t"]))
+        index = query_provider(self.config, store.model) if store else None
+        # One request for the texts of a phrase; the query joins it when the index's provider
+        # is the one the profile embeds with, so its vector has the index's model.
+        joined = due and query not in texts and index is not None and index == self.gate.embedder
+        if joined:
+            texts.append(query)
+            whys.append("query")
+        found = await self.gate.embed_with_model(texts, "+".join(whys))
+        shifted = None
+        searched: list[float] | None = None
+        if found is not None:
+            vectors, provider = found
+            self._model = provider.embed_model
+            recent = [v for i, v in sorted(self._vectors.items()) if i < event["id"]]
+            self._vectors[event["id"]] = vectors[0]
+            shifted = "shift" if shift and keeper.shift(recent, vectors[0]) else None
+            await self._close_tiles(
+                event,
+                vectors[whys.index("context")] if "context" in whys else vectors[0],
+                self._model,
+            )
+            if store and provider.embed_model == store.model and query in texts:
+                searched = vectors[texts.index(query)]
+        if store and (due or shifted):
+            if searched is None:
+                searched = await self._store_vector(event["t"], query, "query")
             if searched is not None:
                 self._lookup(event["t"], event["id"], query, searched)
         return shifted
+
+    def _search_due(self, t: str) -> bool:
+        return not self._last_search or (
+            elapsed(self._last_search, t) >= self.config.settings.search_every_s
+        )
 
     def _query(self, last: int) -> str:
         """A search never takes one raw phrase: the section titles, then the last phrases."""
@@ -752,7 +784,7 @@ class Meeting:
         self.store = found if found.indexed else None
         return self.store
 
-    async def _store_vector(self, t: str | None, query: str) -> list[float] | None:
+    async def _store_vector(self, t: str | None, query: str, why: str) -> list[float] | None:
         """The query embedded with the index's own model, whatever the meeting's profile: a
         vector of another model compares with nothing. That model is a local one of the private
         profile, so the query stays in your network. When it cannot be had, the reason is logged
@@ -760,12 +792,14 @@ class Meeting:
         assert self.gate and self.store
         model = self.store.model
         provider = query_provider(self.config, model)
-        found = await self.gate.embed_by(provider, query) if provider else _no_model(self, model)
+        found = (
+            await self.gate.embed_by(provider, [query], why) if provider else _no_model(self, model)
+        )
         if isinstance(found, str):
             if not self._store_off and not self.ended:
                 self.emit("store_off", t=t, model=model, reason=found)
             return None
-        return found
+        return found[0]
 
     def _lookup(self, t: str | None, phrase: int, query: str, vector: list[float]) -> None:
         """The best search hit close to the query becomes a sticker, unless a tile shows its
@@ -848,7 +882,7 @@ class Meeting:
                 self._tile_vectors[tile_id] = stored
                 continue
             parts = [tile["title"], tile.get("line"), *(tile.get("points") or []), *tile["keys"]]
-            found = await self.gate.embed(" ".join(x for x in parts if x))
+            found = await self.gate.embed(" ".join(x for x in parts if x), "tile")
             if found is None:
                 return
             self._tile_vectors[tile_id] = found
@@ -950,7 +984,7 @@ class Meeting:
         """A question the keeper marked is searched by its title, not by the talk around it."""
         if not self._open_store():
             return
-        vector = await self._store_vector(t, title)
+        vector = await self._store_vector(t, title, "question")
         if vector is not None:
             self._lookup(t, phrase, title, vector)
 
@@ -1078,7 +1112,40 @@ class Meeting:
         if self.store:
             self.store.close()
             self.store = None
+        self.emit("load", t=t, **self._load())
         self.emit("end", t=t)
+
+    def _load(self) -> dict[str, Any]:
+        """How much embedding and searching the call took, per phrase and per minute of talk."""
+        said = [self.phrases[i]["t"] for i in sorted(self.phrases)]
+        minutes = elapsed(said[0], said[-1]) / 60 if len(said) > 1 else 0.0
+        done = [e for e in self._embeds if "error" not in e]
+        why: dict[str, int] = {}
+        for e in done:
+            why[e.get("why", "")] = why.get(e.get("why", ""), 0) + 1
+
+        def rate(n: int, per: float) -> float:
+            return round(n / per, 2) if per else 0.0
+
+        return {
+            "phrases": len(said),
+            "minutes": round(minutes, 2),
+            "embeds": len(done),
+            "embed_texts": sum(int(e.get("texts", 1)) for e in done),
+            "embed_errors": len(self._embeds) - len(done),
+            "embed_ms": sum(int(e.get("ms", 0)) for e in self._embeds),
+            "embed_chars": sum(int(e["chars"]) for e in self._embeds),
+            "embeds_by_why": why,
+            "searches": self._lookup_count,
+            "per_phrase": {
+                "embeds": rate(len(done), len(said)),
+                "searches": rate(self._lookup_count, len(said)),
+            },
+            "per_minute": {
+                "embeds": rate(len(done), minutes),
+                "searches": rate(self._lookup_count, minutes),
+            },
+        }
 
 
 def _no_model(meeting: Meeting, model: str) -> str:

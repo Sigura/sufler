@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import LOCAL, OUTSIDE, Script
+from conftest import LOCAL, OUTSIDE, Script, batched
 
 from sufler import config as config_module
 from sufler.config import ConfigError, Profile, ProviderConfig
@@ -241,6 +241,7 @@ async def test_on_battery_with_no_gpu_no_embedding_runs_on_this_laptops_cpu() ->
     asked: list[str] = []
     calls: list[dict[str, Any]] = []
 
+    @batched
     def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
         asked.append(provider.name)
         return [1.0], 1

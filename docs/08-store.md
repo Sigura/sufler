@@ -28,6 +28,7 @@ sufler-kb/
 | `power_check_s` | `10` | seconds between power checks of the laptop's own speech service (`sufler serve --role laptop`) |
 | `cpu_whisper_model` | `"small"` | the whisper model a speech service with no GPU starts with, on the laptop or the server |
 | `always_hq` | `false` | `true` never offers the small model on the laptop's CPU: sound waits for the server or a GPU. The Always HQ button in the top bar writes it |
+| `search_every_s` | `15` | in a call, the store is searched on a question to you, on a change of topic, and otherwise at most once in this many seconds of talk |
 
 Sound is not kept.
 
@@ -76,7 +77,8 @@ Rules for the index. Built so far: parts, only what changed, words and meaning, 
 | Russian word forms | full text search matches "релиза" to "релиз": the Snowball stemmer cuts each word to its stem, when a file is indexed and when you search. A stemmer, not lemmas, so no new dependency; aliases cover the words it gets wrong |
 | One model | the same multilingual embedding model for notes and for speech, with normalised vectors and the prefixes the model asks for |
 | The index's model for queries | a lookup's query is embedded with the model the index was built with, a local provider of the private profile, whatever the meeting's profile embeds phrases with; so the query stays in your network. When that model is not in reach (no provider has it, the index was built with another one, or it does not answer), the call logs one `store_off` event with the reason and the page shows it once |
-| Never in the call | the files are embedded in batches when they are indexed; in a call only the phrase is embedded |
+| Never in the call | the files are embedded in batches when they are indexed; in a call only the phrase is embedded, with its section titles in front and the search query when one is due, all in one request |
+| Search load | a search on a question to you, on a change of topic, and otherwise at most once in `search_every_s`; each call ends with a `load` event: embedding requests, texts, characters and milliseconds, and searches, per phrase and per minute. On a scripted five minute call, 63 requests and 22 searches instead of 179 and 60, with the same tile sizes |
 | Exact search | all vectors sit in one matrix in memory; at this size an exact search takes milliseconds |
 | Scope first | profile, pack and `index: false` filter the parts before ranking |
 | A query with context | never one raw phrase: the last two or three phrases with the titles of the root section and the open section in front, or the title of a question the keeper marked |

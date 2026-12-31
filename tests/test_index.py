@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import itertools
 import json
 import shutil
 import threading
@@ -10,15 +11,16 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import call_5
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, make_config, say
+from conftest import LOCAL, OUTSIDE, Script, batched, make_config, say
 
 from sufler import cli
 from sufler import config as config_module
 from sufler import kb as kb_module
 from sufler import writer as writer_module
 from sufler.config import Config, Profile, ProviderConfig
-from sufler.events import EventLog, read_log
+from sufler.events import EventLog, elapsed, read_log
 from sufler.kb import KB, OutOfScope, Scope, index, write_whole
 from sufler.meeting import Meeting
 from sufler.provider import Gate, ProviderError
@@ -174,6 +176,7 @@ def embedded_in_call(meeting: Meeting) -> list[str]:
     texts: list[str] = []
     one = embed_counting([])
 
+    @batched
     def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
         texts.append(text)
         return one([text])[0], 1
@@ -234,6 +237,12 @@ async def test_a_dismissed_search_hit_does_not_come_back(meeting: Meeting) -> No
     assert "notes/backend/deploys.md" not in {t["source"] for t in meeting.tiles.values()}
 
 
+def every_phrase(meeting: Meeting) -> None:
+    """A search for every phrase, for the scenarios about what a search holds."""
+    settings = replace(meeting.config.settings, search_every_s=0)
+    meeting.config = replace(meeting.config, settings=settings)
+
+
 def lookups(meeting: Meeting) -> list[dict[str, Any]]:
     return [e for e in read_log(meeting.log.path) if e["type"] == "lookup"]
 
@@ -245,6 +254,7 @@ async def test_a_search_takes_the_section_titles_and_the_last_three_phrases(
     store(kb)
     index.update(kb, embed_counting([]), "e")
     texts = embedded_in_call(meeting)
+    every_phrase(meeting)
     meeting.emit("pack", pack="backend", skills=[])
     said = [
         "We met on Monday.",
@@ -289,6 +299,7 @@ async def test_every_lookup_is_logged_with_what_you_did_to_its_tile(meeting: Mee
     store(kb)
     index.update(kb, embed_counting([]), "e")
     embedded_in_call(meeting)
+    every_phrase(meeting)
     meeting.emit("pack", pack="backend", skills=[])
     await say(meeting, 1, "How fast can we revert a bad build?")
     await say(meeting, 3, "How fast can we revert a bad build?")
@@ -318,6 +329,7 @@ def two_models(meeting: Meeting, private_model: str, reach: bool = True) -> list
     calls: list[tuple[str, str]] = []
     one = embed_counting([])
 
+    @batched
     def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
         calls.append((provider.name, text))
         if provider.local and not reach:
@@ -676,3 +688,50 @@ def test_on_battery_with_no_gpu_the_laptop_does_not_embed_the_index(
     assert cli._index(argparse.Namespace(rebuild=False), config) == 1
     assert "Run `sufler index` again on mains power" in capsys.readouterr().err
     assert not index.path_of(config.kb).exists()
+
+
+DESK_NOTES = [
+    ("Crash rate", "crash alert dashboard"),
+    ("Replicas", "database replicas downtime"),
+    ("Interviews", "system design interview"),
+    ("Offers", "offer start date"),
+    ("Travel", "travel budget money"),
+    ("Release notes", "release notes marketing"),
+]
+
+
+async def test_a_five_minute_call_embeds_once_a_phrase_and_searches_every_15_seconds(
+    meeting: Meeting, script: Script
+) -> None:
+    kb = meeting.config.kb
+    store(kb)
+    for n, (title, words) in enumerate(DESK_NOTES):
+        write(kb, f"notes/backend/n{n}.md", f"---\nscope: company\n---\n# {title}\n\n{words}.\n")
+    index.update(kb, embed_counting([]), "e")
+    embedded_in_call(meeting)
+    meeting.emit("pack", pack="backend", skills=[])
+    for tile in writer_module.brief(kb, "Sync", "company", "backend"):
+        meeting.emit("tile", op="add", **tile)
+    call_5.keeper(script)
+    await call_5.run(meeting)
+    events = read_log(meeting.log.path)
+    [load] = [e for e in events if e["type"] == "load"]
+    # Before: 179 requests (phrase, context and query each on its own) and 60 searches.
+    assert (load["phrases"], load["embeds"], load["searches"]) == (60, 63, 22)
+    assert load["embeds_by_why"] == {"phrase+context": 42, "phrase+context+query": 18, "query": 3}
+    said = [meeting.phrases[e["phrase"]]["t"] for e in events if e["type"] == "lookup"]
+    # A change of topic and a question to you are searched at once.
+    marked = {e["phrase"] for e in events if e["type"] in ("flag", "mark")}
+    early = {meeting.phrases[i]["t"] for i in marked}
+    assert all(elapsed(a, b) >= 15 or b in early for a, b in itertools.pairwise(said))
+    # The same sizes as with a search on every phrase.
+    assert {i: t["size"] for i, t in meeting.tiles.items()} == {
+        "prep-1": "card",
+        "prep-2": "card",
+        "prep-3": "card",
+        "prep-4": "card",
+        "prep-5": "card",
+        "prep-6": "large",
+        "prep-7": "large",
+        "prep-8": "sticker",
+    }
