@@ -17,7 +17,12 @@ SUMMARY_PROMPT = """You get the compact forms of the sections of a meeting: titl
 exact facts. Write a summary of the whole meeting in at most 5 short lines, one per line, in \
 the language with the code "{read}". Keep numbers, names and dates exactly as given. Output the \
 lines only."""
-SUMMARY_LINE = re.compile(r"^- \S+ \*\*(.+?)\*\*: (.+)$")
+SUMMARY_LINE = re.compile(r"^- (\S+) \*\*(.+?)\*\*: (.+?)(?: \(\[line \d+\]\((\S+)\)\))?$")
+TRANSCRIPT_TOP = 2  # lines above the first phrase of `transcript.md`: the heading and a blank
+MARKED = (("decision", "Decisions"), ("task_for_me", "Tasks for me"))
+ASKED = (("Questions to me", "asked"), ("Tasks for me", "asked"), ("Decisions", "decided"))
+GENERATED = "<!-- sufler: generated from the stored meetings; your own lines go outside it -->"
+GENERATED_END = "<!-- sufler: end -->"
 TITLE_WORDS = 12
 POINTS = 3
 DESK_NOTES = 30
@@ -68,8 +73,14 @@ def meeting_file(meeting: Meeting) -> str:
 
 
 def _marked(meeting: Meeting, mark: str) -> list[str]:
+    """Each marked phrase with its source: who said it, when, and its line in `transcript.md`."""
     ids = sorted({m["phrase"] for m in meeting.marks if m["mark"] == mark})
-    return [_line(meeting, meeting.phrases[i]) for i in ids if i in meeting.phrases]
+    row = {i: n for n, i in enumerate(sorted(meeting.phrases), TRANSCRIPT_TOP + 1)}
+    return [
+        f"{_line(meeting, meeting.phrases[i])} ([line {row[i]}](transcript.md#L{row[i]}))"
+        for i in ids
+        if i in meeting.phrases
+    ]
 
 
 async def summary(meeting: Meeting, gate: Gate | None) -> str:
@@ -98,8 +109,9 @@ async def summary(meeting: Meeting, gate: Gate | None) -> str:
 
 
 def _marked_part(meeting: Meeting) -> str:
-    out = ["", "## Decisions", "", *(_marked(meeting, "decision") or ["None marked."])]
-    out += ["", "## Tasks for me", "", *(_marked(meeting, "task_for_me") or ["None marked."])]
+    out = []
+    for mark, part in (*MARKED, ("question_to_me", "Questions to me")):
+        out += ["", f"## {part}", "", *(_marked(meeting, mark) or ["None marked."])]
     return "\n".join(out) + "\n"
 
 
@@ -208,14 +220,15 @@ def _header(folder: Path) -> tuple[str, str]:
     return title, profile
 
 
-def _summary_lines(path: Path, part: str) -> list[tuple[str, str]]:
-    """(speaker, text) of each line under the `## {part}` heading of a `summary.md`."""
+def _summary_lines(path: Path, part: str) -> list[tuple[str, str, str, str]]:
+    """(time, speaker, text, source link) of each line under the `## {part}` heading of a
+    `summary.md`; a line written before sources were kept has an empty link."""
     found, inside = [], False
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("## "):
             inside = line == f"## {part}"
         elif inside and (match := SUMMARY_LINE.match(line)):
-            found.append((match[1], match[2]))
+            found.append((match[1], match[2], match[3], match[4] or ""))
     return found
 
 
@@ -313,12 +326,12 @@ def brief(kb: Path, title: str, profile: str, pack: str = "") -> list[dict[str, 
         tile = {"points": [], "keys": [], "source": str((folder / "summary.md").relative_to(kb))}
         date = folder.name[:10]
         if n == 0:
-            for name, text in _summary_lines(folder / "summary.md", "Decisions"):
+            for _, name, text, _ in _summary_lines(folder / "summary.md", "Decisions"):
                 line = f"{name}, {date}"
                 tiles.append(
                     tile | {"group": "last", "size": "sticker", "title": _short(text), "line": line}
                 )
-        for name, text in _summary_lines(folder / "summary.md", "Tasks for me"):
+        for _, name, text, _ in _summary_lines(folder / "summary.md", "Tasks for me"):
             if text not in seen:
                 seen.add(text)
                 line = f"{name}, {date}"
@@ -326,3 +339,51 @@ def brief(kb: Path, title: str, profile: str, pack: str = "") -> list[dict[str, 
                     tile | {"group": "tasks", "size": "card", "title": _short(text), "line": line}
                 )
     return [t | {"id": f"{t['group']}-{n}"} for n, t in enumerate(tiles, 1)]
+
+
+def _person_part(kb: Path, stem: str) -> list[str]:
+    """What the person of `people/<stem>.md` asked and decided in the stored meetings, newest
+    meeting first, each with links to the meeting and to the line in its transcript."""
+    out: list[str] = []
+    folders = sorted((f.parent for f in (kb / "meetings").glob("*/*/*/summary.md")), reverse=True)
+    for folder in folders:
+        where = Path("..") / folder.relative_to(kb)
+        rows: list[str] = []
+        for part, verb in ASKED:
+            for t, name, text, link in _summary_lines(folder / "summary.md", part):
+                source = f" ([{t}]({(where / link).as_posix()}))" if link else f" ({t})"
+                row = f"- {verb}: {text}{source}"
+                if slug(name) == stem and row not in rows:
+                    rows.append(row)
+        if rows:
+            title = _header(folder)[0] if (folder / "meeting.md").is_file() else folder.name
+            meeting = (where / "summary.md").as_posix()
+            out += ["", f"### [{title}, {folder.name[:10]}]({meeting})", "", *rows]
+    return out
+
+
+def people(kb: Path, names: list[str]) -> None:
+    """Writes the generated part of `people/<name>.md`: a file is made for each name given, and
+    every file already there, written by you or by Sufler, gets its part brought up to date.
+    Only the lines between the two markers are Sufler's; everything outside them is yours and
+    is never written."""
+    folder = kb / "people"
+    stems = {slug(n): n for n in names if n.strip()}
+    if folder.is_dir():
+        stems |= {p.stem: p.stem for p in folder.glob("*.md") if p.stem not in stems}
+    for stem, name in sorted(stems.items()):
+        path = folder / f"{stem}.md"
+        found = _person_part(kb, stem)
+        old = path.read_text(encoding="utf-8") if path.is_file() else f"# {name}\n\n"
+        if not found and path.is_file() and GENERATED not in old:
+            continue
+        body = found or ["", "Nothing asked or decided in the stored meetings yet."]
+        block = "\n".join([GENERATED, "## From meetings", *body, GENERATED_END])
+        start, end = old.find(GENERATED), old.find(GENERATED_END)
+        if 0 <= start < end:
+            text = old[:start] + block + old[end + len(GENERATED_END) :]
+        else:
+            text = old.rstrip("\n") + ("\n\n" if old.strip() else "") + block + "\n"
+        if text != old:
+            folder.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")

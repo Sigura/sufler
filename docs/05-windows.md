@@ -174,5 +174,6 @@ A summary view opens for you to confirm. The same text goes to Telegram once the
 | Transcript | the whole talk by section, with voices and times; the only place the window shows it |
 | Decisions | each with the person who made it |
 | Tasks for me | each with a date when one was said |
+| Questions to me | each with the person who asked it, and a link to its line in the transcript, like decisions and tasks |
 | Tiles and coding tabs | tiles that were a card or larger, and the tabs, marked used or not useful; you mark the ones that are still unmarked |
 | Prep list | questions that got a weak answer, and words that were misspelled, offered as additions to the pack |
