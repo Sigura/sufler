@@ -78,6 +78,8 @@ Two decisions of 2026-12-31, in docs/08-store.md (A query with context, Lookup l
 
 Add scenario tests. `store-50` keeps passing.
 
+State on 2026-12-31: built in src/sufler/meeting.py: each search is a `lookup` event with its query, results and tile, and the click, pin and dismiss of that tile name the lookup. Not merged yet.
+
 ### 6. Tiles: dismiss spreads, near duplicates merge, related tiles ordered
 
 Decisions of 2026-12-31, in docs/05-windows.md (Dismiss, Near duplicates, Gather and divide) and docs/06-packs.md; read them first.

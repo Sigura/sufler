@@ -230,6 +230,84 @@ async def test_a_dismissed_search_hit_does_not_come_back(meeting: Meeting) -> No
     assert "notes/backend/deploys.md" not in {t["source"] for t in meeting.tiles.values()}
 
 
+def lookups(meeting: Meeting) -> list[dict[str, Any]]:
+    return [e for e in read_log(meeting.log.path) if e["type"] == "lookup"]
+
+
+async def test_a_search_takes_the_section_titles_and_the_last_three_phrases(
+    meeting: Meeting,
+) -> None:
+    kb = meeting.config.kb
+    store(kb)
+    index.update(kb, embed_counting([]), "e")
+    texts = embedded_in_call(meeting)
+    meeting.emit("pack", pack="backend", skills=[])
+    said = [
+        "We met on Monday.",
+        "The servers are fine.",
+        "Then the release went out.",
+        "How fast can we revert a bad build?",
+    ]
+    for second, text in enumerate(said, 1):
+        await say(meeting, second, text)
+    queries = [e["query"] for e in lookups(meeting)]
+    assert queries[0] == "Opening We met on Monday."
+    assert queries[-1] == f"Opening {' '.join(said[1:])}"
+    assert not set(queries) & set(said)
+    # The search vector is the query's own, not the phrase's.
+    assert queries[-1] in texts
+
+
+async def test_a_question_the_keeper_marked_is_searched_by_its_title(
+    meeting: Meeting, script: Script
+) -> None:
+    kb = meeting.config.kb
+    store(kb)
+    index.update(kb, embed_counting([]), "e")
+    embedded_in_call(meeting)
+    meeting.emit("pack", pack="backend", skills=[])
+    script.keeper = [
+        {"op": "append"},
+        {
+            "op": "append",
+            "marks": [{"phrase": 2, "mark": "question_to_me"}],
+            "tiles": [{"phrase": 2, "title": "Revert plan", "keys": ["revert"]}],
+        },
+    ]
+    await say(meeting, 1, "Hello there.")
+    await say(meeting, 4, "Artur, how would you revert a bad build?")
+    asked = [e for e in lookups(meeting) if e["phrase"] == 2]
+    assert [e["query"] for e in asked][-1] == "Revert plan"
+
+
+async def test_every_lookup_is_logged_with_what_you_did_to_its_tile(meeting: Meeting) -> None:
+    kb = meeting.config.kb
+    store(kb)
+    index.update(kb, embed_counting([]), "e")
+    embedded_in_call(meeting)
+    meeting.emit("pack", pack="backend", skills=[])
+    await say(meeting, 1, "How fast can we revert a bad build?")
+    await say(meeting, 3, "How fast can we revert a bad build?")
+    first, second = lookups(meeting)
+    assert first["phrase"] == 1
+    assert {"path": "notes/backend/deploys.md", "line": 9} in [
+        {"path": r["path"], "line": r["line"]} for r in first["results"]
+    ]
+    tile = meeting.tiles[first["tile"]]
+    assert (tile["source"], tile["lookup"]) == ("notes/backend/deploys.md", first["id"])
+    # The file is on the desk already: the second lookup is logged and makes no tile.
+    assert second["tile"] is None and second["results"]
+    meeting.focus(first["tile"], "12:00:04.0")
+    meeting.pin(first["tile"], "12:00:05.0")
+    meeting.dismiss(first["tile"], "12:00:06.0")
+    done = [
+        (e["type"], e.get("why"))
+        for e in read_log(meeting.log.path)
+        if e.get("lookup") == first["id"] and e["type"] != "tile"
+    ]
+    assert done == [("signal", "click"), ("pin", None), ("dismiss", None)]
+
+
 STORE_50 = Path(__file__).parent / "fixtures" / "store-50"
 
 
@@ -309,6 +387,7 @@ def test_add_refuses_a_note_outside_its_scope(tmp_path: Path) -> None:
         ("notes/acme/y.md", "---\nscope: personal\n---\n"),
         ("meetings/2026/12/x/summary.md", note),
         ("../plan.md", note),
+        ("", note),  # the root of the knowledge base
         ("notes/acme/letter.md", note),  # a personal note is there
     ]
     for path, text in refused:
@@ -338,6 +417,9 @@ def test_two_writers_never_leave_half_a_file(tmp_path: Path) -> None:
         for t in threads:
             t.join()
     assert [p.name for p in path.parent.iterdir()] == ["summary.md"]
+    path.chmod(0o600)
+    write_whole(path, "c")
+    assert path.stat().st_mode & 0o777 == 0o600
 
 
 def test_the_desk_holds_only_notes_of_the_scope(tmp_path: Path) -> None:

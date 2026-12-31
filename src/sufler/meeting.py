@@ -25,6 +25,7 @@ LIMITS = {LARGE: 2, CARD: 5}
 FADE_S = 120
 STORE_TILES = 8  # tiles from search hits on screen at once
 STORE_HITS = 3
+QUERY_PHRASES = 3  # the last phrases in a search query, after the section titles
 
 
 class Meeting:
@@ -64,6 +65,7 @@ class Meeting:
         self._tile_order = 0
         self._talk_count = 0
         self._store_count = 0
+        self._lookup_count = 0
         self.store: KB | None = None
         self._store_opened = False
         self.focused: str | None = None  # the gathered tile
@@ -113,6 +115,8 @@ class Meeting:
             self.voices[e["voice"]] = e["name"]
         elif kind == "tile":
             self._fold_tile(e)
+        elif kind == "lookup":
+            self._lookup_count += 1
         elif kind == "focus":
             self.focused = e["tile"]
         elif kind == "dismiss":
@@ -288,7 +292,7 @@ class Meeting:
         related = self.related(tile_id) if tile_id else []
         self.emit("focus", t=t, tile=tile_id, related=related)
         for i in [tile_id, *related] if tile_id else []:
-            self.emit("signal", t=t, tile=i, phrase=None, why="click")
+            self.emit("signal", t=t, tile=i, phrase=None, why="click", **self._lookup_of(i))
             self._grow(t, i, CARD)
         if tile_id:
             self._write_details(tile_id)
@@ -361,7 +365,8 @@ class Meeting:
     def pin(self, tile_id: str, t: str | None = None) -> None:
         """A pinned tile keeps its size for the whole call; pinning it again lets it go."""
         if tile_id in self.tiles:
-            self.emit("pin", t=t, tile=tile_id, on=not self.tiles[tile_id].get("pinned"))
+            on = not self.tiles[tile_id].get("pinned")
+            self.emit("pin", t=t, tile=tile_id, on=on, **self._lookup_of(tile_id))
 
     def swap_notes(self, old: str, tiles: list[dict[str, Any]], t: str | None = None) -> None:
         """The tiles from the notes and the agenda of the pack `old` go, even a pinned or a
@@ -382,7 +387,14 @@ class Meeting:
             return
         if self.focused == tile_id:
             self.focus(None, t)
-        self.emit("dismiss", t=t, tile=tile_id, title=tile["title"], useful=False)
+        self.emit(
+            "dismiss",
+            t=t,
+            tile=tile_id,
+            title=tile["title"],
+            useful=False,
+            **self._lookup_of(tile_id),
+        )
         self._remove(tile_id, t)
 
     def divide(self, tile_id: str, t: str | None = None) -> None:
@@ -486,15 +498,28 @@ class Meeting:
         self._vectors[event["id"]] = vector
         shifted = "shift" if shift and keeper.shift(recent, vector) else None
         # The shift compares bare phrases: the same titles in front of each would hide it.
-        context = self._context()
+        context, text = self._context(), event["text"]
         if context and (self.tiles or self._open_store()):
-            found = await self.gate.embed_with_model(f"{context} {event['text']}")
+            text = f"{context} {text}"
+            found = await self.gate.embed_with_model(text)
             if found is None:
                 return shifted
             vector, model = found
         await self._close_tiles(event, vector, model)
-        self._store_tiles(event, vector, model)
+        query = self._query(event["id"])
+        if self._open_store() and query != text:
+            found = await self.gate.embed_with_model(query)
+            if found is None:
+                return shifted
+            vector, model = found
+        self._lookup(event["t"], event["id"], query, vector, model)
         return shifted
+
+    def _query(self, last: int) -> str:
+        """A search never takes one raw phrase: the section titles, then the last phrases."""
+        ids = range(last - QUERY_PHRASES + 1, last + 1)
+        said = [self.phrases[i]["text"] for i in ids if i in self.phrases]
+        return " ".join(x for x in (self._context(), *said) if x)
 
     def _context(self) -> str:
         """The titles of the root section and of the open section: no agent remembers the call,
@@ -527,22 +552,33 @@ class Meeting:
         self.store = found if found.indexed else None
         return self.store
 
-    def _store_tiles(self, event: Event, vector: list[float], model: str) -> None:
-        """The best search hit close to the phrase becomes a sticker, unless a tile shows its
+    def _lookup(
+        self, t: str | None, phrase: int, query: str, vector: list[float], model: str
+    ) -> None:
+        """The best search hit close to the query becomes a sticker, unless a tile shows its
         file already. Scope first: the profile and the pack of the meeting. Above the limit the
-        oldest such tile goes."""
+        oldest such tile goes. Each search is logged with its results and the tile it made."""
         store = self._open_store()
         if self.ended or not store or model != store.model:
             return
-        query = " ".join(x for x in (self._context(), event["text"]) if x)
         shown = {tile.get("source") for tile in self.tiles.values()}
         hits = store.search(query, vector, limit=STORE_HITS)
         # A file you dismissed stays away for the rest of the call; the next hit may come.
         gone = {d.get("source") for d in self.dismissed if d.get("source")}
         hit = next((h for h in hits if h.close >= keeper.CLOSE_ABOVE and h.path not in gone), None)
-        if not hit or hit.path in shown:
+        tile_id = f"store-{self._store_count + 1}" if hit and hit.path not in shown else None
+        lookup = f"lookup-{self._lookup_count + 1}"
+        self.emit(
+            "lookup",
+            t=t,
+            id=lookup,
+            phrase=phrase,
+            query=query,
+            results=[{"path": h.path, "line": h.line, "close": round(h.close, 3)} for h in hits],
+            tile=tile_id,
+        )
+        if hit is None or tile_id is None:
             return
-        t, tile_id = event["t"], f"store-{self._store_count + 1}"
         self.emit(
             "tile",
             t=t,
@@ -556,16 +592,22 @@ class Meeting:
             size="sticker",
             source=hit.path,
             at=hit.line,
-            phrase=event["id"],
+            phrase=phrase,
+            lookup=lookup,
         )
         self._tile_vectors[tile_id] = _vector(store, hit.path) or vector
         self.emit(
-            "signal", t=t, tile=tile_id, phrase=event["id"], why="store", close=round(hit.close, 3)
+            "signal", t=t, tile=tile_id, phrase=phrase, why="store", close=round(hit.close, 3)
         )
         found = [i for i, tile in self.tiles.items() if tile["group"] == "store"]
         loose = [i for i in found if i != self.focused and not self.tiles[i].get("pinned")]
         if len(found) > STORE_TILES and loose:
             self._remove(min(loose, key=lambda i: self.tiles[i]["since"]), t, why="store")
+
+    def _lookup_of(self, tile_id: str) -> dict[str, str]:
+        """What you did to a tile a search made names the search, for the lookup log."""
+        lookup = self.tiles.get(tile_id, {}).get("lookup")
+        return {"lookup": lookup} if lookup else {}
 
     async def _close_tiles(self, event: Event, vector: list[float], model: str) -> None:
         """A phrase close to a tile is a weak signal. With a key word of the tile in the same
@@ -664,16 +706,31 @@ class Meeting:
         batch_phrases = {i: self.phrases[i] for i in batch}
         # The pack in use when the reply came: a type changed during the call applies at once.
         found = keeper.marks(parsed, batch_phrases, {s["name"] for s in self.skills})
+        asked: set[int] = set()
         for fields in found:
             if not any(
                 m["phrase"] == fields["phrase"] and m["mark"] == fields["mark"] for m in self.marks
             ):
                 self.emit("mark", t=t, **fields)
                 if fields["mark"] == "question_to_me":
+                    asked.add(fields["phrase"])
                     for tile_id in self.matched.get(fields["phrase"], []):
                         self._grow(t, tile_id, LARGE)
-        for fields in keeper.talk_tiles(parsed, batch_phrases, found):
+        talk = keeper.talk_tiles(parsed, batch_phrases, found)
+        for fields in talk:
             self._talk_tile(t, fields)
+        for fields in talk:
+            if fields["phrase"] in asked:
+                await self._question_lookup(t, fields["phrase"], fields["title"])
+
+    async def _question_lookup(self, t: str | None, phrase: int, title: str) -> None:
+        """A question the keeper marked is searched by its title, not by the talk around it."""
+        assert self.gate
+        if not self._open_store():
+            return
+        found = await self.gate.embed_with_model(title)
+        if found is not None:
+            self._lookup(t, phrase, title, *found)
 
     def _talk_tile(self, t: str | None, fields: dict[str, Any]) -> None:
         """A subject from the talk that no tile covers: same title or a shared key word. A
