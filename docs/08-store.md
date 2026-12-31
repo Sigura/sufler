@@ -77,6 +77,14 @@ A stronger model may reorder the top 20 to 50 results where there is time, for d
 
 Facts, decisions and the summary matter more than who spoke. Each decision in `summary.md` keeps its source: who said it, when, and a link to its line in `transcript.md`. The compact form of a section already holds each fact with the id of its phrase.
 
+Each line under Decisions, Tasks for me and Questions to me in `summary.md` is the marked phrase with its source:
+
+```
+- 12:00:08 **Anna**: We ship on Friday. ([line 5](transcript.md#L5))
+```
+
+The link is written from the id of the phrase, so it points at the line as Sufler wrote `transcript.md`. A line without a link, from an older summary or written by you, still counts.
+
 ## Filling and searching by hand
 
 | You do | How |
@@ -126,6 +134,34 @@ Not at the start. It is a context store for agents that also works in levels. If
 | Speaker name (your label or Person N) | with the phrase in `transcript.md` |
 | Person file | built from stored meetings, editable by you; you can also write one by hand for someone with no voice label |
 | Voice labels | in the speech service's data folder (`~/.local/share/sufler-speech` on its host), not in the knowledge base, never searched, removed on request by name |
+
+A person file is `people/<name>.md`, with the name in lower case and hyphens (`Anna K` is `anna-k.md`). Sufler makes one when you name a voice, after the meeting or during it. A file you write by hand, for someone with no voice label, is kept as you wrote it until a stored meeting holds something of that person.
+
+Sufler's part of the file sits between two markers, and only that part is ever rewritten:
+
+```
+# Anna K
+
+Leads the mobile team.            <- yours
+
+<!-- sufler: generated from the stored meetings; your own lines go outside it -->
+## From meetings
+
+### [Mobile sync, 2026-12-30](../meetings/2026/12/2026-12-30-1000-mobile-sync/summary.md)
+
+- asked: Can you check the flag? ([12:00:04](../meetings/2026/12/2026-12-30-1000-mobile-sync/transcript.md#L4))
+- decided: We ship on Friday. ([12:00:08](../meetings/2026/12/2026-12-30-1000-mobile-sync/transcript.md#L5))
+<!-- sufler: end -->
+
+Prefers mail.                     <- yours
+```
+
+| Rule | Detail |
+|---|---|
+| Built from | the Decisions, Tasks for me and Questions to me of each stored `summary.md`; asked is a question or a task the person gave you, decided is a decision they made |
+| Written again | after each stored meeting and after each voice you name, for every person file; the newest meeting comes first |
+| Your lines | everything outside the markers; a file without markers gets the part added at its end |
+| Not in it | voice prints; they stay with the speech service |
 
 ## Where it lives
 

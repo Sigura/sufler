@@ -37,6 +37,8 @@ Two decisions of 2026-12-31, in docs/08-store.md; read it first.
 
 Voice prints stay with the speech service and never enter the knowledge base. Add scenario tests.
 
+State on 2026-12-31: built on the branch claude/decision-sources. The format of the source and of the person file is in docs/08-store.md.
+
 ### 4. The knowledge base as its own module
 
 Read docs/08-store.md, docs/06-packs.md, docs/12-pieces.md and the sto-* and kb-* rows of docs/11-scenarios.md first. The docs decide; where the code disagrees, the code changes.

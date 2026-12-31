@@ -217,6 +217,7 @@ async def test_cap_03_private_leaves_no_file_and_calls_local_only(
         await rig.wait("done")
         assert {name for name, _ in script.calls[before:]} == {"local"}
         assert not any(m.get("type") == "label" for m in rig.speech.texts)
+        await rig.send(rig.page, type="label_voice", voice="v1", name="Boris")  # no person file
         left = [p for p in tmp_path.rglob("*") if p.is_file()]
         assert left == []
 
@@ -506,6 +507,87 @@ async def test_voices_are_labelled_in_the_view_after_the_meeting(
         voices = [e for e in read_log(folder / "events.jsonl") if e["type"] == "voice"]
         assert [(v["voice"], v["name"]) for v in voices] == [("v2", "Boris")]
         assert rig.hub.done and rig.hub.done["sections"][0]["phrases"][0]["name"] == "Boris"
+
+
+async def test_sto_decisions_and_tasks_keep_who_when_and_their_transcript_line(
+    config: Config, meeting: Meeting, script: Script
+) -> None:
+    script.keeper = [
+        {"op": "append"},
+        {"op": "append", "marks": [{"phrase": 2, "mark": "question_to_me"}]},
+        {"op": "append", "marks": [{"phrase": 3, "mark": "decision"}]},
+        {"op": "append", "marks": [{"phrase": 4, "mark": "task_for_me"}]},
+    ]
+    await say(meeting, 1, "Hello all")
+    await say(meeting, 4, "Artur, is the rollback ready?", "Boris")
+    await say(meeting, 8, "We ship on Friday.")
+    await say(meeting, 12, "Artur, write the release note.", "Boris")
+    await meeting.finish()
+    folder = config.kb / "meetings" / "2026" / "12" / "2026-12-30-1200-sync"
+    files = await writer.write(meeting, folder, meeting.gate)
+
+    lines = files["transcript.md"].splitlines()
+    assert lines[4] == "- 12:00:08 **Anna**: We ship on Friday."
+    summary = files["summary.md"]
+    assert "- 12:00:08 **Anna**: We ship on Friday. ([line 5](transcript.md#L5))" in summary
+    assert (
+        "- 12:00:12 **Boris**: Artur, write the release note. ([line 6](transcript.md#L6))"
+        in summary
+    )
+    assert "## Questions to me" in summary and "([line 4](transcript.md#L4))" in summary
+    # The brief reads the text without the link.
+    tiles = writer.brief(config.kb, "Sync", "company")
+    assert [(t["title"], t["line"]) for t in tiles] == [
+        ("We ship on Friday.", "Anna, 2026-12-30"),
+        ("Artur, write the release note.", "Boris, 2026-12-30"),
+    ]
+
+
+async def test_sto_a_person_file_lists_what_they_asked_and_decided_and_keeps_your_lines(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    people = config.kb / "people"
+    people.mkdir(parents=True)
+    (people / "anna.md").write_text("# Anna\n\nLeads the mobile team. Written by hand.\n")
+    async with Rig(tmp_path, config, script) as rig:
+        script.keeper = [
+            lambda m: {
+                "op": "append",
+                "marks": [{"phrase": p["id"], "mark": "decision"} for p in m["phrases"]][:1],
+            }
+        ]
+        await rig.start(title="Standup")
+        await rig.say("We ship on Friday.", "v2", 1)
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+        assert not (people / "boris.md").exists()
+        await rig.send(rig.page, type="label_voice", voice="v2", name="Boris")
+        await asyncio.sleep(0.1)
+        folder = Path(done["folder"]).relative_to(config.kb).as_posix()
+
+    boris = (people / "boris.md").read_text()
+    assert boris.startswith("# Boris\n\n" + writer.GENERATED + "\n## From meetings\n")
+    assert f"### [Standup, {folder.split('/')[-1][:10]}](../{folder}/summary.md)" in boris
+    assert "- decided: We ship on Friday. ([" in boris
+    assert f"](../{folder}/transcript.md#L3))" in boris
+    # A hand-written file with nothing from the meetings is left as it is.
+    assert (people / "anna.md").read_text() == "# Anna\n\nLeads the mobile team. Written by hand.\n"
+
+    # Your lines around the generated part stay; only the part between the markers is rewritten.
+    (people / "boris.md").write_text("Met at the offsite.\n\n" + boris + "\nPrefers mail.\n")
+    writer.people(config.kb, [])
+    again = (people / "boris.md").read_text()
+    assert again == "Met at the offsite.\n\n" + boris + "\nPrefers mail.\n"
+    stored(config.kb, "2026-12-31-0900-review", "Review", ["Ship on Monday"], ["Check the flag"])
+    (people / "anna.md").write_text("# Anna\n\nWritten by hand.\n")
+    writer.people(config.kb, [])
+    anna = (people / "anna.md").read_text()
+    assert anna.startswith("# Anna\n\nWritten by hand.\n\n<!--")
+    assert "- decided: Ship on Monday (12:00:01)" in anna
+    boris_now = (people / "boris.md").read_text()
+    assert boris_now.startswith("Met at the offsite.\n\n# Boris\n")
+    assert boris_now.endswith(f"{writer.GENERATED_END}\n\nPrefers mail.\n")
+    assert "- asked: Check the flag (12:00:02)" in boris_now
 
 
 def add_tile(
