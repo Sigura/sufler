@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -27,8 +28,28 @@ class Script:
         self.calls: list[tuple[str, str]] = []
         self.down: set[str] = set()
         self.summary = "Line one\nLine two"
+        self.piece = 8  # characters per piece of a streamed reply
 
-    def __call__(self, provider: ProviderConfig, system: str, material: str) -> tuple[str, int]:
+    def __call__(
+        self,
+        provider: ProviderConfig,
+        system: str,
+        material: str,
+        on_text: Callable[[str], None] | None = None,
+        stop: threading.Event | None = None,
+    ) -> tuple[str, int]:
+        text, tokens = self._reply(provider, system, material)
+        if on_text is None:
+            return text, tokens
+        sent = []
+        for i in range(0, len(text), self.piece):
+            if stop is not None and stop.is_set():
+                break
+            sent.append(text[i : i + self.piece])
+            on_text(sent[-1])
+        return "".join(sent), tokens
+
+    def _reply(self, provider: ProviderConfig, system: str, material: str) -> tuple[str, int]:
         if provider.name in self.down:
             raise ProviderError(f"{provider.name} unreachable")
         if system.startswith("You keep the outline"):

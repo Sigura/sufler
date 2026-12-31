@@ -85,6 +85,7 @@ class Hub:
     def _attach(self, meeting: Meeting) -> None:
         self.meeting = meeting
         self.gate = meeting.gate = self._gate(meeting.profile)
+        meeting.on_stream = self._broadcast
         self.last_heard = time.monotonic()
         meeting.log.listeners.append(self._on_event)
         self.pointer.write_text(str(meeting.log.path))
