@@ -77,7 +77,7 @@ function send(message: object): void {
 
 function warning(m: Message): string {
   const parts: string[] = [];
-  const why = String(m.sound_trouble || "No server and on battery.");
+  const why = String(m.sound_trouble || (m.cpu_ask === true ? "No server answers." : "No server and on battery."));
   if (m.speech === "keep") parts.push(`${why} The sound is kept, encrypted, and transcribed when a speech service is back.`);
   else if (m.speech === "off") parts.push(`${why} Private call: what is said now is not transcribed or kept.`);
   else if (m.sound_trouble) parts.push(String(m.sound_trouble));
