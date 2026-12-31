@@ -230,3 +230,36 @@ def test_a_stage_names_a_known_stage_and_a_provider_of_its_profile(tmp_path: Pat
     with pytest.raises(ConfigError, match="stage 'details' of profile 'private'"):
         config_module.load(path)
     assert config_module.load(write_config(tmp_path, "")).profile("company").stages == {}
+
+
+async def test_on_battery_with_no_gpu_no_embedding_runs_on_this_laptops_cpu() -> None:
+    here = replace(LOCAL, embed_model="bge-m3")
+    server = ProviderConfig(
+        "server", "http://10.0.0.7:8080/v1", "m", local=True, embed_model="bge-m3"
+    )
+    machine = config_module.Machine(gpu=False, mains=False)
+    asked: list[str] = []
+    calls: list[dict[str, Any]] = []
+
+    def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
+        asked.append(provider.name)
+        return [1.0], 1
+
+    gate = Gate(
+        Profile("private", (here, server), False),
+        lambda **f: calls.append(f),
+        embed=embed,
+        machine=lambda: machine,
+    )
+    await gate.embed("one")
+    await gate.embed("two")
+    assert asked == ["server", "server"]
+    assert [c for c in calls if c.get("skipped")] == [
+        {"stage": "embed", "provider": "local", "skipped": "on battery"}  # logged once
+    ]
+    machine = config_module.Machine(gpu=False, mains=True)
+    await gate.embed("three")
+    assert asked[-1] == "local"
+    machine = config_module.Machine(gpu=True, mains=False)
+    await gate.embed("four")
+    assert asked[-1] == "local"  # its GPU does the work, not its CPU

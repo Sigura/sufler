@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, Protocol
 
-from .config import Profile, ProviderConfig
+from .config import Machine, Profile, ProviderConfig, on_battery_cpu, this_machine
 
 TIMEOUT_S = 30
 
@@ -176,11 +176,14 @@ class Gate:
         log_call: Callable[..., Any],
         chat: Chat = chat_once,
         embed: Embed = embed_once,
+        machine: Callable[[], Machine] = this_machine,
     ) -> None:
         self.profile = profile
         self._log_call = log_call
         self._chat = chat
         self._embed = embed
+        self._machine = machine
+        self._held: set[str] = set()  # providers skipped on battery, logged once each
         self.closed = False
 
     def close(self) -> None:
@@ -277,6 +280,12 @@ class Gate:
                 return None
             if not provider.embed_model:
                 continue
+            if on_battery_cpu(provider.url, self._machine()):
+                if provider.name not in self._held:
+                    self._held.add(provider.name)
+                    self._log_call(stage="embed", provider=provider.name, skipped="on battery")
+                continue
+            self._held.discard(provider.name)
             start = time.monotonic()
             try:
                 vector, tokens = await asyncio.to_thread(self._embed, provider, text)

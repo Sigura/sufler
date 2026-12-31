@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import index
-from .index import Embed, Hit, Report, embedder, update
+from .index import Embed, Hit, Report, embedder, embedding_provider, update
 
 __all__ = [
     "KB",
@@ -24,6 +24,7 @@ __all__ = [
     "Report",
     "Scope",
     "embedder",
+    "embedding_provider",
     "update",
     "write_whole",
 ]

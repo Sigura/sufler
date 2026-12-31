@@ -120,11 +120,13 @@ A decision of 2026-12-31. The same code runs on both machines, each as a devbox 
 3. Power: on battery the laptop does no speech or embedding work on its CPU.
 4. Each role is one `devbox serve` command in docs/09-architecture.md, beside `scripts/sync.sh` for the folder.
 
-State on 2026-12-31, step 1: built in src/sufler/sound.py, not merged yet. `[speech]` takes `server` beside the laptop's `url`; the hub tries them in the order of the table, again every `CHECK_S` (10 s) while on a lesser option, and moves without stopping the call: the old service sends its last phrases. On battery with no GPU, or when nothing answers, the top bar says so (`keep`, or `off` in a Private call). scripts/start-speech.sh starts on the CPU with the model `small` when there is no GPU.
+State on 2026-12-31, step 1: built in src/sufler/sound.py (pull request #17, merged). `[speech]` takes `server` beside the laptop's `url`; the hub tries them in the order of the table, again every `CHECK_S` (10 s) while on a lesser option, and moves without stopping the call: the old service sends its last phrases. On battery with no GPU, or when nothing answers, the top bar says so (`keep`, or `off` in a Private call). scripts/start-speech.sh starts on the CPU with the model `small` when there is no GPU.
 
-Step 2: built in src/sufler/sound.py (`Kept`) and hub.py, not merged yet. Kept sound is a file per span under `~/.local/share/sufler/kept/<call>/`, each 100 ms chunk an AES-GCM record (cryptography). The key, `kept.key` beside config.toml, is made on first use with mode 0600. It guards copies of the sound files, not someone with your account. Each span goes to the service in a session of its own as soon as one answers, and is deleted when its text is in the log. A call stopped with kept sound is listed as waiting in the top bar. Not tested against a real server: that waits for the devbox change below.
+Step 2: built in src/sufler/sound.py (`Kept`) and hub.py (pull request #17, merged). Kept sound is a file per span under `~/.local/share/sufler/kept/<call>/`, each 100 ms chunk an AES-GCM record (cryptography). The key, `kept.key` beside config.toml, is made on first use with mode 0600. It guards copies of the sound files, not someone with your account. Each span goes to the service in a session of its own as soon as one answers, and is deleted when its text is in the log. A call stopped with kept sound is listed as waiting in the top bar.
 
-Needs from devbox: a service on the laptop must reach the server's ports (Syncthing at 22000, the speech service at 8790). With `FIREWALL=proxy` a container reaches only the proxy, which passes web requests by host name. devbox lets model servers through by address and port already; the request is the same for a named peer (Still open).
+Step 3: built in src/sufler/provider.py and cli.py, not merged yet. On battery with no GPU, an embedding provider on this laptop (a loopback url) is skipped and the next listed one answers; the skip is logged once as a `call` with `skipped`. `sufler index` stops with a message rather than embed the index on the CPU, since a half-embedded index would keep files without vectors, and `sufler search` ranks by full text only. Speech follows the same rule since step 1. Chat calls to a model on this laptop are not held back: the rule names speech and embeddings only. Not tested against a real server: that waits for the devbox change below.
+
+Step 4: built in src/sufler/cli.py, not merged yet. `sufler serve --role server` starts the speech service for the network, `--role laptop` the hub and the laptop's own speech service; the four `devbox serve` commands are in docs/09-architecture.md, Roles. devbox lets a service reach a named peer with `--peer` (devbox pull request #150), so the laptop reaches the server's ports 22000 and 8790 past the proxy. Checked on 2026-12-31 with both roles in one container over 127.0.0.1: a new file synced in 2 s each way, and a call moved from `keep` to `server GPU` within 10 s of the server coming up, its kept sound transcribed and deleted. The laptop's hub listens on 0.0.0.0 inside its service, and port 8765 is the service's, not Claude's container's. Not run on the two machines yet: the server is anton, the laptop sigura-ml; it waits for a devbox with `--peer`, the same `SUFLER_SPEECH_TOKEN` on both, and the knowledge base folder mounted on anton.
 
 ## 1. Capture: sound only
 
@@ -233,6 +235,6 @@ Needs from devbox: a service on the laptop must reach the server's ports (Syncth
 - Tune the embedding threshold.
 - Build the Interview profile.
 - Review TinyASR.
-- devbox: let a service reach a peer machine by address and port, for the laptop and server roles (Next, task 8).
+- Run the two roles on the laptop and the server, and check the folder sync and the move to the server's speech (task 8).
 - The coding view.
 - 5 real calls for milestone 1.
