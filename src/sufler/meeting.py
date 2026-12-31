@@ -696,7 +696,8 @@ class Meeting:
                 self._shifts.add(task)
                 task.add_done_callback(self._shifts.discard)
             else:
-                flagged = flagged or await self._embedded(event, True)
+                shifted = await self._embedded(event, not flagged)
+                flagged = flagged or shifted
         if flagged:
             self._raise(t, event["id"], flagged)
         if not self.gate:
