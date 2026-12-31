@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -115,6 +116,8 @@ class Meeting:
         if kind == "meeting":
             self.header = e
             self.profile = e["profile"]
+        elif kind == "title":
+            self.header = self.header | {"title": e["title"]}
         elif kind == "pack":
             self.pack, self.skills = e["pack"], e["skills"]
         elif kind == "phrase":
@@ -961,6 +964,25 @@ class Meeting:
         finally:
             self._compacting.discard(section_id)
 
+    async def _name_from_talk(self, t: str | None) -> None:
+        """A call you did not name gets a title from its talk when it ends: no title is asked of
+        you. A title you typed is never replaced."""
+        compacts = [
+            {"title": s.title, "lines": s.lines, "facts": [f["text"] for f in s.facts]}
+            for s in self.outline.sections.values()
+            if s.opened and (s.lines or s.facts)
+        ]
+        if not self.header.get("untitled") or not self.gate or not compacts:
+            return
+        reply = await self.gate.chat(
+            "summary",
+            keeper.TITLE_PROMPT.format(words=keeper.TITLE_FROM_TALK_WORDS),
+            json.dumps(compacts, ensure_ascii=False),
+        )
+        words = (reply or "").replace("#", " ").strip().strip("\"'«».").split()
+        if words:
+            self.emit("title", t=t, title=" ".join(words[: keeper.TITLE_FROM_TALK_WORDS]))
+
     def action(self, name: str, t: str | None = None) -> None:
         last = max(self.phrases, default=0)
         if name == "pause":
@@ -997,6 +1019,7 @@ class Meeting:
         self._compact_closed(include_open=True)
         while self._compacts:
             await asyncio.gather(*self._compacts)
+        await self._name_from_talk(t)
         if self.store:
             self.store.close()
             self.store = None

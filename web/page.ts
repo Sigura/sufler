@@ -133,7 +133,7 @@ function preset(): { kind: string; pack: string; profile: string } {
 
 function showOffer(): void {
   el("offer").classList.toggle("show", offer !== null);
-  if (offer !== null) el("offer-title").textContent = `${offer}: start listening to your microphone and speakers?`;
+  if (offer !== null) el("offer-title").textContent = `${offer || "Call"}: start listening to your microphone and speakers?`;
 }
 
 function askBrief(): void {
@@ -542,7 +542,8 @@ for (const id of ACTIONS) el(id).addEventListener("click", () => send({ type: "a
 el("undo_dismiss").addEventListener("click", () => send({ type: "action", name: "undo_dismiss" }));
 el("start").addEventListener("click", start);
 el("sound").addEventListener("click", () => {
-  offer = el<HTMLInputElement>("title").value.trim() || "Call";
+  // An untitled call is named from its talk after it ends.
+  offer = el<HTMLInputElement>("title").value.trim();
   presetPending = true;
   showOffer();
   askBrief();

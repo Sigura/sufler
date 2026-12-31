@@ -41,7 +41,7 @@ Two decisions of 2026-12-31, in docs/08-store.md; read it first.
 
 Voice prints stay with the speech service and never enter the knowledge base. Add scenario tests.
 
-State on 2026-12-31: built in pull request #10, not merged yet. The format of the source and of the person file is in docs/08-store.md.
+State on 2026-12-31: built (pull request #10, merged). The format of the source and of the person file is in docs/08-store.md.
 
 ### 4. The knowledge base as its own module
 
@@ -67,7 +67,7 @@ Steps, each with tests:
 
 Rules: no new dependency without your yes; the proposal step of `sufler add` never calls an outside provider; existing scenario tests keep passing. If the change is too large for one pull request, stop after step 3, open it, and say what is left.
 
-State on 2026-12-31: steps 1, 2, 3, 5 and 6 are built (pull requests #5 and #6, merged). The stemmer was chosen over lemmas, and numpy is approved. The rest is built in src/sufler/kb/: step 4 (`sufler add`, without PDF), the module boundary, whole-file writes and a test that the keeper's prompt does not grow with the notes. Not merged yet.
+State on 2026-12-31: steps 1, 2, 3, 5 and 6 are built (pull requests #5 and #6, merged). The stemmer was chosen over lemmas, and numpy is approved. The rest is built in src/sufler/kb/ (pull request #12, merged): step 4 (`sufler add`, without PDF), the module boundary, whole-file writes and a test that the keeper's prompt does not grow with the notes.
 
 ### 5. The search query and the lookup log
 
@@ -78,7 +78,7 @@ Two decisions of 2026-12-31, in docs/08-store.md (A query with context, Lookup l
 
 Add scenario tests. `store-50` keeps passing.
 
-State on 2026-12-31: built in src/sufler/meeting.py: each search is a `lookup` event with its query, results and tile, and the click, pin and dismiss of that tile name the lookup. Not merged yet.
+State on 2026-12-31: built in src/sufler/meeting.py: each search is a `lookup` event with its query, results and tile, and the click, pin and dismiss of that tile name the lookup (pull request #13, merged).
 
 ### 6. Tiles: dismiss spreads, near duplicates merge, related tiles ordered
 
@@ -102,7 +102,7 @@ A decision of 2026-12-31, in docs/13-preparation.md; read it first.
 
 Add scenario tests, including a second round that finds the first.
 
-State on 2026-12-31: built in src/sufler/writer.py, not merged yet. `meeting.md` gets the title without its tags and a `- tags:` line. A series is the stored meetings of the same profile whose tags share one with yours. On either side, a meeting with no tag uses the words of its title as tags.
+State on 2026-12-31: built in src/sufler/writer.py, not merged yet. `meeting.md` gets the title without its tags and a `- tags:` line. A series is the stored meetings of the same profile whose tags share one with yours. On either side, a meeting with no tag uses the words of its title as tags. A call started without a title is named from its talk when it ends (`TITLE_PROMPT` on the summary stage) and has no series before that.
 
 ## 1. Capture: sound only
 

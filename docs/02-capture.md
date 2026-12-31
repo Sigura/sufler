@@ -2,7 +2,7 @@
 
 ## Start and stop
 
-Join the call in any app. On the page, type a title or pick a recent one, press `Listen to sound`; Sufler shows the preset remembered for that title, with an optional agenda, and you confirm with Enter or the start button. Listening never starts by itself, and it stops when you press stop. The top bar always shows whether Sufler listens. Later, Sufler may offer the start by itself when the active window's title shows a call; it will still wait for you to confirm.
+Join the call in any app. On the page, type a title or pick a recent one, or leave it empty, press `Listen to sound`; Sufler shows the preset remembered for that title, with an optional agenda, and you confirm with Enter or the start button. A call you leave untitled is named from its talk when it ends, and the name goes into `meeting.md`. Listening never starts by itself, and it stops when you press stop. The top bar always shows whether Sufler listens. Later, Sufler may offer the start by itself when the active window's title shows a call; it will still wait for you to confirm.
 
 Before a call a 5 second sound check runs by itself. When both streams have sound and text it shows nothing. When one is silent or flat it shows a warning that names the stream. A button in the top bar shows the levels and one line of text from each stream when you ask.
 

@@ -32,6 +32,7 @@ class Script:
         self.piece = 8  # characters per piece of a streamed reply
         self.order: list[str] = []
         self.order_s = 0.0  # how long the order stage takes
+        self.title = "Release plan"
 
     def __call__(
         self,
@@ -75,6 +76,9 @@ class Script:
                 "facts": [{"phrase": p["id"], "text": p["text"]} for p in phrases]
                 + [{"phrase": phrases[0]["id"], "text": "about 40"}],
             }
+        elif "Name the meeting" in system:
+            self.calls.append((provider.name, "title"))
+            return self.title, 3
         else:
             self.calls.append((provider.name, "summary"))
             return self.summary, 7

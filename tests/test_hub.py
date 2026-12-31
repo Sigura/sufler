@@ -503,6 +503,32 @@ def test_a_second_round_finds_the_first_by_its_tag(tmp_path: Path) -> None:
     assert [t["title"] for t in writer.brief(kb, "Second round", "company")] == ["Not this company"]
 
 
+async def test_a_call_you_did_not_name_is_named_from_its_talk(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    script.title = '"Release #plan for Friday."'
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.send(rig.page, type="brief", title="", profile="company")
+        assert (await rig.wait("brief"))["tiles"] == []  # no series before it has a name
+        await rig.start(title="")
+        await rig.say("We ship the release on Friday.", "v2", 1)
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+        meeting_md = (Path(done["folder"]) / "meeting.md").read_text()
+        # The model's quotes and a tag it made up are dropped: only you tag a call.
+        assert meeting_md.startswith("# Release plan for Friday\n\n- date:")
+        assert "\n- tags: \n" in meeting_md
+    # A title you typed is never replaced.
+    (tmp_path / "typed").mkdir()
+    async with Rig(tmp_path / "typed", config, script) as rig:
+        await rig.start(title="Standup")
+        await rig.say("We ship the release on Friday.", "v2", 1)
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+        assert (Path(done["folder"]) / "meeting.md").read_text().startswith("# Standup\n")
+    assert [c for c in script.calls if c[1] == "title"] == [("local", "title")]
+
+
 def test_the_desk_holds_the_newest_notes_of_a_large_pack(tmp_path: Path) -> None:
     notes = tmp_path / "notes" / "standup"
     notes.mkdir(parents=True)

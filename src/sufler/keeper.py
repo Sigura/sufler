@@ -73,6 +73,10 @@ from the note first and keep its numbers, names and formulas exactly as written.
 - example: one short concrete example, at most 2 sentences; "" when none fits.
 - sources: the numbers of the listed documents you used, and nothing else.
 - Write in the language with the code "{read}"."""
+TITLE_PROMPT = """You get the compact forms of the sections of a meeting: title, lines and \
+exact facts. Name the meeting in at most {words} words, in the language of the talk, by what it \
+was about. Output the title only."""
+TITLE_FROM_TALK_WORDS = 6
 NOTE_CHARS = 6000
 SAID_PHRASES = 5
 
