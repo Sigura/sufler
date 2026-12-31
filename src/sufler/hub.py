@@ -239,9 +239,11 @@ class Hub:
         def kept(start: datetime, phrases: list[tuple[dict[str, Any], datetime]]) -> None:
             self._kept_text(meeting, start, phrases)
 
+        names = list(self.config.names)
+        terms = writer.terms(self.config.kb, meeting.pack)
         self.sound = Sound(
             speech,
-            list(self.config.names),
+            names + [w for w in terms if w not in names],
             heard,
             trouble,
             lambda: meeting.paused,

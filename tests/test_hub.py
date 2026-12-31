@@ -1889,6 +1889,18 @@ async def until(check: Any) -> None:
             await asyncio.sleep(0.05)
 
 
+async def test_pack_01_the_packs_terms_go_to_speech_to_text(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    backend = config.kb / "packs" / "backend"
+    backend.mkdir(parents=True)
+    (backend / "PACK.md").write_text("# Backend\n")
+    (backend / "terms.txt").write_text("Kafka\n\n  Artur \nPostgreSQL\n")
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(kind="interview", pack="backend", title="Acme")
+    assert rig.speech.texts[0]["words"] == ["Artur", "Артур", "Kafka", "PostgreSQL"]
+
+
 async def test_win_07_14_an_interview_loads_its_type_and_can_change_it(
     tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:

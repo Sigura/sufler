@@ -295,6 +295,15 @@ def skills(kb: Path, pack: str) -> list[dict[str, str]]:
     return out
 
 
+def terms(kb: Path, pack: str) -> list[str]:
+    """The names and product words of the pack's `terms.txt`, one per line, for speech to text."""
+    folder = _pack(kb, pack)
+    if folder is None or not (folder / "terms.txt").is_file():
+        return []
+    lines = (ln.strip() for ln in (folder / "terms.txt").read_text(encoding="utf-8").splitlines())
+    return [ln for ln in lines if ln]
+
+
 def _presets(kb: Path) -> dict[str, Any]:
     path = kb / "presets.json"
     if not path.is_file():
