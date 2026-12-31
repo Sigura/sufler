@@ -131,7 +131,7 @@ class Hub:
         header: dict[str, Any] = {
             "date": f"{now:%Y-%m-%d}",
             "profile": profile,
-            "title": title,
+            "title": f"{now:%Y-%m-%d %H:%M} meeting" if untitled else title,
             "app": "sound",
             "kind": kind,
         } | ({"untitled": True} if untitled else {})
@@ -145,7 +145,7 @@ class Hub:
         for index, item in enumerate(agenda, 1):
             meeting.emit("outline", op="agenda", id=index, title=item)
         # The tiles of the brief go into the log, so replay and recovery keep their sizes.
-        for tile in writer.brief(self.config.kb, title, profile, pack):
+        for tile in writer.brief(self.config.kb, header["title"], profile, pack):
             meeting.emit("tile", op="add", **tile)
         self._start_sound()
         self._announce()

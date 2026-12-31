@@ -91,6 +91,7 @@ class Meeting:
         self.store: KB | None = None
         self._store_opened = False
         self.focused: str | None = None  # the gathered tile
+        self.first_picked: str | None = None  # the title of the first tile you clicked
         self._details: set[asyncio.Task[None]] = set()
         self._detailing: dict[str, asyncio.Task[None]] = {}
         # Text still being written goes to the page only, never into the log.
@@ -153,6 +154,8 @@ class Meeting:
             self._lookup_count += 1
         elif kind == "focus":
             self.focused = e["tile"]
+            if e["tile"] in self.tiles and self.first_picked is None:
+                self.first_picked = self.tiles[e["tile"]]["title"]
             if e["tile"]:
                 self._free(e["tile"])
                 for tile_id in e["related"]:
@@ -965,14 +968,19 @@ class Meeting:
             self._compacting.discard(section_id)
 
     async def _name_from_talk(self, t: str | None) -> None:
-        """A call you did not name gets a title from its talk when it ends: no title is asked of
-        you. A title you typed is never replaced."""
+        """A call you did not name gets a title when it ends: the first tile you clicked, else one
+        from its talk; no title is asked of you. A title you typed is never replaced."""
+        if not self.header.get("untitled"):
+            return
+        if self.first_picked:
+            self.emit("title", t=t, title=" ".join(self.first_picked.replace("#", " ").split()))
+            return
         compacts = [
             {"title": s.title, "lines": s.lines, "facts": [f["text"] for f in s.facts]}
             for s in self.outline.sections.values()
             if s.opened and (s.lines or s.facts)
         ]
-        if not self.header.get("untitled") or not self.gate or not compacts:
+        if not self.gate or not compacts:
             return
         reply = await self.gate.chat(
             "summary",

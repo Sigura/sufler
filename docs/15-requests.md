@@ -97,12 +97,30 @@ State on 2026-12-31: built in src/sufler/meeting.py, not merged yet. Siblings sh
 A decision of 2026-12-31, in docs/13-preparation.md; read it first.
 
 1. A tag typed in the title (`Second round #acme`) goes into `tags` of `meeting.md`; you can edit it there later.
-2. The brief finds the series by your tags. With no tag, the words of the title act as tags. `tags_auto` never defines a series.
+2. The brief finds the series by your tags. With no tag, the series is the calls of the same title (decided 2026-12-31). `tags_auto` never defines a series.
 3. No company field and no person form.
 
 Add scenario tests, including a second round that finds the first.
 
-State on 2026-12-31: built in src/sufler/writer.py, not merged yet. `meeting.md` gets the title without its tags and a `- tags:` line. A series is the stored meetings of the same profile whose tags share one with yours. On either side, a meeting with no tag uses the words of its title as tags. A call started without a title is named from its talk when it ends (`TITLE_PROMPT` on the summary stage) and has no series before that.
+State on 2026-12-31: built in src/sufler/writer.py, not merged yet. `meeting.md` gets the title without its tags and a `- tags:` line. A series is the stored meetings of the same profile whose tags share one with yours. On either side, a meeting with no tag joins only the meetings of the same title. A call started without a title is called `<date> <time> meeting` during the call; when it ends it takes the title of the first tile you clicked, or else a name from its talk (`TITLE_PROMPT` on the summary stage), and has no series before that.
+
+### 8. Laptop and server roles: do the most that can be done
+
+A decision of 2026-12-31. The same code runs on both machines, each as a devbox service in its role: `devbox serve sufler -- sufler serve --role laptop` and `--role server`. At every moment Sufler does as much as it can with what it reaches.
+
+| Laptop situation | Speech and embeddings run on |
+|---|---|
+| the server answers | the server's GPU |
+| no server, the laptop has a GPU | the laptop's GPU |
+| no GPU, on mains power | the laptop's CPU, with a smaller model |
+| no GPU, on battery | nothing during the call: the sound is kept and transcribed when the server or mains power comes back |
+
+1. The order above, checked again when the server comes or goes, so a call never stops because one option went away. The top bar says which one is in use.
+2. Kept sound: encrypted on disk, deleted as soon as its text is written, never kept for a Private call (decided 2026-12-31). The meeting files are written once its text is there.
+3. Power: on battery the laptop does no speech or embedding work on its CPU.
+4. Each role is one `devbox serve` command in docs/09-architecture.md, beside `scripts/sync.sh` for the folder.
+
+Needs from devbox: a service on the laptop must reach the server's ports (Syncthing at 22000, the speech service at 8790). With `FIREWALL=proxy` a container reaches only the proxy, which passes web requests by host name. devbox lets model servers through by address and port already; the request is the same for a named peer (Still open).
 
 ## 1. Capture: sound only
 
@@ -160,7 +178,7 @@ State on 2026-12-31: built in src/sufler/writer.py, not merged yet. `meeting.md`
 - Interview types are packs. Data Scientist is the default; the type is picked at the start (win-07, win-14).
 - Changing the type during the call swaps the note tiles to the new pack.
 - The last preset (meeting or interview, profile, type) is remembered per title. You type or pick a title, press Listen to sound, and Sufler offers that title's preset; it listens once you confirm (win-11). A private call leaves no trace.
-- A series is the calls that share one of your own tags, not the calls with the same title. A tag is typed inside the title (`Second round #acme`) or edited later in `meeting.md`. With no tag, the words of the title act as tags. `tags_auto` never defines a series; it only helps search. No entity forms: no company field, no person form.
+- A series is the calls that share one of your own tags, not the calls with the same title. A tag is typed inside the title (`Second round #acme`) or edited later in `meeting.md`. With no tag, the series is the calls of the same title. `tags_auto` never defines a series; it only helps search. No entity forms: no company field, no person form.
 - The people in the brief are those labelled in earlier meetings of the series.
 - Not built yet: series by tags; today a series is the meetings with the same title and profile (Next, task 7).
 - Not built yet: the Interview profile.
@@ -210,9 +228,8 @@ State on 2026-12-31: built in src/sufler/writer.py, not merged yet. `meeting.md`
 
 - Tune the embedding threshold.
 - Build the Interview profile.
-- Embed a note's full text, not only its title and key words.
 - Split a piece when the voice changes.
 - Review TinyASR.
-- 5 real calls for milestone 1.
+- devbox: let a service reach a peer machine by address and port, for the laptop and server roles (Next, task 8).
 - The coding view.
-- Which tool keeps the folder in sync between the laptop and the server.
+- 5 real calls for milestone 1.
