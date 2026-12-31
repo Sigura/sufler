@@ -31,6 +31,9 @@ QUERY_PHRASES = 3  # the last phrases in a search query, after the section title
 # and the MUTE_AFTER-th dismiss in one group mutes it. Starting values, tuned after real use.
 DISMISS_PENALTY = 1
 MUTE_AFTER = 2
+# A key word on more tiles than this names no subject (a broad tag such as "python"), so it makes
+# no siblings; dismissed tiles count, so a dismiss does not make a word rare.
+BROAD_KEY = 3
 # Tiles this close in meaning are siblings; this close, they say the same thing and merge.
 # Starting values, to be tuned on real calls.
 SIBLING_CLOSE = 0.8
@@ -244,9 +247,13 @@ class Meeting:
         return not paid
 
     def _siblings(self, a: Event, b: Event) -> bool:
-        """Tiles with a shared key word, a close meaning or the same source document."""
-        if {k.lower() for k in a.get("keys") or []} & {k.lower() for k in b.get("keys") or []}:
-            return True
+        """Tiles with a shared key word that is not broad, a close meaning or the same source
+        document."""
+        shared = _keys(a) & _keys(b)
+        if shared:
+            carriers = {t["id"]: _keys(t) for t in [*self.dismissed, *self.tiles.values()]}
+            if any(sum(k in keys for keys in carriers.values()) <= BROAD_KEY for k in shared):
+                return True
         documents = a["group"] in DOCUMENT_GROUPS and b["group"] in DOCUMENT_GROUPS
         if documents and a.get("source") and a.get("source") == b.get("source"):
             return True
@@ -1070,3 +1077,7 @@ def _vector(store: KB, path: str) -> list[float] | None:
 def _store_title(hit: Hit) -> str:
     """The deepest heading of the part, or the file's title for a part above every heading."""
     return hit.heading.rpartition(" > ")[2] or hit.title
+
+
+def _keys(tile: Event) -> set[str]:
+    return {k.lower() for k in tile.get("keys") or []}

@@ -1317,6 +1317,40 @@ async def test_the_second_dismiss_in_a_group_mutes_it(meeting: Meeting, script: 
     assert sizes(meeting)["c"] == "large"
 
 
+PYTHON_DESK = {
+    "decorators": ["python", "decorators"],
+    "generators": ["python", "generators"],
+    "gil": ["python", "threads"],
+    "asyncio": ["python", "asyncio"],
+    "pandas": ["python", "pandas"],
+    "numpy": ["python", "numpy"],
+    "typing": ["python", "typing"],
+    "packaging": ["python", "pip"],
+    "sql": ["sql", "postgres"],
+    "docker": ["docker", "deploy"],
+    "threads": ["threads", "concurrency"],
+    "ab": ["statistics", "a/b test"],
+}
+
+
+async def test_a_broad_key_word_makes_no_siblings_and_two_dismisses_mute_nothing(
+    meeting: Meeting,
+) -> None:
+    # Before this rule, `python` on 8 tiles made 7 siblings and the second dismiss muted 6 of
+    # the 10 tiles left.
+    for tile_id, keys in PYTHON_DESK.items():
+        add_tile(meeting, tile_id, keys, size="sticker")
+    meeting.dismiss("decorators", stamp(1))
+    meeting.dismiss("generators", stamp(2))
+    first, second = [e for e in read_log(meeting.log.path) if e["type"] == "dismiss"]
+    assert first["siblings"] == [] and "mute" not in second
+    assert set(sizes(meeting).values()) == {"sticker"}
+    # A key word on two tiles still names a subject: the dismiss spreads through it.
+    meeting.dismiss("gil", stamp(3))
+    third = [e for e in read_log(meeting.log.path) if e["type"] == "dismiss"][-1]
+    assert third["siblings"] == ["threads"]
+
+
 async def test_pin_or_gather_clears_the_penalty_of_a_sibling(meeting: Meeting) -> None:
     add_tile(meeting, "p", ["p-value"], source="notes/stats.md")
     add_tile(meeting, "ab", ["A/B test", "p-value"])
