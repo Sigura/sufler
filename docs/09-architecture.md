@@ -45,7 +45,7 @@ url = "ws://127.0.0.1:8790"
 token_env = "SUFLER_SPEECH_TOKEN"
 ```
 
-The hub listens on `0.0.0.0` inside the service, since devbox forwards the port to the container's own address: a hub on 127.0.0.1 there cannot be reached. The port is still published on the host's localhost only. The check for the folder: a file written on one side shows up on the other within a few seconds; if not, `devbox doctor`, `devbox net log` and `ufw` on both machines.
+The hub listens on `0.0.0.0` inside the service, since devbox forwards the port to the container's own address: a hub on 127.0.0.1 there cannot be reached. The port is still published on the host's localhost only. Port 8765 belongs to this service, so `.devbox.conf` has no `PORTS` for it: Docker refuses a port that Claude's container already publishes. The check for the folder: a file written on one side shows up on the other within a few seconds; if not, `devbox doctor`, `devbox net log` and `ufw` on both machines.
 
 Index, search and import live in one knowledge base module with three operations: search, add and read. The hub calls it and holds no knowledge base logic. The command line uses it now, and the personal assistant gets a tool server on the same module later. Scope is enforced inside the module, whichever side asks.
 
