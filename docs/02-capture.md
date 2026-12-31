@@ -24,7 +24,7 @@ The hub records both streams on the laptop, through PulseAudio. The page does no
 
 A voice detector cuts each stream on pauses. Each piece goes to the speech service: on the laptop when it has a GPU, otherwise on the GPU server. When the same words arrive on both streams, as with loudspeakers, the microphone copy is dropped.
 
-A piece is also cut after 6 seconds of unbroken speech, at the quietest point near that mark, so text, subtitles and the name alert do not wait for a long phrase. The 6 seconds is a first value to measure.
+A piece is also cut after 6 seconds of unbroken speech, at the quietest point near that mark, so text, subtitles and the name alert do not wait for a long phrase. The 6 seconds is a first value to measure. A piece from the others of 2 seconds or more is also cut where the voice changes, so a quick answer with no pause gets its own voice: the voice is compared second by second, and the cut falls at the quietest point within half a second of the change.
 
 The pack's word list is given to speech to text as a hint, so names and product words are spelled right.
 
