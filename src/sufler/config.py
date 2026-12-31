@@ -26,7 +26,7 @@ read = "en"
 # [providers.local]
 # url = "http://127.0.0.1:8080/v1"
 # model = "local"
-# embed_model = "bge-m3"  # optional: embeddings for the topic-shift flag of the outline
+# embed_model = "bge-m3"  # optional: the topic-shift flag; in the private profile, the index
 # local = true            # allowed only for a loopback or private address, or a host in local_hosts
 
 # [providers.deepseek]

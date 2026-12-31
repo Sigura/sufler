@@ -1,0 +1,419 @@
+"""The search index of the knowledge base: one SQLite file in `.index/`, beside the Markdown
+files, which stay the source of truth. It is built outside a call; a lookup only reads it."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import sqlite3
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from functools import cache, partial
+from pathlib import Path
+
+import numpy as np
+import snowballstemmer
+
+from .config import Config
+from .provider import embed_many
+
+INDEX_DIR = ".index"
+DB_NAME = "index.sqlite"
+PART_WORDS = 300
+FILES_PER_BATCH = 64
+CANDIDATES = 50
+RRF_K = 60
+SNIPPET = 160
+WORD = re.compile(r"\w+")
+CYRILLIC = re.compile(r"[а-я]")
+HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+KEYS = ("tags", "aliases", "tags_auto")
+SKIPPED = ("packs",)
+
+Embed = Callable[[list[str]], list[list[float]]]
+
+SCHEMA = """
+create table if not exists meta(key text primary key, value text not null);
+create table if not exists files(
+    path text primary key, hash text not null, scope text not null, pack text not null,
+    hidden integer not null);
+create table if not exists parts(
+    id integer primary key, path text not null, line integer not null, title text not null,
+    heading text not null, text text not null, vector blob);
+create index if not exists parts_path on parts(path);
+create virtual table if not exists words using fts5(stems, tokenize='unicode61');
+create virtual table if not exists vocab using fts5vocab(words, 'row');
+"""
+
+_russian = snowballstemmer.stemmer("russian")
+_english = snowballstemmer.stemmer("english")
+
+
+@cache
+def _stem(word: str) -> str:
+    return str((_russian if CYRILLIC.search(word) else _english).stemWord(word))
+
+
+def stems(text: str) -> list[str]:
+    """Words reduced to their stems, so "релиза" and "релиз" are one word for full text search."""
+    return [_stem(w) for w in WORD.findall(text.lower().replace("ё", "е"))]
+
+
+@dataclass(frozen=True)
+class Part:
+    line: int
+    heading: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Hit:
+    path: str
+    line: int
+    title: str
+    heading: str
+    snippet: str
+    score: float
+
+
+@dataclass(frozen=True)
+class Report:
+    indexed: int
+    removed: int
+    unchanged: int
+    model: str
+
+
+def _front(lines: list[str]) -> tuple[dict[str, str], int]:
+    """The `key: value` lines of a front matter, and the index of the first line after it."""
+    if lines[:1] != ["---"] or "---" not in lines[1:]:
+        return {}, 0
+    end = lines.index("---", 1)
+    found = {}
+    for line in lines[1:end]:
+        name, _, value = line.partition(":")
+        found[name.strip()] = value.strip()
+    return found, end + 1
+
+
+def _keys(front: dict[str, str]) -> list[str]:
+    out = []
+    for name in KEYS:
+        out += [k.strip(" \t'\"") for k in front.get(name, "").strip("[]").split(",")]
+    return [k for k in out if k]
+
+
+def parts(lines: list[str], start: int) -> list[Part]:
+    """The text from line `start` (0-based) split by its headings, and a long section split
+    further at blank lines into parts of about `PART_WORDS` words. Lines are counted from 1."""
+    out: list[Part] = []
+    levels: dict[int, str] = {}
+    body: list[str] = []
+    words = 0
+    first: int | None = None  # a part points to its heading, or to its first line of text
+
+    def flush() -> None:
+        nonlocal words
+        text = "\n".join(body).strip()
+        if text and first is not None:
+            out.append(Part(first + 1, " > ".join(levels[k] for k in sorted(levels)), text))
+        body.clear()
+        words = 0
+
+    for n in range(start, len(lines)):
+        line = lines[n]
+        heading = HEADING.match(line)
+        if heading:
+            flush()
+            level = len(heading[1])
+            levels = {k: v for k, v in levels.items() if k < level} | {level: heading[2]}
+            first = n
+        elif not line.strip():
+            if words >= PART_WORDS:
+                flush()
+                first = None
+            elif body:
+                body.append(line)
+        else:
+            first = n if first is None else first
+            body.append(line)
+            words += len(line.split())
+    flush()
+    return out
+
+
+def _meeting(folder: Path) -> dict[str, str]:
+    """The `- key: value` lines of a stored meeting's `meeting.md`, and its title."""
+    path = folder / "meeting.md"
+    if not path.is_file():
+        return {}
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    found = {"title": lines[0].removeprefix("# ").strip()} if lines else {}
+    for line in lines[1:]:
+        name, sep, value = line.removeprefix("- ").partition(":")
+        if line.startswith("- ") and sep:
+            found[name.strip()] = value.strip()
+    return found
+
+
+@dataclass(frozen=True)
+class _File:
+    path: str
+    hash: str
+    scope: str
+    pack: str
+    hidden: bool
+    title: str
+    keys: list[str]
+    parts: list[Part]
+
+
+def _read(kb: Path, path: Path, meetings: dict[Path, dict[str, str]]) -> _File:
+    """A file with its scope: a note takes `scope`, `index` and its title from its front matter
+    and its pack from the folder under `notes/`; a meeting's files take the profile, the pack and
+    `index` of its `meeting.md`."""
+    data = path.read_bytes()
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    front, start = _front(lines)
+    rel = path.relative_to(kb)
+    h1 = next((ln[2:].strip() for ln in lines[start:] if ln.startswith("# ")), "")
+    title = front.get("title") or h1 or path.stem.replace("-", " ")
+    scope, pack, hidden = front.get("scope", ""), "", front.get("index") == "false"
+    if rel.parts[0] == "notes" and len(rel.parts) > 2:
+        pack = rel.parts[1]
+    elif rel.parts[0] == "meetings":
+        if path.parent not in meetings:
+            meetings[path.parent] = _meeting(path.parent)
+        meeting = meetings[path.parent]
+        scope = meeting.get("profile", scope)
+        pack = meeting.get("pack", "")
+        hidden = hidden or meeting.get("index") == "false"
+        if meeting.get("title") and rel.name != "meeting.md":
+            title = f"{meeting['title']}: {h1 or path.stem}"
+    found = parts(lines, start) or [Part(start + 1, "", title)]
+    return _File(
+        str(rel),
+        hashlib.sha256(data).hexdigest(),
+        scope,
+        pack,
+        hidden,
+        title,
+        _keys(front),
+        found,
+    )
+
+
+def _head(f: _File, part: Part) -> str:
+    """What every part carries in front: the title, the heading path and the file's key words."""
+    return "\n".join(x for x in (f.title, part.heading, ", ".join(f.keys)) if x)
+
+
+def _files(kb: Path) -> Iterator[Path]:
+    for path in sorted(kb.rglob("*.md")):
+        rel = path.relative_to(kb).parts
+        if rel[0] not in SKIPPED and not any(p.startswith(".") for p in rel):
+            yield path
+
+
+def _unit(vectors: list[list[float]]) -> np.ndarray:
+    matrix = np.asarray(vectors, dtype=np.float32)
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    return np.asarray(matrix / np.where(norms == 0, 1, norms), dtype=np.float32)
+
+
+def path_of(kb: Path) -> Path:
+    return kb / INDEX_DIR / DB_NAME
+
+
+def _connect(kb: Path) -> sqlite3.Connection:
+    path = path_of(kb)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path)
+    db.executescript(SCHEMA)
+    return db
+
+
+def _drop(db: sqlite3.Connection, path: str) -> None:
+    ids = [row[0] for row in db.execute("select id from parts where path = ?", (path,))]
+    db.executemany("delete from words where rowid = ?", [(i,) for i in ids])
+    db.execute("delete from parts where path = ?", (path,))
+    db.execute("delete from files where path = ?", (path,))
+
+
+def update(kb: Path, embed: Embed | None = None, model: str = "") -> Report:
+    """Index the files whose content changed since the last run, and drop the deleted ones. The
+    parts are embedded in batches here, never in a call. Vectors carry the name of their model:
+    another model, or none, means every file is indexed again."""
+    db = _connect(kb)
+    with db:
+        stored = db.execute("select value from meta where key = 'model'").fetchone()
+        if stored is None or stored[0] != model:
+            db.executescript("delete from words; delete from parts; delete from files;")
+            db.execute("insert or replace into meta values ('model', ?)", (model,))
+    known = {
+        row[0]: row[1:] for row in db.execute("select path, hash, scope, pack, hidden from files")
+    }
+    meetings: dict[Path, dict[str, str]] = {}
+    seen: set[str] = set()
+    changed: list[_File] = []
+    unchanged = 0
+    for path in _files(kb):
+        f = _read(kb, path, meetings)
+        seen.add(f.path)
+        old = known.get(f.path)
+        if old and old[0] == f.hash:
+            unchanged += 1
+            # `index: false` set in `meeting.md` hides the other files of the meeting too.
+            if tuple(old[1:]) != (f.scope, f.pack, int(f.hidden)):
+                with db:
+                    db.execute(
+                        "update files set scope = ?, pack = ?, hidden = ? where path = ?",
+                        (f.scope, f.pack, int(f.hidden), f.path),
+                    )
+            continue
+        changed.append(f)
+    for n in range(0, len(changed), FILES_PER_BATCH):
+        _write(db, changed[n : n + FILES_PER_BATCH], embed)
+    removed = [p for p in known if p not in seen]
+    with db:
+        for p in removed:
+            _drop(db, p)
+    db.close()
+    return Report(len(changed), len(removed), unchanged, model)
+
+
+def _write(db: sqlite3.Connection, batch: list[_File], embed: Embed | None) -> None:
+    rows = [(f, part, f"{_head(f, part)}\n{part.text}") for f in batch for part in f.parts]
+    vectors: list[bytes | None] = [None] * len(rows)
+    if embed and rows:
+        vectors = [v.tobytes() for v in _unit(embed([text for *_, text in rows]))]
+    # A batch is written whole only after its embeddings came, so a failed run leaves its files
+    # to the next one.
+    with db:
+        for f in batch:
+            _drop(db, f.path)
+            db.execute(
+                "insert into files values (?, ?, ?, ?, ?)",
+                (f.path, f.hash, f.scope, f.pack, int(f.hidden)),
+            )
+        for (f, part, text), vector in zip(rows, vectors, strict=True):
+            cursor = db.execute(
+                "insert into parts(path, line, title, heading, text, vector) values (?,?,?,?,?,?)",
+                (f.path, part.line, f.title, part.heading, part.text, vector),
+            )
+            db.execute(
+                "insert into words(rowid, stems) values (?, ?)",
+                (cursor.lastrowid, " ".join(stems(text))),
+            )
+
+
+def embedder(config: Config) -> tuple[str, Embed | None]:
+    """The model the index is embedded with: the first provider of the private profile with an
+    embedding model. That profile lists local providers only, so no note of any scope leaves
+    your own network to be indexed."""
+    for provider in config.profile("private").providers:
+        if provider.embed_model:
+            return provider.embed_model, partial(embed_many, provider)
+    return "", None
+
+
+class Index:
+    """The index opened for lookups: all vectors sit in one matrix in memory."""
+
+    def __init__(self, kb: Path) -> None:
+        self.db = _connect(kb)
+        row = self.db.execute("select value from meta where key = 'model'").fetchone()
+        self.model = row[0] if row else ""
+        # Ordered by file and line, so equal scores rank the same after a rebuild.
+        rows = self.db.execute(
+            "select id, vector, scope, pack, hidden from parts join files using (path) "
+            "where vector is not null order by path, line"
+        ).fetchall()
+        self.ids = np.array([r[0] for r in rows], dtype=np.int64)
+        self.matrix = (
+            np.vstack([np.frombuffer(r[1], dtype=np.float32) for r in rows])
+            if rows
+            else np.zeros((0, 0), dtype=np.float32)
+        )
+        self.scopes = np.array([r[2] for r in rows], dtype=str)
+        self.packs = np.array([r[3] for r in rows], dtype=str)
+        self.shown = np.array([not r[4] for r in rows], dtype=bool)
+        self.size = self.db.execute("select count(*) from parts").fetchone()[0]
+
+    def close(self) -> None:
+        self.db.close()
+
+    def _scope(self, scope: str, pack: str) -> tuple[str, list[str]]:
+        """Scope first: hidden files, other scopes and other packs' notes are left out before
+        ranking. A file with no scope or no pack is in every one."""
+        where, args = ["files.hidden = 0"], []
+        if scope:
+            where.append("files.scope in (?, '')")
+            args.append(scope)
+        if pack:
+            where.append("files.pack in (?, '')")
+            args.append(pack)
+        return " and ".join(where), args
+
+    def _words(self, query: str, where: str, args: list[str]) -> list[int]:
+        terms = list(dict.fromkeys(stems(query)))
+        if not terms:
+            return []
+        # A word in more than half of the parts weighs next to nothing in bm25, yet ranking
+        # every part it is in takes most of a lookup; it is left out when rarer words remain.
+        marks = ",".join("?" * len(terms))
+        counts = dict(
+            self.db.execute(f"select term, doc from vocab where term in ({marks})", terms)
+        )
+        rare = [t for t in terms if counts.get(t, 0) * 2 <= self.size]
+        match = " OR ".join(f'"{t}"' for t in rare or terms)
+        rows = self.db.execute(
+            "select parts.id from words join parts on parts.id = words.rowid "
+            f"join files on files.path = parts.path where words match ? and {where} "
+            "order by words.rank, parts.path, parts.line limit ?",
+            [match, *args, CANDIDATES],
+        )
+        return [r[0] for r in rows]
+
+    def _meaning(self, vector: list[float], scope: str, pack: str) -> list[int]:
+        if not len(self.ids) or len(vector) != self.matrix.shape[1]:
+            return []
+        mask = self.shown.copy()
+        if scope:
+            mask &= (self.scopes == scope) | (self.scopes == "")
+        if pack:
+            mask &= (self.packs == pack) | (self.packs == "")
+        scores = (self.matrix @ _unit([vector])[0])[mask]
+        order = np.argsort(-scores, kind="stable")[:CANDIDATES]
+        return [int(i) for i in self.ids[mask][order]]
+
+    def search(
+        self,
+        query: str,
+        vector: list[float] | None = None,
+        scope: str = "",
+        pack: str = "",
+        limit: int = 10,
+    ) -> list[Hit]:
+        """Full text rank and vector rank merged by reciprocal rank fusion. `vector` is the query
+        embedded with `self.model`; without it only full text ranks."""
+        where, args = self._scope(scope, pack)
+        fused: dict[int, float] = {}
+        ranked = [self._words(query, where, args)]
+        if vector is not None:
+            ranked.append(self._meaning(vector, scope, pack))
+        for ids in ranked:
+            for rank, i in enumerate(ids, 1):
+                fused[i] = fused.get(i, 0.0) + 1 / (RRF_K + rank)
+        if not fused:
+            return []
+        marks = ",".join("?" * len(fused))
+        rows = self.db.execute(
+            f"select id, path, line, title, heading, text from parts where id in ({marks})",
+            list(fused),
+        ).fetchall()
+        hits = [
+            Hit(path, line, title, heading, " ".join(text.split())[:SNIPPET], fused[i])
+            for i, path, line, title, heading, text in rows
+        ]
+        return sorted(hits, key=lambda h: (-h.score, h.path, h.line))[:limit]

@@ -11,11 +11,11 @@ import webbrowser
 from pathlib import Path
 
 from . import config as config_module
-from . import writer
+from . import index, writer
 from .events import read_log
 from .hub import Hub
 from .meeting import Meeting
-from .provider import Gate
+from .provider import Gate, ProviderError
 from .replay import load_marks, replay, score
 
 
@@ -78,6 +78,39 @@ def _score(args: argparse.Namespace, config: config_module.Config) -> int:
     return 0
 
 
+def _index(args: argparse.Namespace, config: config_module.Config) -> int:
+    model, embed = index.embedder(config)
+    if args.rebuild:
+        index.path_of(config.kb).unlink(missing_ok=True)
+    try:
+        report = index.update(config.kb, embed, model)
+    except ProviderError as exc:
+        print(f"{exc}. Files indexed before it are kept; run again to go on.", file=sys.stderr)
+        return 1
+    print(
+        f"{report.indexed} files indexed, {report.removed} removed, {report.unchanged} unchanged; "
+        f"vectors: {report.model or 'none, full text only'}"
+    )
+    return 0
+
+
+def _search(args: argparse.Namespace, config: config_module.Config) -> int:
+    if not index.path_of(config.kb).is_file():
+        print("No index yet: run `sufler index` first.", file=sys.stderr)
+        return 1
+    found = index.Index(config.kb)
+    model, embed = index.embedder(config)
+    try:
+        vector = embed([args.text])[0] if embed and model == found.model else None
+    except ProviderError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    for hit in found.search(args.text, vector, args.scope, args.pack, args.limit):
+        print(f"{hit.path}:{hit.line}  {hit.heading or hit.title}\n    {hit.snippet}")
+    found.close()
+    return 0
+
+
 def _init(args: argparse.Namespace, config: config_module.Config) -> int:
     path = config_module.CONFIG_PATH
     if path.exists():
@@ -126,6 +159,17 @@ def main() -> int:
     sc.add_argument("log", type=Path)
     sc.add_argument("marks", type=Path)
     sc.set_defaults(func=_score)
+
+    ix = commands.add_parser("index", help="index the changed files of the knowledge base")
+    ix.add_argument("--rebuild", action="store_true", help="drop the index and build it again")
+    ix.set_defaults(func=_index)
+
+    se = commands.add_parser("search", help="search the knowledge base; results give file and line")
+    se.add_argument("text")
+    se.add_argument("--scope", default="", help="company or personal; files of others are left out")
+    se.add_argument("--pack", default="", help="leave out the notes of other packs")
+    se.add_argument("--limit", type=int, default=10)
+    se.set_defaults(func=_search)
 
     commands.add_parser("init", help="write a sample config file").set_defaults(func=_init)
 
