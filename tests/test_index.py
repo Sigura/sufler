@@ -583,6 +583,14 @@ def run_add(
     return cli._add(args, config)
 
 
+def test_search_takes_its_scopes_from_the_config(
+    config: Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = argparse.Namespace(text="rollback", scope="nope", pack="", limit=10)
+    assert cli._search(args, with_personal(config)) == 1
+    assert "--scope is one of company, interview, personal, private" in capsys.readouterr().err
+
+
 def with_personal(config: Config) -> Config:
     return replace(
         config, profiles=config.profiles | {"personal": Profile("personal", (LOCAL,), True)}
