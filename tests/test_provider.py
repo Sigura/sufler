@@ -263,3 +263,45 @@ async def test_on_battery_with_no_gpu_no_embedding_runs_on_this_laptops_cpu() ->
     machine = config_module.Machine(gpu=True, mains=False)
     await gate.embed("four")
     assert asked[-1] == "local"  # its GPU does the work, not its CPU
+
+
+def test_settings_json_in_the_kb_lets_this_laptops_cpu_work_on_battery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sufler import sound as sound_module
+
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    path = tmp_path / "config.toml"
+    path.write_text(f'kb = "{kb}"\n[speech]\nurl = "ws://127.0.0.1:8790"\n')
+    monkeypatch.setattr(config_module, "this_machine", lambda: config_module.Machine(False, False))
+    here = "http://127.0.0.1:8080/v1"
+
+    config = config_module.load(path)
+    assert config_module.on_battery_cpu(here, config_module.machine_for(config))
+    assert (
+        config.speech
+        and sound_module.options(config.speech, config_module.machine_for(config)) == []
+    )
+
+    (kb / "settings.json").write_text(
+        '{"cpu_work_on_battery": true, "speech_check_s": 5, "cpu_whisper_model": "base"}'
+    )
+    config = config_module.load(path)
+    assert config.settings == config_module.Settings(True, 5.0, 10.0, "base")
+    assert not config_module.on_battery_cpu(here, config_module.machine_for(config))
+    assert config.speech and sound_module.options(
+        config.speech, config_module.machine_for(config)
+    ) == [("laptop CPU", "ws://127.0.0.1:8790")]
+
+    for text, error in (
+        ('{"cpu_on_battery": true}', "unknown setting 'cpu_on_battery'"),
+        ('{"cpu_work_on_battery": "yes"}', "'cpu_work_on_battery' must be a bool"),
+        ("{cpu_work_on_battery: true}", "not valid JSON"),
+        ('{"speech_check_s": 0}', "'speech_check_s' must be a number of seconds above 0"),
+        ('{"power_check_s": true}', "'power_check_s' must be a number of seconds above 0"),
+        ('{"cpu_whisper_model": ""}', "'cpu_whisper_model' must be a str"),
+    ):
+        (kb / "settings.json").write_text(text)
+        with pytest.raises(ConfigError, match=error):
+            config_module.load(path)

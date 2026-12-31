@@ -45,7 +45,6 @@ def _run(args: argparse.Namespace, config: config_module.Config) -> int:
 
 
 SPEECH_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "start-speech.sh"
-POWER_CHECK_S = 10
 
 
 def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
@@ -55,8 +54,9 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
     if not SPEECH_SCRIPT.exists():
         print("sufler serve runs from the project checkout: scripts/ is missing.", file=sys.stderr)
         return 1
+    env = {**os.environ, "SUFLER_CPU_WHISPER": config.settings.cpu_whisper_model}
     if args.role == "server":
-        os.execv(SPEECH_SCRIPT, [str(SPEECH_SCRIPT), "--host", "0.0.0.0"])
+        os.execve(SPEECH_SCRIPT, [str(SPEECH_SCRIPT), "--host", "0.0.0.0"], env)
     speech = config.speech
     if not (speech and speech.url and config_module.on_this_machine(speech.url)):
         return _run(args, config)
@@ -67,16 +67,16 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
     def follow_power() -> None:
         # On battery with no GPU the laptop's CPU does no speech work: the service runs only
         # while it may.
-        allowed = not config_module.on_battery_cpu(url, config_module.this_machine())
+        allowed = not config_module.on_battery_cpu(url, config_module.machine_for(config))
         if allowed and not child:
-            child.append(subprocess.Popen([str(SPEECH_SCRIPT)]))
+            child.append(subprocess.Popen([str(SPEECH_SCRIPT)], env=env))
         elif not allowed and child:
             proc = child.pop()
             proc.terminate()
             proc.wait()
 
     def watch() -> None:
-        while not stop.wait(POWER_CHECK_S):
+        while not stop.wait(config.settings.power_check_s):
             follow_power()
 
     follow_power()
@@ -117,7 +117,11 @@ def _write(args: argparse.Namespace, config: config_module.Config) -> int:
     if meeting.profile == "private":
         print("A private meeting is never written to files.", file=sys.stderr)
         return 1
-    gate = Gate(config.profile(meeting.profile), lambda **fields: None)
+    gate = Gate(
+        config.profile(meeting.profile),
+        lambda **fields: None,
+        machine=lambda: config_module.machine_for(config),
+    )
     files = asyncio.run(writer.write(meeting, folder, gate))
     print(f"Wrote {', '.join(files)} to {folder}")
     return 0
@@ -131,7 +135,7 @@ def _score(args: argparse.Namespace, config: config_module.Config) -> int:
 def _on_battery_cpu(config: config_module.Config) -> bool:
     provider = kb.embedding_provider(config)
     return bool(
-        provider and config_module.on_battery_cpu(provider.url, config_module.this_machine())
+        provider and config_module.on_battery_cpu(provider.url, config_module.machine_for(config))
     )
 
 
@@ -139,7 +143,8 @@ def _index(args: argparse.Namespace, config: config_module.Config) -> int:
     if _on_battery_cpu(config):
         print(
             "On battery with no GPU, this laptop does not embed the index on its CPU. "
-            "Run `sufler index` again on mains power.",
+            "Run `sufler index` again on mains power, or allow it with "
+            f'"cpu_work_on_battery": true in {config.kb / config_module.SETTINGS_NAME}.',
             file=sys.stderr,
         )
         return 1
