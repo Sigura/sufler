@@ -147,6 +147,11 @@ class Gate:
 
     async def embed(self, text: str) -> list[float] | None:
         """The first listed provider with an embedding model that answers."""
+        found = await self.embed_with_model(text)
+        return found[0] if found else None
+
+    async def embed_with_model(self, text: str) -> tuple[list[float], str] | None:
+        """`embed`, with the name of the model that answered: only vectors of one model compare."""
         for provider in self.providers:
             if self.closed:
                 return None
@@ -160,5 +165,5 @@ class Gate:
                 continue
             ms = int((time.monotonic() - start) * 1000)
             self._log_call(stage="embed", provider=provider.name, tokens=tokens, ms=ms)
-            return vector
+            return vector, provider.embed_model
         return None

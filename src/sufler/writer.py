@@ -20,6 +20,7 @@ lines only."""
 SUMMARY_LINE = re.compile(r"^- \S+ \*\*(.+?)\*\*: (.+)$")
 TITLE_WORDS = 12
 POINTS = 3
+DESK_NOTES = 30
 DEFAULT_PACK = "data-scientist"
 PACK_NAME = re.compile(r"^[\w-]+$")
 
@@ -297,8 +298,10 @@ def brief(kb: Path, title: str, profile: str, pack: str = "") -> list[dict[str, 
             t | {"size": "card", "source": str(agenda.relative_to(kb))}
             for t in _agenda_tiles(agenda)
         ]
-    notes = kb / "notes" / pack
-    tiles += [_note_tile(path, kb) for path in sorted(notes.rglob("*.md"))]
+    # The desk is bounded whatever the pack holds: the newest notes; the rest reach the call
+    # through the index when the talk comes close to them.
+    notes = sorted((kb / "notes" / pack).rglob("*.md"), key=lambda p: (-p.stat().st_mtime, p))
+    tiles += [_note_tile(path, kb) for path in sorted(notes[:DESK_NOTES])]
     folders = [f.parent for f in (kb / "meetings").glob("*/*/*/summary.md")]
     series = sorted(
         (f for f in folders if (f / "meeting.md").is_file() and _header(f) == (title, profile)),

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import keeper
+from . import index, keeper
 from .config import Config
 from .events import Event, EventLog, elapsed, read_log
 from .names import NameAlert
@@ -21,6 +21,8 @@ SIZES = ("word", "sticker", "card", "large")
 WORD, STICKER, CARD, LARGE = range(4)
 LIMITS = {LARGE: 2, CARD: 5}
 FADE_S = 120
+STORE_TILES = 8  # tiles from search hits on screen at once
+STORE_HITS = 3
 
 
 class Meeting:
@@ -58,6 +60,9 @@ class Meeting:
         self.matched: dict[int, list[str]] = {}  # phrase id -> tiles it gave a signal
         self._tile_order = 0
         self._talk_count = 0
+        self._store_count = 0
+        self.store: index.Index | None = None
+        self._store_opened = False
         self.focused: str | None = None  # the gathered tile
         self._details: set[asyncio.Task[None]] = set()
         self._detailing: dict[str, asyncio.Task[None]] = {}
@@ -128,6 +133,8 @@ class Meeting:
         self._tile_order += 1
         if e["op"] == "add" and e.get("group") == "talk":
             self._talk_count += 1
+        if e["op"] == "add" and e.get("group") == "store":
+            self._store_count += 1
         if e["op"] == "remove":
             self.tiles.pop(e["id"], None)
             return
@@ -448,21 +455,80 @@ class Meeting:
         """The embedding of a phrase gives signals to the tiles close to it and, with `shift`,
         the topic-shift flag."""
         assert self.gate
-        vector = await self.gate.embed(event["text"])
-        if vector is None:
+        found = await self.gate.embed_with_model(event["text"])
+        if found is None:
             return None
+        vector, model = found
         recent = [v for i, v in sorted(self._vectors.items()) if i < event["id"]]
         self._vectors[event["id"]] = vector
-        await self._close_tiles(event, vector)
+        await self._close_tiles(event, vector, model)
+        self._store_tiles(event, vector, model)
         return "shift" if shift and keeper.shift(recent, vector) else None
 
-    async def _close_tiles(self, event: Event, vector: list[float]) -> None:
+    def _open_store(self) -> index.Index | None:
+        """The index, opened once per meeting if it was built; a call never builds it."""
+        if not self._store_opened:
+            self._store_opened = True
+            if index.path_of(self.config.kb).is_file():
+                self.store = index.Index(self.config.kb)
+        return self.store
+
+    def _store_tiles(self, event: Event, vector: list[float], model: str) -> None:
+        """The best search hit close to the phrase becomes a sticker, unless a tile shows its
+        file already. Scope first: the profile and the pack of the meeting. Above the limit the
+        oldest such tile goes."""
+        store = self._open_store()
+        if self.ended or not store or model != store.model:
+            return
+        section = self.outline.current
+        query = " ".join(x for x in (section.title if section else "", event["text"]) if x)
+        shown = {tile.get("source") for tile in self.tiles.values()}
+        hits = store.search(query, vector, scope=self.profile, pack=self.pack, limit=STORE_HITS)
+        hit = next((h for h in hits if h.close >= keeper.CLOSE_ABOVE), None)
+        if not hit or hit.path in shown:
+            return
+        t, tile_id = event["t"], f"store-{self._store_count + 1}"
+        self.emit(
+            "tile",
+            t=t,
+            op="add",
+            id=tile_id,
+            group="store",
+            title=_store_title(hit),
+            line=hit.snippet,
+            points=[],
+            keys=[],
+            size="sticker",
+            source=hit.path,
+            at=hit.line,
+            phrase=event["id"],
+        )
+        self._tile_vectors[tile_id] = store.vector_of(hit.path) or vector
+        self.emit(
+            "signal", t=t, tile=tile_id, phrase=event["id"], why="store", close=round(hit.close, 3)
+        )
+        found = [i for i, tile in self.tiles.items() if tile["group"] == "store"]
+        loose = [i for i in found if i != self.focused and not self.tiles[i].get("pinned")]
+        if len(found) > STORE_TILES and loose:
+            self._remove(min(loose, key=lambda i: self.tiles[i]["since"]), t, why="store")
+
+    async def _close_tiles(self, event: Event, vector: list[float], model: str) -> None:
         """A phrase close to a tile is a weak signal. With a key word of the tile in the same
         phrase of someone else, it grows the tile to a card; your own phrase still gives one
         weak signal at most."""
         assert self.gate
+        store = self._open_store()
         for tile_id in [i for i in self.tiles if i not in self._tile_vectors]:
             tile = self.tiles[tile_id]
+            # A note is embedded when it is indexed, never in the call.
+            stored = (
+                store.vector_of(tile["source"])
+                if store and store.model == model and tile.get("group") == "prep"
+                else None
+            )
+            if stored:
+                self._tile_vectors[tile_id] = stored
+                continue
             parts = [tile["title"], tile.get("line"), *(tile.get("points") or []), *tile["keys"]]
             found = await self.gate.embed(" ".join(x for x in parts if x))
             if found is None:
@@ -640,4 +706,12 @@ class Meeting:
         self._compact_closed(include_open=True)
         while self._compacts:
             await asyncio.gather(*self._compacts)
+        if self.store:
+            self.store.close()
+            self.store = None
         self.emit("end", t=t)
+
+
+def _store_title(hit: index.Hit) -> str:
+    """The deepest heading of the part, or the file's title for a part above every heading."""
+    return hit.heading.rpartition(" > ")[2] or hit.title

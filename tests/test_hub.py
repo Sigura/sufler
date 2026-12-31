@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import socket
 import sys
 import threading
@@ -465,6 +466,19 @@ async def test_brief_tiles_come_from_the_agenda_and_the_series(
             while len([m for m in seen if m["type"] == "tile"]) < len(added):
                 seen.append(json.loads(await late.recv()))
         await late.close()
+
+
+def test_the_desk_holds_the_newest_notes_of_a_large_pack(tmp_path: Path) -> None:
+    notes = tmp_path / "notes" / "standup"
+    notes.mkdir(parents=True)
+    for n in range(writer.DESK_NOTES + 2):
+        path = notes / f"note-{n:02d}.md"
+        path.write_text(f"# Note {n}\n\nText.\n")
+        os.utime(path, (1_700_000_000 + n, 1_700_000_000 + n))
+    tiles = writer.brief(tmp_path, "Standup", "company")
+    titles = [t["title"] for t in tiles if t["group"] == "prep"]
+    assert len(titles) == writer.DESK_NOTES
+    assert "Note 0" not in titles and "Note 1" not in titles and "Note 31" in titles
 
 
 async def test_voices_are_labelled_in_the_view_after_the_meeting(

@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
+from conftest import LOCAL, say
+
 from sufler import index
+from sufler.config import Profile, ProviderConfig
+from sufler.events import read_log
+from sufler.meeting import Meeting
+from sufler.provider import Gate
 
 CONCEPTS = (("rollback", "откат", "revert"), ("release", "релиз", "ship"), ("budget", "money"))
 
@@ -148,3 +155,49 @@ def test_kb_03_a_rebuild_gives_the_same_results(tmp_path: Path) -> None:
     shutil.rmtree(tmp_path / ".index")
     index.update(tmp_path, embed, "m")
     assert [found(tmp_path, q, embed([q])[0]) for q in queries] == before
+
+
+def embedded_in_call(meeting: Meeting) -> list[str]:
+    """The meeting embeds with the model the index was built with, and records each text."""
+    texts: list[str] = []
+    one = embed_counting([])
+
+    def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
+        texts.append(text)
+        return one([text])[0], 1
+
+    assert meeting.gate
+    profile = Profile("company", (replace(LOCAL, embed_model="e"),), True)
+    meeting.gate = Gate(profile, lambda **f: meeting.emit("call", **f), meeting.gate._chat, embed)
+    return texts
+
+
+async def test_a_search_hit_close_to_the_talk_becomes_a_sticker(meeting: Meeting) -> None:
+    kb = meeting.config.kb
+    store(kb)
+    index.update(kb, embed_counting([]), "e")
+    texts = embedded_in_call(meeting)
+    meeting.emit("pack", pack="backend", skills=[])
+    meeting.emit(
+        "tile",
+        t="12:00:00.0",
+        op="add",
+        id="prep-1",
+        group="prep",
+        title="Budget",
+        line="",
+        points=[],
+        keys=["budget"],
+        size="sticker",
+        source="notes/backend/budget.md",
+    )
+    await say(meeting, 1, "How fast can we revert a bad build?")
+    found = [(t["group"], t["source"], t.get("at"), t["title"]) for t in meeting.tiles.values()]
+    assert ("store", "notes/backend/deploys.md", 9, "Rollback") in found
+    # The note on the desk took its vector from the index: only the phrase was embedded.
+    assert texts == ["How fast can we revert a bad build?"]
+    await say(meeting, 3, "Релиз в пятницу, а потом откат?")
+    sources = {t["source"] for t in meeting.tiles.values()}
+    assert "notes/acme/letter.md" not in sources
+    signals = [e["tile"] for e in read_log(meeting.log.path) if e["type"] == "signal"]
+    assert signals.count("store-1") >= 1
