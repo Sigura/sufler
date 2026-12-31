@@ -140,6 +140,9 @@ class Settings:
     kept_max_mb: float = 2048.0
     # Kept sound older than this is deleted when the hub starts.
     kept_max_days: float = 7.0
+    # In a call the store is searched on a question to you, on a change of topic, and otherwise
+    # at most once in this many seconds of talk.
+    search_every_s: float = 15.0
 
 
 @dataclass(frozen=True)

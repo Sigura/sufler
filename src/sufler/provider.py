@@ -129,20 +129,9 @@ def chat_once(
     return content, int((reply.get("usage") or {}).get("total_tokens", 0))
 
 
-def embed_once(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
-    """The embedding of one phrase and the tokens it cost."""
-    reply = _post(provider, "/embeddings", {"model": provider.embed_model, "input": text})
-    try:
-        vector = [float(x) for x in reply["data"][0]["embedding"]]
-    except (KeyError, IndexError, TypeError, ValueError) as exc:
-        raise ProviderError(
-            f"{provider.name} sent an unexpected embedding answer: {str(reply)[:300]}"
-        ) from exc
-    return vector, int((reply.get("usage") or {}).get("total_tokens", 0))
-
-
-def embed_many(provider: ProviderConfig, texts: list[str]) -> list[list[float]]:
-    """The embeddings of a batch of texts, in their order."""
+def embed_batch(provider: ProviderConfig, texts: list[str]) -> tuple[list[list[float]], int]:
+    """The embeddings of a batch of texts, in their order, in one request, and the tokens it
+    cost."""
     reply = _post(provider, "/embeddings", {"model": provider.embed_model, "input": texts})
     try:
         rows = sorted(reply["data"], key=lambda row: int(row["index"]))
@@ -153,7 +142,12 @@ def embed_many(provider: ProviderConfig, texts: list[str]) -> list[list[float]]:
         ) from exc
     if len(vectors) != len(texts):
         raise ProviderError(f"{provider.name} sent {len(vectors)} embeddings for {len(texts)}")
-    return vectors
+    return vectors, int((reply.get("usage") or {}).get("total_tokens", 0))
+
+
+def embed_many(provider: ProviderConfig, texts: list[str]) -> list[list[float]]:
+    """The embeddings of a batch of texts, in their order."""
+    return embed_batch(provider, texts)[0]
 
 
 class Chat(Protocol):
@@ -167,7 +161,7 @@ class Chat(Protocol):
     ) -> tuple[str, int]: ...
 
 
-Embed = Callable[[ProviderConfig, str], tuple[list[float], int]]
+Embed = Callable[[ProviderConfig, list[str]], tuple[list[list[float]], int]]
 
 
 class Gate:
@@ -176,7 +170,7 @@ class Gate:
         profile: Profile,
         log_call: Callable[..., Any],
         chat: Chat = chat_once,
-        embed: Embed = embed_once,
+        embed: Embed = embed_batch,
         machine: Callable[[], Machine] = this_machine,
     ) -> None:
         self.profile = profile
@@ -280,27 +274,39 @@ class Gate:
             return reply
         return None
 
-    async def embed(self, text: str) -> list[float] | None:
-        """The first listed provider with an embedding model that answers."""
-        found = await self.embed_with_model(text)
-        return found[0] if found else None
+    async def embed(self, text: str, why: str = "") -> list[float] | None:
+        """The first listed provider with an embedding model that answers. `why` names what the
+        text is for in the call log."""
+        found = await self.embed_with_model([text], why)
+        return found[0][0] if found else None
 
-    async def embed_with_model(self, text: str) -> tuple[list[float], str] | None:
-        """`embed`, with the name of the model that answered: only vectors of one model compare."""
+    @property
+    def embedder(self) -> ProviderConfig | None:
+        """The provider `embed_with_model` tries first."""
+        return next((p for p in self.providers if p.embed_model), None)
+
+    async def embed_with_model(
+        self, texts: list[str], why: str = ""
+    ) -> tuple[list[list[float]], ProviderConfig] | None:
+        """All `texts` in one request to the first listed provider with an embedding model that
+        answers, and that provider: only vectors of one model compare."""
         for provider in self.providers:
             if self.closed:
                 return None
             if not provider.embed_model:
                 continue
-            found = await self.embed_by(provider, text)
+            found = await self.embed_by(provider, texts, why)
             if not isinstance(found, str):
-                return found, provider.embed_model
+                return found, provider
         return None
 
-    async def embed_by(self, provider: ProviderConfig, text: str) -> list[float] | str:
-        """The embedding from this one provider, whatever the profile lists, or why there is
-        none. The caller picks it: the index's queries go to the index's own local model. Logged
-        like every call, and kept off the laptop's CPU on battery."""
+    async def embed_by(
+        self, provider: ProviderConfig, texts: list[str], why: str = ""
+    ) -> list[list[float]] | str:
+        """The embeddings from this one provider, in one request, whatever the profile lists,
+        or why there are none. The caller picks it: the index's queries go to the index's own
+        local model. Logged like every call, with the number and length of the texts, and kept
+        off the laptop's CPU on battery."""
         if self.closed:
             return "the call ended"
         if not provider.local and provider not in self.providers:
@@ -312,14 +318,23 @@ class Gate:
             return f"{provider.name} runs on this laptop's CPU, which is on battery"
         self._held.discard(provider.name)
         start = time.monotonic()
+        size = {"texts": len(texts), "chars": sum(map(len, texts)), **({"why": why} if why else {})}
         try:
-            vector, tokens = await asyncio.to_thread(self._embed, provider, text)
+            vectors, tokens = await asyncio.to_thread(self._embed, provider, texts)
         except ProviderError as exc:
+            ms = int((time.monotonic() - start) * 1000)
             model = provider.embed_model
-            self._log_call(stage="embed", provider=provider.name, model=model, error=str(exc))
+            self._log_call(
+                stage="embed", provider=provider.name, model=model, error=str(exc), ms=ms, **size
+            )
             return str(exc)
         ms = int((time.monotonic() - start) * 1000)
         self._log_call(
-            stage="embed", provider=provider.name, model=provider.embed_model, tokens=tokens, ms=ms
+            stage="embed",
+            provider=provider.name,
+            model=provider.embed_model,
+            tokens=tokens,
+            ms=ms,
+            **size,
         )
-        return vector
+        return vectors

@@ -29,7 +29,7 @@ from .config import CONFIG_PATH, SETTINGS_NAME, Config, Machine, machine_for
 from .events import Event, EventLog, clock, read_log
 from .kb import write_whole
 from .meeting import Meeting
-from .provider import Chat, Embed, Gate, chat_once, embed_once
+from .provider import Chat, Embed, Gate, chat_once, embed_batch
 from .sound import Kept, Sound, parec, started
 
 TICK_S = 0.5
@@ -60,7 +60,7 @@ class Hub:
         allow_hosts: tuple[str, ...] = (),
         state: Path | None = None,
         chat: Chat = chat_once,
-        embed: Embed = embed_once,
+        embed: Embed = embed_batch,
     ):
         self.chat = chat
         self.embed = embed

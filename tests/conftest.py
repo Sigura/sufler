@@ -131,3 +131,15 @@ def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> bool | None:
     names = pyfuncitem._fixtureinfo.argnames
     asyncio.run(pyfuncitem.obj(**{name: pyfuncitem.funcargs[name] for name in names}))
     return True
+
+
+def batched(
+    one: Callable[[ProviderConfig, str], tuple[list[float], int]],
+) -> Callable[[ProviderConfig, list[str]], tuple[list[list[float]], int]]:
+    """A stand-in embedding model of one text, as the batch of texts the gate sends."""
+
+    def embed(provider: ProviderConfig, texts: list[str]) -> tuple[list[list[float]], int]:
+        found = [one(provider, text) for text in texts]
+        return [vector for vector, _ in found], sum(tokens for _, tokens in found)
+
+    return embed
