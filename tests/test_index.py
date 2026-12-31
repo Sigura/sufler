@@ -1,16 +1,24 @@
 from __future__ import annotations
 
+import argparse
+import ast
 import json
 import shutil
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
-from conftest import LOCAL, say
+import pytest
+from conftest import LOCAL, OUTSIDE, Script, make_config, say
 
-from sufler import index
-from sufler.config import Profile, ProviderConfig
-from sufler.events import read_log
+from sufler import cli
+from sufler import kb as kb_module
+from sufler import writer as writer_module
+from sufler.config import Config, Profile, ProviderConfig
+from sufler.events import EventLog, read_log
+from sufler.kb import KB, OutOfScope, Scope, index, write_whole
 from sufler.meeting import Meeting
 from sufler.provider import Gate
 
@@ -258,3 +266,229 @@ def test_sto_01_store_50_lookups_find_the_right_section_in_the_top_5(tmp_path: P
     shutil.rmtree(kb / ".index")
     index.update(kb)
     assert [(q, r, f) for q, r, _, f in store_50_ranks(kb)] == [(q, r, f) for q, r, _, f in ranks]
+
+
+def test_the_kb_module_imports_nothing_from_the_hub_or_the_meeting_code() -> None:
+    allowed = {"sufler.config", "sufler.provider"}
+    for path in (Path(kb_module.__file__).parent).glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and node.level == 2:
+                assert f"sufler.{node.module}" in allowed, (path.name, node.module)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                assert not node.module.startswith("sufler") or node.module in allowed
+
+
+def test_read_and_search_keep_to_the_scope_whoever_calls(tmp_path: Path) -> None:
+    store(tmp_path)
+    write(tmp_path, "notes/backend/old.md", "---\nindex: false\n---\n# Old\n\nRollback.\n")
+    index.update(tmp_path)
+    company = KB(tmp_path, Scope("company", "backend"))
+    assert {d.path for d in company.read("notes")} == {
+        "notes/backend/budget.md",
+        "notes/backend/deploys.md",
+    }
+    assert company.read("notes/acme/letter.md") == []
+    assert company.read("notes/backend/old.md") == []
+    assert company.read("../outside.md") == [] and company.read(".index/index.sqlite") == []
+    assert all(h.path != "notes/backend/old.md" for h in company.search("rollback"))
+    personal = KB(tmp_path, Scope("personal"))
+    assert [h.path for h in personal.search("релиз")] == ["notes/acme/letter.md"]
+    company.close()
+    personal.close()
+
+
+def test_add_refuses_a_note_outside_its_scope(tmp_path: Path) -> None:
+    store(tmp_path)
+    acme = KB(tmp_path, Scope("company", "acme"))
+    note = "---\nscope: company\n---\n# Plan\n"
+    acme.add("notes/acme/plan.md", note)
+    assert (tmp_path / "notes/acme/plan.md").read_text(encoding="utf-8") == note
+    refused = [
+        ("notes/backend/plan.md", note),  # another pack
+        ("notes/acme/x.md", "# No scope\n"),
+        ("notes/acme/y.md", "---\nscope: personal\n---\n"),
+        ("meetings/2026/12/x/summary.md", note),
+        ("../plan.md", note),
+        ("notes/acme/letter.md", note),  # a personal note is there
+    ]
+    for path, text in refused:
+        with pytest.raises(OutOfScope):
+            acme.add(path, text)
+    assert "Релиз" in (tmp_path / "notes/acme/letter.md").read_text(encoding="utf-8")
+
+
+def test_two_writers_never_leave_half_a_file(tmp_path: Path) -> None:
+    path = tmp_path / "notes" / "summary.md"
+    texts = ["a" * 200_000, "b" * 300_000]
+    write_whole(path, texts[0])
+    stop = threading.Event()
+
+    def writer(text: str) -> None:
+        while not stop.is_set():
+            write_whole(path, text)
+
+    threads = [threading.Thread(target=writer, args=(t,)) for t in texts]
+    for t in threads:
+        t.start()
+    try:
+        for _ in range(300):
+            assert path.read_text(encoding="utf-8") in texts
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
+    assert [p.name for p in path.parent.iterdir()] == ["summary.md"]
+
+
+def test_the_desk_holds_only_notes_of_the_scope(tmp_path: Path) -> None:
+    write(tmp_path, "notes/standup/mine.md", "---\nscope: company\n---\n# Mine\n")
+    write(tmp_path, "notes/standup/plain.md", "# Plain\n")
+    write(tmp_path, "notes/standup/personal.md", "---\nscope: personal\n---\n# Personal\n")
+    write(tmp_path, "notes/standup/hidden.md", "---\nindex: false\n---\n# Hidden\n")
+    tiles = writer_module.brief(tmp_path, "Standup", "company")
+    assert sorted(t["title"] for t in tiles if t["group"] == "prep") == ["Mine", "Plain"]
+
+
+async def test_the_keepers_prompt_does_not_grow_with_the_notes(
+    tmp_path: Path, script: Script
+) -> None:
+    sizes = []
+    for count in (writer_module.DESK_NOTES + 5, 10 * writer_module.DESK_NOTES):
+        config = make_config(tmp_path / str(count))
+        for n in range(count):
+            write(config.kb, f"notes/sync/note-{n:03d}.md", f"# Note {n}\n\nText {n}.\n")
+        m = Meeting(EventLog(tmp_path / f"{count}.jsonl"), config, None, realtime=False)
+        m.gate = Gate(config.profile("company"), lambda **f: None, script)
+        m.emit("meeting", date="2026-12-30", profile="company", title="Sync", app="sound")
+        for tile in writer_module.brief(config.kb, "Sync", "company"):
+            m.emit("tile", op="add", **tile)
+        seen: list[dict[str, Any]] = []
+        script.keeper = [lambda material, seen=seen: seen.append(material) or {"op": "append"}]
+        await say(m, 1, "We ship on Friday.")
+        sizes.append(len(seen[0]["tiles"]))
+        m.log.close()
+    assert sizes == [writer_module.DESK_NOTES, writer_module.DESK_NOTES]
+
+
+def run_add(
+    monkeypatch: pytest.MonkeyPatch,
+    config: Config,
+    path: Path,
+    answers: list[str],
+    scope: str = "personal",
+    yes: bool = False,
+) -> int:
+    def answer(prompt: str = "") -> str:
+        if not answers:
+            raise EOFError
+        return answers.pop(0)
+
+    monkeypatch.setattr("builtins.input", answer)
+    args = argparse.Namespace(path=path, scope=scope, pack="acme", yes=yes)
+    return cli._add(args, config)
+
+
+def with_personal(config: Config) -> Config:
+    return replace(
+        config, profiles=config.profiles | {"personal": Profile("personal", (LOCAL,), True)}
+    )
+
+
+def folder_of_five(tmp_path: Path) -> Path:
+    src = tmp_path / "src"
+    for n in range(5):
+        write(src, f"doc-{n}.md", f"# Doc {n}\n\nThe rollback plan number {n}.\n")
+    return src
+
+
+def test_kb_07_add_copies_a_folder_after_the_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = with_personal(make_config(tmp_path))
+    src = folder_of_five(tmp_path)
+    before = {p.name: p.read_bytes() for p in src.iterdir()}
+    asked: list[str] = []
+    monkeypatch.setattr(
+        cli,
+        "chat_once",
+        lambda provider, system, material: (asked.append(provider.name), ('{"tags": ["plan"]}', 1))[
+            1
+        ],
+    )
+    review: list[bool] = []
+
+    def accept(prompt: str = "") -> str:
+        review.append((config.kb / "notes").exists())
+        return "y"
+
+    monkeypatch.setattr("builtins.input", accept)
+    assert (
+        cli._add(argparse.Namespace(path=src, scope="personal", pack="acme", yes=False), config)
+        == 0
+    )
+    assert review == [False]  # nothing was written before the review
+    copies = sorted((config.kb / "notes" / "acme").glob("*.md"))
+    assert [p.name for p in copies] == [f"doc-{n}.md" for n in range(5)]
+    text = copies[0].read_text(encoding="utf-8")
+    assert text.endswith("---\n# Doc 0\n\nThe rollback plan number 0.\n")
+    assert "scope: personal" in text and "tags_auto: [plan]" in text
+    assert {p.name: p.read_bytes() for p in src.iterdir()} == before
+    assert asked == ["local"] * 5
+    found = KB(config.kb, Scope("personal", "acme"))
+    assert {h.path for h in found.search("rollback")} == {
+        f"notes/acme/doc-{n}.md" for n in range(5)
+    }
+    found.close()
+    assert "5 added, 0 changed, 0 skipped, 0 left without tags" in capsys.readouterr().out
+
+
+def test_kb_08_a_second_add_writes_only_new_and_changed_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = with_personal(make_config(tmp_path))
+    monkeypatch.setattr(cli, "chat_once", lambda *a: ("{}", 1))
+    src = folder_of_five(tmp_path)
+    assert run_add(monkeypatch, config, src, ["tags 1 mine, plan", "y"]) == 0
+    copy = config.kb / "notes" / "acme" / "doc-0.md"
+    assert "tags: [mine, plan]" in copy.read_text(encoding="utf-8")
+    write(src, "doc-0.md", "# Doc 0\n\nThe plan changed.\n")
+    write(src, "doc-5.md", "# Doc 5\n\nA new one.\n")
+    capsys.readouterr()
+    assert run_add(monkeypatch, config, src, ["y"]) == 0
+    assert "1 added, 1 changed, 4 skipped" in capsys.readouterr().out
+    text = copy.read_text(encoding="utf-8")
+    assert "tags: [mine, plan]" in text and text.endswith("The plan changed.\n")
+    assert len(list((config.kb / "notes" / "acme").glob("*.md"))) == 6
+
+
+def test_kb_09_no_file_is_added_without_a_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = with_personal(make_config(tmp_path))
+    monkeypatch.setattr(cli, "chat_once", lambda *a: ("{}", 1))
+    src = folder_of_five(tmp_path)
+    assert run_add(monkeypatch, config, src, ["y", ""], scope="") == 1
+    out = capsys.readouterr().out
+    assert "A scope is needed first" in out and "a scope is needed" in out
+    assert not (config.kb / "notes").exists()
+    # The scope set in the review is used.
+    assert run_add(monkeypatch, config, src, ["scope personal", "y"], scope="") == 0
+    assert "scope: personal" in (config.kb / "notes/acme/doc-0.md").read_text(encoding="utf-8")
+
+
+def test_kb_10_proposals_come_from_a_local_model_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = make_config(tmp_path, company=(OUTSIDE,))
+    asked: list[ProviderConfig] = []
+
+    def chat(provider: ProviderConfig, system: str, material: str) -> tuple[str, int]:
+        asked.append(provider)
+        return '{"title": "Proposed", "tags": ["a"], "aliases": ["б"]}', 1
+
+    monkeypatch.setattr(cli, "chat_once", chat)
+    src = folder_of_five(tmp_path)
+    assert run_add(monkeypatch, config, src, [], scope="company", yes=True) == 0
+    assert asked and all(p.local for p in asked)
+    text = (config.kb / "notes/acme/doc-0.md").read_text(encoding="utf-8")
+    assert "title: Proposed" in text and "aliases: [б]" in text

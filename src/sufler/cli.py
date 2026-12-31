@@ -11,11 +11,12 @@ import webbrowser
 from pathlib import Path
 
 from . import config as config_module
-from . import index, writer
+from . import kb, keeper, writer
 from .events import read_log
 from .hub import Hub
+from .kb import folder
 from .meeting import Meeting
-from .provider import Gate, ProviderError
+from .provider import Gate, ProviderError, chat_once
 from .replay import load_marks, replay, score
 
 
@@ -79,11 +80,11 @@ def _score(args: argparse.Namespace, config: config_module.Config) -> int:
 
 
 def _index(args: argparse.Namespace, config: config_module.Config) -> int:
-    model, embed = index.embedder(config)
+    model, embed = kb.embedder(config)
     if args.rebuild:
-        index.path_of(config.kb).unlink(missing_ok=True)
+        kb.index.path_of(config.kb).unlink(missing_ok=True)
     try:
-        report = index.update(config.kb, embed, model)
+        report = kb.update(config.kb, embed, model)
     except ProviderError as exc:
         print(f"{exc}. Files indexed before it are kept; run again to go on.", file=sys.stderr)
         return 1
@@ -95,20 +96,150 @@ def _index(args: argparse.Namespace, config: config_module.Config) -> int:
 
 
 def _search(args: argparse.Namespace, config: config_module.Config) -> int:
-    if not index.path_of(config.kb).is_file():
+    found = kb.KB(config.kb, kb.Scope(args.scope, args.pack))
+    if not found.indexed:
         print("No index yet: run `sufler index` first.", file=sys.stderr)
         return 1
-    found = index.Index(config.kb)
-    model, embed = index.embedder(config)
+    model, embed = kb.embedder(config)
     try:
         vector = embed([args.text])[0] if embed and model == found.model else None
     except ProviderError as exc:
         print(exc, file=sys.stderr)
         return 1
-    for hit in found.search(args.text, vector, args.scope, args.pack, args.limit):
+    for hit in found.search(args.text, vector, args.limit):
         print(f"{hit.path}:{hit.line}  {hit.heading or hit.title}\n    {hit.snippet}")
     found.close()
     return 0
+
+
+PROPOSE_PROMPT = """You catalogue one document of a personal knowledge base. Reply with JSON \
+only: {"title": a short title, "tags": 3 to 6 short key words, "aliases": other names of the \
+subject, in English and in Russian}."""
+
+
+def _proposer(config: config_module.Config) -> folder.Propose | None:
+    """A local model of the private profile, whatever the scope: the scope of a file is not
+    known before the review, so no outside provider ever sees it here."""
+    local = [p for p in config.profile("private").providers if p.local]
+    if not local:
+        return None
+
+    def ask(name: str, text: str) -> dict[str, object] | None:
+        try:
+            reply, _ = chat_once(local[0], PROPOSE_PROMPT, f"{name}\n\n{text}")
+        except ProviderError as exc:
+            print(f"{name}: no proposal ({exc})", file=sys.stderr)
+            return None
+        return keeper.parse_json(reply)
+
+    return ask
+
+
+def _table(rows: list[folder.Row], scope: str, pack: str) -> None:
+    for n, row in enumerate(rows, 1):
+        if row.state == "skipped":
+            continue
+        tags = ", ".join(row.tags + row.tags_auto) or row.front.get("tags", "")
+        hidden = "  index: false" if row.hidden else ""
+        print(
+            f"{n:3}  {row.source.name}  {row.state}  {scope or '(no scope)'}  {pack}  "
+            f"{row.title or row.front.get('title', '')}  [{tags}]{hidden}"
+        )
+
+
+DROPPED = "dropped in the review"
+REVIEW_HELP = """Review: y adds the files; n or an empty line closes without adding any.
+  drop N | hide N (index: false) | tags N a, b | scope NAME"""
+
+
+def _review(rows: list[folder.Row], scope: str, pack: str, scopes: list[str]) -> str | None:
+    """The scope the review ends with, or None when it is closed without adding."""
+    while True:
+        _table(rows, scope, pack)
+        print(REVIEW_HELP)
+        try:
+            line = input("> ").strip()
+        except EOFError:
+            return None
+        word, _, rest = line.partition(" ")
+        number, _, value = rest.strip().partition(" ")
+        row = rows[int(number) - 1] if number.isdigit() and 0 < int(number) <= len(rows) else None
+        if word in ("y", "yes"):
+            if scope:
+                return scope
+            print("A scope is needed first: scope NAME.")
+        elif word in ("", "n", "no", "q"):
+            return None
+        elif word == "scope" and rest.strip() in scopes:
+            scope = rest.strip()
+        elif word == "drop" and row:
+            row.state, row.why = "skipped", DROPPED
+        elif word == "hide" and row:
+            row.hidden = True
+        elif word == "tags" and row:
+            row.tags = [t.strip() for t in value.split(",") if t.strip()]
+        else:
+            print(f"Not understood: {line}")
+
+
+def _add(args: argparse.Namespace, config: config_module.Config) -> int:
+    scopes = [p for p in config.profiles if config.profiles[p].store]
+    if args.scope and args.scope not in scopes:
+        print(f"--scope is one of {', '.join(scopes)}", file=sys.stderr)
+        return 1
+    if not kb.PACK_NAME.match(args.pack):
+        print(f"--pack '{args.pack}' is not a folder name", file=sys.stderr)
+        return 1
+    if not args.path.exists():
+        print(f"{args.path} does not exist", file=sys.stderr)
+        return 1
+    rows = folder.scan(kb.KB(config.kb, kb.Scope(args.scope, args.pack)), args.path, args.pack)
+    folder.propose(rows, _proposer(config))
+    scope = args.scope if args.yes else _review(rows, args.scope, args.pack, scopes)
+    if not scope:
+        print(
+            "No file added: "
+            + (
+                "the review was closed."
+                if args.scope
+                else "a scope is needed: --scope or `scope NAME` in the review."
+            )
+        )
+        return 1
+    if scope != args.scope:
+        # The copies the chosen scope holds decide again what is new, changed or skipped; what
+        # you set in the review stays.
+        reviewed = {r.source: r for r in rows}
+        rows = folder.scan(kb.KB(config.kb, kb.Scope(scope, args.pack)), args.path, args.pack)
+        for row in rows:
+            old = reviewed.get(row.source)
+            if not old:
+                continue
+            row.hidden = old.hidden
+            if row.state == "new":
+                row.title, row.tags, row.tags_auto, row.aliases = (
+                    old.title,
+                    old.tags,
+                    old.tags_auto,
+                    old.aliases,
+                )
+            if old.why == DROPPED:
+                row.state, row.why = "skipped", DROPPED
+    try:
+        folder.write(kb.KB(config.kb, kb.Scope(scope, args.pack)), rows)
+    except kb.OutOfScope as exc:
+        print(f"{exc}. The files before it are written.", file=sys.stderr)
+        return 1
+    written = [r for r in rows if r.state in ("new", "changed")]
+    added = sum(r.state == "new" for r in rows)
+    print(
+        f"{added} added, {len(written) - added} changed, {len(rows) - len(written)} skipped, "
+        f"{sum(not folder.tagged(r) for r in written)} left without tags"
+    )
+    for row in rows:
+        if row.state == "skipped":
+            print(f"  skipped {row.source}: {row.why}")
+    return _index(argparse.Namespace(rebuild=False), config) if written else 0
 
 
 def _init(args: argparse.Namespace, config: config_module.Config) -> int:
@@ -170,6 +301,13 @@ def main() -> int:
     se.add_argument("--pack", default="", help="leave out the notes of other packs")
     se.add_argument("--limit", type=int, default=10)
     se.set_defaults(func=_search)
+
+    add = commands.add_parser("add", help="copy a file or a folder into notes/<pack>/")
+    add.add_argument("path", type=Path)
+    add.add_argument("--scope", default="", help="the profile the files belong to")
+    add.add_argument("--pack", required=True, help="the pack whose notes they become")
+    add.add_argument("--yes", action="store_true", help="accept the proposals without a review")
+    add.set_defaults(func=_add)
 
     commands.add_parser("init", help="write a sample config file").set_defaults(func=_init)
 

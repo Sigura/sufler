@@ -14,8 +14,8 @@ from pathlib import Path
 import numpy as np
 import snowballstemmer
 
-from .config import Config
-from .provider import embed_many
+from ..config import Config
+from ..provider import embed_many
 
 INDEX_DIR = ".index"
 DB_NAME = "index.sqlite"

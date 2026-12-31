@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .events import Event
+from .kb import KB, Doc, Scope, write_whole
 from .meeting import Meeting
 from .provider import Gate
 
@@ -155,9 +156,8 @@ async def write(meeting: Meeting, folder: Path, gate: Gate | None) -> dict[str, 
         "transcript.md": transcript(meeting),
         "summary.md": await summary(meeting, gate),
     }
-    folder.mkdir(parents=True, exist_ok=True)
     for name, text in files.items():
-        (folder / name).write_text(text, encoding="utf-8")
+        write_whole(folder / name, text)
     return files
 
 
@@ -183,30 +183,20 @@ def _agenda_tiles(path: Path) -> list[dict[str, Any]]:
     return tiles
 
 
-def _note_tile(path: Path, kb: Path) -> dict[str, Any]:
+def _note_tile(doc: Doc) -> dict[str, Any]:
     """A subject document as a tile: its key words are `tags`, `aliases` and `tags_auto` of the
     front matter, written as `tags: [a, b]`."""
-    lines = path.read_text(encoding="utf-8").splitlines()
-    keys: list[str] = []
-    body = lines
-    if lines[:1] == ["---"] and "---" in lines[1:]:
-        end = lines.index("---", 1)
-        body = lines[end + 1 :]
-        for line in lines[1:end]:
-            name, _, value = line.partition(":")
-            if name.strip() in ("tags", "aliases", "tags_auto"):
-                keys += [k.strip(" \t'\"") for k in value.strip().strip("[]").split(",")]
-    text = [ln.strip() for ln in body if ln.strip()]
+    text = [ln.strip() for ln in doc.text.splitlines()[doc.body :] if ln.strip()]
     heading = text[0].removeprefix("# ") if text and text[0].startswith("# ") else ""
     rest = text[1:] if heading else text
     return {
         "group": "prep",
-        "title": _short(heading or path.stem.replace("-", " ")),
+        "title": _short(heading or Path(doc.path).stem.replace("-", " ")),
         "line": _short(rest[0]) if rest else "",
         "points": [],
-        "keys": [k for k in keys if k],
+        "keys": doc.keys,
         "size": "sticker",
-        "source": str(path.relative_to(kb)),
+        "source": doc.path,
     }
 
 
@@ -292,10 +282,7 @@ def preset(kb: Path, title: str) -> dict[str, str] | None:
 
 def remember(kb: Path, title: str, chosen: dict[str, str]) -> None:
     presets = _presets(kb) | {title: chosen}
-    kb.mkdir(parents=True, exist_ok=True)
-    (kb / "presets.json").write_text(
-        json.dumps(presets, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
-    )
+    write_whole(kb / "presets.json", json.dumps(presets, ensure_ascii=False, indent=1) + "\n")
 
 
 def brief(kb: Path, title: str, profile: str, pack: str = "") -> list[dict[str, Any]]:
@@ -311,10 +298,10 @@ def brief(kb: Path, title: str, profile: str, pack: str = "") -> list[dict[str, 
             t | {"size": "card", "source": str(agenda.relative_to(kb))}
             for t in _agenda_tiles(agenda)
         ]
-    # The desk is bounded whatever the pack holds: the newest notes; the rest reach the call
-    # through the index when the talk comes close to them.
-    notes = sorted((kb / "notes" / pack).rglob("*.md"), key=lambda p: (-p.stat().st_mtime, p))
-    tiles += [_note_tile(path, kb) for path in sorted(notes[:DESK_NOTES])]
+    # The desk is bounded whatever the pack holds: the newest notes of the scope; the rest reach
+    # the call through the index when the talk comes close to them.
+    notes = KB(kb, Scope(profile, pack)).read(f"notes/{pack}")[:DESK_NOTES]
+    tiles += [_note_tile(doc) for doc in sorted(notes, key=lambda d: d.path)]
     folders = [f.parent for f in (kb / "meetings").glob("*/*/*/summary.md")]
     series = sorted(
         (f for f in folders if (f / "meeting.md").is_file() and _header(f) == (title, profile)),
@@ -385,5 +372,4 @@ def people(kb: Path, names: list[str]) -> None:
         else:
             text = old.rstrip("\n") + ("\n\n" if old.strip() else "") + block + "\n"
         if text != old:
-            folder.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            write_whole(path, text)
