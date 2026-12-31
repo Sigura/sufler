@@ -1738,10 +1738,10 @@ async def test_win_07_14_an_interview_loads_its_type_and_can_change_it(
     )
     notes = config.kb / "notes" / "data-scientist"
     notes.mkdir(parents=True)
-    (notes / "ab.md").write_text("---\nscope: company\ntags: [A/B test]\n---\n# A/B tests\n")
+    (notes / "ab.md").write_text("---\nscope: interview\ntags: [A/B test]\n---\n# A/B tests\n")
     (config.kb / "notes" / "backend").mkdir()
     (config.kb / "notes" / "backend" / "queues.md").write_text(
-        "---\nscope: company\ntags: [Kafka]\n---\n# Queues\n"
+        "---\nscope: interview\ntags: [Kafka]\n---\n# Queues\n"
     )
     seen: list[list[dict[str, str]]] = []
 
