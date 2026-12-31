@@ -101,6 +101,7 @@ function warning(m: Message): string {
   if (m.kept_notice) parts.push(String(m.kept_notice));
   const waiting = Number(m.waiting ?? 0);
   if (waiting) parts.push(`${waiting} ended call${waiting > 1 ? "s wait" : " waits"} for a speech service: the files are written once the kept sound has its text.`);
+  if (m.late === true) parts.push("The text comes more than 5 s after the talk.");
   if (m.no_speech === true) {
     parts.push("No speech heard for 20 s. Is the right microphone and output chosen in [speech]?");
   }
@@ -140,6 +141,7 @@ function showState(m: Message): void {
   el("warn-text").textContent = warning(m);
   el("cpu_buttons").hidden = m.cpu_ask !== true;
   el("warn").hidden = !el("warn-text").textContent;
+  document.querySelector("header")?.classList.toggle("late", m.late === true);
   if (inMeeting) offer = null;
   showOffer();
 }

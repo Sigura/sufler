@@ -519,6 +519,22 @@ async def test_the_speech_option_and_the_delay_of_each_phrase_are_logged(
     assert "lag_ms" not in second  # a phrase with no end time, as a replay of phrases has
 
 
+async def test_ui_03_text_more_than_5_s_late_turns_the_top_bar_red(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start()
+        assert rig.last_state()["late"] is False
+        # The phrase ended 6 s before the session began, so it arrives about 6 s late.
+        await rig.speech.say("others", "v1", "We ship on Friday.", -6.1, end=-6)
+        await asyncio.sleep(0.05)
+        assert rig.last_state()["late"] is True
+        await asyncio.sleep(0.2)
+        await rig.speech.say("others", "v1", "On time again.", 0.1, end=0.15)
+        await asyncio.sleep(0.05)
+        assert rig.last_state()["late"] is False
+
+
 async def test_a_speech_event_follows_the_count_of_kept_spans(
     tmp_path: Path, config: Config, script: Script
 ) -> None:

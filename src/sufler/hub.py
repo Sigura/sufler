@@ -48,6 +48,7 @@ VIEW_EVENTS = {"phrase", "outline", "compact"}
 WORD_EVENTS = {"tile", "signal"}
 # A wrong microphone or output device is costly to notice late.
 NO_SPEECH_S = 20
+LATE_MS = 5000  # ui-03: text this late turns the top bar red
 DEBUG_S = 1.0
 
 
@@ -84,6 +85,7 @@ class Hub:
         self.done: dict[str, Any] | None = None
         self.last_heard = 0.0
         self.no_speech = False
+        self.late = False
         self.sound: Sound | None = None
         self.recorder = parec
         self.machine: Callable[[], Machine] = lambda: machine_for(config)
@@ -158,6 +160,7 @@ class Hub:
         title = title.strip() or "Call"
         kind, pack = self._preset(kind, pack, title)
         self.kept_notice = ""
+        self.late = False
         now = datetime.now()
         if self.config.profile(profile).store:
             name = f"{now:%Y-%m-%d-%H%M}-{writer.slug(title)}"
@@ -202,8 +205,10 @@ class Hub:
         async def heard(msg: dict[str, Any], at: datetime) -> None:
             arrived = datetime.now()
             self.last_heard = time.monotonic()
-            if self.no_speech:
-                self.no_speech = False
+            lag = _lag_ms(msg, at, arrived)
+            late = self.late if lag is None else lag > LATE_MS
+            if self.no_speech or late != self.late:
+                self.no_speech, self.late = False, late
                 self._announce()
             await meeting.heard(
                 clock(at),
@@ -212,7 +217,7 @@ class Hub:
                 msg.get("suggest") if isinstance(msg.get("suggest"), str) else None,
                 str(msg.get("text", "")),
                 str(msg.get("lang", "en")),
-                _lag_ms(msg, at, arrived),
+                lag,
             )
 
         def trouble(text: str) -> None:
@@ -552,6 +557,7 @@ class Hub:
             "default_pack": writer.DEFAULT_PACK,
             "me": list(self.config.names),
             "no_speech": bool(m and not m.paused and self.no_speech),
+            "late": bool(m and not m.paused and self.late),
             "sound": self.config.speech is not None,
             "sound_trouble": self.sound_trouble,
             "speech": self.speech_option if m else "",
