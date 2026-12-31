@@ -99,6 +99,8 @@ Rules for the index. Built so far: parts, only what changed, words and meaning, 
 | Test sets for critical parts only | about 20 questions that must find the right note (`store-50`), and questions to you that must be marked as such (`meet-30`); the rest is judged in real calls |
 | Fine-tuned embeddings | later: decided after a few weeks of real use, and trained from the lookup log |
 
+The stemmer comes from a library because SQLite's own one, the porter tokenizer of FTS5, is made for English: релиз, релиза and релизу would stay three different words. Snowball works by rules with no dictionary, so it is small, pure Python, and it also handles product words that no dictionary knows. Lemmas from a dictionary were the other choice; they are more exact but need a heavier library, and aliases cover the words the stemmer gets wrong.
+
 A stronger model may reorder the top 20 to 50 results where there is time, for details and answers. Tile sizes never wait for it.
 
 ## Decisions and their sources
