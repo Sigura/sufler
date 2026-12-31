@@ -7,7 +7,8 @@
 # default the 60 English phrases of tests/call_5.py.
 # Translators: every provider a profile in config.toml lists (the private profile keeps only
 # local ones, as the Gate does), and every text2audio model for the language pair that can run
-# on this machine (T2A_DIR=../text2audio by default; set T2A_DIR= to skip it).
+# on this machine (T2A_DIR=../text2audio by default; set T2A_DIR= to skip it). Its .venv is used as
+# it is (no sync), so a read-only checkout works.
 # Languages: SOURCE=en TARGET=ru by default. Phrases in another language than SOURCE are left out.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -109,7 +110,7 @@ if [[ ! -f "$T2A_DIR/pyproject.toml" ]]; then
     echo "measure-translate.sh: done"
     exit 0
 fi
-uv run --project "$T2A_DIR" python - "$work/phrases.json" "$SOURCE" "$TARGET" "$TARGET_S" <<'PY'
+(cd "$T2A_DIR" && uv run --no-sync python - "$work/phrases.json" "$SOURCE" "$TARGET" "$TARGET_S") <<'PY'
 import json
 import statistics
 import sys
