@@ -12,7 +12,7 @@ from typing import Any
 from . import keeper
 from .config import Config
 from .events import Event, EventLog, elapsed, read_log
-from .kb import KB, Hit, Scope
+from .kb import KB, Hit, Scope, embedding_provider, query_provider
 from .names import NameAlert
 from .outline import Outline
 from .provider import Gate
@@ -90,6 +90,8 @@ class Meeting:
         self._lookup_count = 0
         self.store: KB | None = None
         self._store_opened = False
+        self._store_off = False  # the reason the store gives no tiles was shown once
+        self._model = ""  # the model of the phrase vectors and the tile vectors
         self.focused: str | None = None  # the gathered tile
         self.first_picked: str | None = None  # the title of the first tile you clicked
         self._details: set[asyncio.Task[None]] = set()
@@ -152,6 +154,8 @@ class Meeting:
             self._fold_tile(e)
         elif kind == "lookup":
             self._lookup_count += 1
+        elif kind == "store_off":
+            self._store_off = True
         elif kind == "focus":
             self.focused = e["tile"]
             if e["tile"] in self.tiles and self.first_picked is None:
@@ -685,31 +689,30 @@ class Meeting:
 
     async def _embedded(self, event: Event, shift: bool) -> str | None:
         """The embedding of a phrase gives signals to the tiles close to it and, with `shift`,
-        the topic-shift flag."""
+        the topic-shift flag; the query around it searches the index, even when the meeting's
+        profile has no embedding model."""
         assert self.gate
-        found = await self.gate.embed_with_model(event["text"])
-        if found is None:
-            return None
-        vector, model = found
-        recent = [v for i, v in sorted(self._vectors.items()) if i < event["id"]]
-        self._vectors[event["id"]] = vector
-        shifted = "shift" if shift and keeper.shift(recent, vector) else None
-        # The shift compares bare phrases: the same titles in front of each would hide it.
-        context, text = self._context(), event["text"]
-        if context and (self.tiles or self._open_store()):
-            text = f"{context} {text}"
-            found = await self.gate.embed_with_model(text)
-            if found is None:
-                return shifted
-            vector, model = found
-        await self._close_tiles(event, vector, model)
-        query = self._query(event["id"])
-        if self._open_store() and query != text:
-            found = await self.gate.embed_with_model(query)
-            if found is None:
-                return shifted
-            vector, model = found
-        self._lookup(event["t"], event["id"], query, vector, model)
+        shifted, text = None, event["text"]
+        found = await self.gate.embed_with_model(text)
+        if found is not None:
+            vector, self._model = found
+            recent = [v for i, v in sorted(self._vectors.items()) if i < event["id"]]
+            self._vectors[event["id"]] = vector
+            shifted = "shift" if shift and keeper.shift(recent, vector) else None
+            # The shift compares bare phrases: the same titles in front of each would hide it.
+            context = self._context()
+            if context and (self.tiles or self._open_store()):
+                text = f"{context} {text}"
+                found = await self.gate.embed_with_model(text)
+            if found is not None:
+                await self._close_tiles(event, *found)
+        store = self._open_store()
+        if store:
+            query = self._query(event["id"])
+            same = found is not None and query == text and found[1] == store.model
+            searched = found[0] if found and same else await self._store_vector(event["t"], query)
+            if searched is not None:
+                self._lookup(event["t"], event["id"], query, searched)
         return shifted
 
     def _query(self, last: int) -> str:
@@ -749,14 +752,28 @@ class Meeting:
         self.store = found if found.indexed else None
         return self.store
 
-    def _lookup(
-        self, t: str | None, phrase: int, query: str, vector: list[float], model: str
-    ) -> None:
+    async def _store_vector(self, t: str | None, query: str) -> list[float] | None:
+        """The query embedded with the index's own model, whatever the meeting's profile: a
+        vector of another model compares with nothing. That model is a local one of the private
+        profile, so the query stays in your network. When it cannot be had, the reason is logged
+        and shown once."""
+        assert self.gate and self.store
+        model = self.store.model
+        provider = query_provider(self.config, model)
+        found = await self.gate.embed_by(provider, query) if provider else _no_model(self, model)
+        if isinstance(found, str):
+            if not self._store_off and not self.ended:
+                self.emit("store_off", t=t, model=model, reason=found)
+            return None
+        return found
+
+    def _lookup(self, t: str | None, phrase: int, query: str, vector: list[float]) -> None:
         """The best search hit close to the query becomes a sticker, unless a tile shows its
         file already. Scope first: the profile and the pack of the meeting. Above the limit the
-        oldest such tile goes. Each search is logged with its results and the tile it made."""
+        oldest such tile goes. Each search is logged with its results and the tile it made.
+        `vector` is the query embedded with the index's model."""
         store = self._open_store()
-        if self.ended or not store or model != store.model:
+        if self.ended or not store:
             return
         shown = {tile.get("source") for tile in self.tiles.values()}
         hits = store.search(query, vector, limit=STORE_HITS)
@@ -793,7 +810,10 @@ class Meeting:
             phrase=phrase,
             lookup=lookup,
         )
-        self._tile_vectors[tile_id] = _vector(store, hit.path) or vector
+        # The tile is compared with phrases: with another model than the index's, it is
+        # embedded with the phrases' model, as a new tile.
+        if store.model == self._model:
+            self._tile_vectors[tile_id] = _vector(store, hit.path) or vector
         self.emit(
             "signal", t=t, tile=tile_id, phrase=phrase, why="store", close=round(hit.close, 3)
         )
@@ -928,12 +948,11 @@ class Meeting:
 
     async def _question_lookup(self, t: str | None, phrase: int, title: str) -> None:
         """A question the keeper marked is searched by its title, not by the talk around it."""
-        assert self.gate
         if not self._open_store():
             return
-        found = await self.gate.embed_with_model(title)
-        if found is not None:
-            self._lookup(t, phrase, title, *found)
+        vector = await self._store_vector(t, title)
+        if vector is not None:
+            self._lookup(t, phrase, title, vector)
 
     def _talk_tile(self, t: str | None, fields: dict[str, Any]) -> None:
         """A subject from the talk that no tile covers: same title or a shared key word. A
@@ -1060,6 +1079,27 @@ class Meeting:
             self.store.close()
             self.store = None
         self.emit("end", t=t)
+
+
+def _no_model(meeting: Meeting, model: str) -> str:
+    """Why the index's model has no provider."""
+    configured = embedding_provider(meeting.config)
+    now = configured.embed_model if configured else ""
+    if not model:
+        return "the index was built without embeddings" + (
+            f": run `sufler index` to embed it with {now}"
+            if now
+            else "; give a provider of the private profile an embed_model and run `sufler index`"
+        )
+    if not now:
+        return (
+            f"the index was embedded with {model}, and no provider of the private profile has "
+            "an embedding model"
+        )
+    return (
+        f"the index was embedded with {model}, the private profile embeds with {now}: "
+        "run `sufler index`"
+    )
 
 
 def _vector(store: KB, path: str) -> list[float] | None:

@@ -528,6 +528,7 @@ function receive(m: Message): void {
       break;
     case "voice": showVoice(m); break;
     case "alert": showAlert(m); break;
+    case "store_off": showAlert({ type: "alert", name: "No tiles from the knowledge base", text: m.reason }); break;
     case "outline_view": showOutline(m.sections as Section[]); break;
     case "done": showDone(m); break;
   }
