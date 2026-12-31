@@ -79,7 +79,21 @@ def _score(args: argparse.Namespace, config: config_module.Config) -> int:
     return 0
 
 
+def _on_battery_cpu(config: config_module.Config) -> bool:
+    provider = kb.embedding_provider(config)
+    return bool(
+        provider and config_module.on_battery_cpu(provider.url, config_module.this_machine())
+    )
+
+
 def _index(args: argparse.Namespace, config: config_module.Config) -> int:
+    if _on_battery_cpu(config):
+        print(
+            "On battery with no GPU, this laptop does not embed the index on its CPU. "
+            "Run `sufler index` again on mains power.",
+            file=sys.stderr,
+        )
+        return 1
     model, embed = kb.embedder(config)
     if args.rebuild:
         kb.index.path_of(config.kb).unlink(missing_ok=True)
@@ -101,6 +115,9 @@ def _search(args: argparse.Namespace, config: config_module.Config) -> int:
         print("No index yet: run `sufler index` first.", file=sys.stderr)
         return 1
     model, embed = kb.embedder(config)
+    if embed and _on_battery_cpu(config):
+        print("On battery with no GPU: full text only.", file=sys.stderr)
+        embed = None
     try:
         vector = embed([args.text])[0] if embed and model == found.model else None
     except ProviderError as exc:

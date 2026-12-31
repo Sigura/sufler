@@ -24,12 +24,12 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from . import writer
-from .config import CONFIG_PATH, Config
+from .config import CONFIG_PATH, Config, Machine, this_machine
 from .events import Event, EventLog, clock, read_log
 from .kb import write_whole
 from .meeting import Meeting
 from .provider import Chat, Embed, Gate, chat_once, embed_once
-from .sound import Kept, Machine, Sound, parec, this_machine
+from .sound import Kept, Sound, parec
 
 TICK_S = 0.5
 STATIC = {"/": ("index.html", "text/html"), "/page.js": ("page.js", "text/javascript")}
@@ -95,7 +95,7 @@ class Hub:
             if self.meeting and not self.meeting.ended:
                 self.meeting.emit("call", **fields)
 
-        return Gate(self.config.profile(profile), log_call, self.chat, self.embed)
+        return Gate(self.config.profile(profile), log_call, self.chat, self.embed, self.machine)
 
     def _attach(self, meeting: Meeting) -> None:
         self.meeting = meeting

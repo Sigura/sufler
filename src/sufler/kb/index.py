@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import snowballstemmer
 
-from ..config import Config
+from ..config import Config, ProviderConfig
 from ..provider import embed_many
 
 INDEX_DIR = ".index"
@@ -308,14 +308,19 @@ def _write(db: sqlite3.Connection, batch: list[_File], embed: Embed | None) -> N
             )
 
 
-def embedder(config: Config) -> tuple[str, Embed | None]:
-    """The model the index is embedded with: the first provider of the private profile with an
+def embedding_provider(config: Config) -> ProviderConfig | None:
+    """The provider the index is embedded with: the first of the private profile with an
     embedding model. That profile lists local providers only, so no note of any scope leaves
     your own network to be indexed."""
-    for provider in config.profile("private").providers:
-        if provider.embed_model:
-            return provider.embed_model, partial(embed_many, provider)
-    return "", None
+    return next((p for p in config.profile("private").providers if p.embed_model), None)
+
+
+def embedder(config: Config) -> tuple[str, Embed | None]:
+    """The model the index is embedded with, and how."""
+    provider = embedding_provider(config)
+    if not provider:
+        return "", None
+    return provider.embed_model, partial(embed_many, provider)
 
 
 class Index:

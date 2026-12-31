@@ -10,7 +10,6 @@ import os
 import shutil
 import time
 from collections.abc import Awaitable, Callable, Iterator
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,7 +18,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
-from .config import SpeechConfig
+from .config import Machine, SpeechConfig, this_machine
 
 RATE = 16000
 CHUNK = RATE * 2 // 10  # 100 ms of 16-bit samples
@@ -34,28 +33,6 @@ SERVER_GPU, LAPTOP_GPU, LAPTOP_CPU = "server GPU", "laptop GPU", "laptop CPU"
 # No speech service may run: the sound waits for the server or mains power, except in a
 # Private call, which keeps nothing.
 KEEP, OFF = "keep", "off"
-
-
-@dataclass(frozen=True)
-class Machine:
-    gpu: bool
-    mains: bool
-
-
-def _read(path: Path) -> str:
-    try:
-        return path.read_text().strip()
-    except OSError:
-        return ""
-
-
-def this_machine() -> Machine:
-    """An NVIDIA GPU, and mains power: a machine with no battery is always on mains."""
-    gpu = any(Path("/proc/driver/nvidia/gpus").glob("*"))
-    supplies = list(Path("/sys/class/power_supply").glob("*"))
-    batteries = [p for p in supplies if _read(p / "type") == "Battery"]
-    plugged = any(_read(p / "online") == "1" for p in supplies if p not in batteries)
-    return Machine(gpu, plugged or not batteries)
 
 
 def options(config: SpeechConfig, machine: Machine) -> list[tuple[str, str]]:

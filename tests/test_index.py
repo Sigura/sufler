@@ -14,6 +14,7 @@ import pytest
 from conftest import LOCAL, OUTSIDE, Script, make_config, say
 
 from sufler import cli
+from sufler import config as config_module
 from sufler import kb as kb_module
 from sufler import writer as writer_module
 from sufler.config import Config, Profile, ProviderConfig
@@ -574,3 +575,18 @@ def test_kb_10_proposals_come_from_a_local_model_only(
     assert asked and all(p.local for p in asked)
     text = (config.kb / "notes/acme/doc-0.md").read_text(encoding="utf-8")
     assert "title: Proposed" in text and "aliases: [б]" in text
+
+
+def test_on_battery_with_no_gpu_the_laptop_does_not_embed_the_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    here = replace(LOCAL, embed_model="bge-m3")
+    config = replace(
+        make_config(tmp_path), profiles={"private": Profile("private", (here,), False)}
+    )
+    monkeypatch.setattr(
+        config_module, "this_machine", lambda: config_module.Machine(gpu=False, mains=False)
+    )
+    assert cli._index(argparse.Namespace(rebuild=False), config) == 1
+    assert "Run `sufler index` again on mains power" in capsys.readouterr().err
+    assert not index.path_of(config.kb).exists()

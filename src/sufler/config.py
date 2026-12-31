@@ -116,6 +116,39 @@ class Config:
         return self.profiles[name]
 
 
+@dataclass(frozen=True)
+class Machine:
+    gpu: bool
+    mains: bool
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def this_machine() -> Machine:
+    """An NVIDIA GPU, and mains power: a machine with no battery is always on mains."""
+    gpu = any(Path("/proc/driver/nvidia/gpus").glob("*"))
+    supplies = list(Path("/sys/class/power_supply").glob("*"))
+    batteries = [p for p in supplies if _read(p / "type") == "Battery"]
+    plugged = any(_read(p / "online") == "1" for p in supplies if p not in batteries)
+    return Machine(gpu, plugged or not batteries)
+
+
+def on_battery_cpu(url: str, machine: Machine) -> bool:
+    """Work sent to `url` would run on this machine's CPU while it is on battery: it is not
+    sent (task 8)."""
+    host = urlsplit(url).hostname or ""
+    try:
+        here = host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        here = False
+    return here and not machine.gpu and not machine.mains
+
+
 def is_local_url(url: str, local_hosts: tuple[str, ...]) -> bool:
     host = urlsplit(url).hostname or ""
     if host in local_hosts or host == "localhost":

@@ -23,14 +23,13 @@ from sufler import config as config_module
 from sufler import meeting as meeting_module
 from sufler import sound as sound_module
 from sufler import writer
-from sufler.config import Config, ConfigError, Profile, ProviderConfig, SpeechConfig
+from sufler.config import Config, ConfigError, Machine, Profile, ProviderConfig, SpeechConfig
 from sufler.events import read_log
 from sufler.hub import Hub
 from sufler.kb import index
 from sufler.meeting import Meeting
 from sufler.provider import Gate, ProviderError
 from sufler.replay import replay, score
-from sufler.sound import Machine
 
 
 def free_port() -> int:
