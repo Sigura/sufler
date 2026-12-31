@@ -153,9 +153,10 @@ The 2 seconds in code-16 is a first value to measure.
 | kb-04 | a meeting ends | its folder has the five files, written from the event log | sound saved |
 | kb-05 | `sufler search "rollback"` | results with file and line | results from a file marked `index: false` |
 | kb-06 | a meeting ends, with no index and no GPU server, the speech service on the laptop | `transcript.md` and `summary.md` are written to a local folder from the event log | sound saved |
-| kb-07 | `sufler add` on a folder, Company profile with an outside provider | proposals come from a local model only | a request to an outside provider |
-| kb-08 | you confirm the review table of `sufler add` | each file is under `notes/` with scope, pack, tags and aliases in its front matter, and a report lists what was added and skipped | a file copied before you confirm |
-| kb-09 | `sufler add` runs again after you edited tags and changed one source file | only the changed and new files are added; your tags and aliases stay | a tag or alias you wrote replaced |
+| kb-07 | `sufler add` on a folder of 5 Markdown files with `--scope personal --pack acme`, review accepted | 5 copies under `notes/acme/` with front matter, found by search within 5 seconds; the originals unchanged | a file written before the review; a call to an outside provider |
+| kb-08 | the same command run again after 1 file changed and 1 was added | 2 files written, 3 skipped; your tags on the changed file are kept | a second copy of an unchanged file |
+| kb-09 | `sufler add` with no `--scope`, review closed without a scope | no file is added, and the report says a scope is needed | a scope picked by a model |
+| kb-10 | `sufler add` on a folder, Company profile with an outside provider | proposals come from a local model only | a request to an outside provider |
 | ppl-01 | a call with 2 speakers on the others stream | Person 1 and Person 2 on the right phrases; a label you give stays on that voice for the rest of the meeting | a saved label shown as a confirmed name |
 | ppl-02 | `crowd-10` with voice groups | at least 5 of 6 speakers named right after you name them once | a voice embedding sent off the speech service host |
 

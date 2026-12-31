@@ -82,11 +82,38 @@ Facts, decisions and the summary matter more than who spoke. Each decision in `s
 | You do | How |
 |---|---|
 | Add knowledge | write a Markdown file under `notes/`, or drop text, Markdown or PDF files there |
+| Add many files | `sufler add <path>`, described below |
 | Fix a transcript or a summary | edit the file; the index follows |
 | Search | a search box on the page, and `sufler search "text"` in a terminal; results link to the file and line |
 | Ask | "what did we decide about X" on the page; the answer cites files |
 | Browse | any Markdown editor; links between meetings, people and notes are plain relative links |
 | History | git, if you make the folder a repository |
+
+## Adding documents from a path
+
+`sufler add <path> --scope company --pack team-review` brings a file or a folder of Markdown, text or PDF files into the knowledge base. Examples are a cover letter for one job, or the self reviews of your team. The page has the same steps behind an Add documents button.
+
+| Step | Sufler does | You do |
+|---|---|---|
+| Scan | lists the files it found; a file whose content is already in the knowledge base is skipped | nothing |
+| Propose | a local model suggests a title, `tags_auto`, aliases in both languages and a target folder for each file | nothing |
+| Review | shows one table: file, scope, pack, tags | fix a row, drop a row, or mark a file `index: false` |
+| Write | copies each file into `notes/<pack>/` as Markdown and adds the front matter; the text of the file is not changed | nothing |
+| Report | prints how many files were added, skipped and left without tags | read it |
+
+| Rule | Detail |
+|---|---|
+| Nothing is written before the review | closing the review adds no file |
+| The scope is yours | `--scope` or the review sets it; a model never picks it, because the scope decides which provider may see the text |
+| Local model only | the proposal step never calls an outside provider, whatever the scope |
+| Copies, not links | the knowledge base holds its own copy, so one folder is synced and backed up; the original stays where it was |
+| Run it again | the same path adds only new and changed files; a changed file replaces its copy and keeps your tags and aliases |
+| Long files | a file is kept whole; the index splits it by heading |
+
+| Example | Scope | Pack | Used by |
+|---|---|---|---|
+| Cover letter | personal | the interview pack of that company | the behaviour skill and `questions.md` |
+| Self reviews of your team | company | the pack of the team's meetings | the brief and the tiles of those meetings |
 
 ## OpenViking
 

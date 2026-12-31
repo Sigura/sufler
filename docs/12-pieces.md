@@ -13,7 +13,7 @@ Each piece is useful alone and ends with its scenarios passing.
 | 5b. Coding page extension (optional), needs piece 5 | the task and the whole code read from the bound tab, each change sent to the hub, your code compared with the checked solution | code-12, code-13, code-15, code-16, code-17 |
 | 6. Subtitles and two-language cards | live translation of others' speech | tr-01 to tr-06, tr-09 |
 | 7. Capture service and speech service | text from sound for every app and mixed-language calls, selection, screenshot, the sound check, the warning when the window sits on the meeting screen | cap-01, cap-02, cap-04, cap-06, cap-07, cap-08, tr-07, ans-03, win-06 |
-| 8. Knowledge base, summary, Telegram | Markdown files, index, search | sto-01, sto-02, kb-01 to kb-05, kb-07 to kb-09, ui-02, ui-04, tr-08, arch-03 |
+| 8. Knowledge base, summary, Telegram | Markdown files, index, search | sto-01, sto-02, kb-01 to kb-05, kb-07 to kb-10, ui-02, ui-04, tr-08, arch-03 |
 | 9. Packs, interview types, subject documents with tags, the signals that size the tiles, the "next" forecast, search, the Interview and Personal profiles | tuned meetings, rehearsal on a recording | pack-01 to pack-09, ans-04, ans-09, ans-10, ans-12, win-12, win-14, flow-01, flow-02 |
 | 10. Voice groups | Person 1, 2, 3 per meeting, your labels, saved labels as suggestions | ppl-01, ppl-02 |
 | 11. Wayland | the Desktop interface for Plasma 6 | way-01 |
@@ -56,6 +56,8 @@ Milestone 1 can be used in company calls only after the first two open questions
 | Is the title of an interview the company name? | a series is the calls with the same title; decides whether a second round finds the first |
 | Who adds the `desktop` role to devbox, and when? | pieces 3 and 7 are built and tested in it, and devbox has no such role today |
 | Which findings of `llm_coder` and `burnish` carry over to the review and polish passes? | sets the reviewer's prompts, the round limit and the polish model |
+| Do documents about named colleagues, such as team self reviews, stay with local models for answers too? | they are in the company scope, which may allow an outside provider; decides whether a note needs a local only mark |
+| Which tool turns a PDF into Markdown for `sufler add`? | it is a new dependency; without it only Markdown and text are added |
 | New dependencies to approve, listed on the Architecture page | none is added without your yes |
 | Is the browser extension approved as a new part and dependency? | piece 5b starts only after your yes |
 | Does the platform you interview on allow a browser extension? | without it, the task is read from screenshots and the selection |

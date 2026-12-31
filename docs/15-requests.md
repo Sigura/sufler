@@ -55,7 +55,7 @@ Steps, each with tests:
 1. Index in SQLite: parts by heading with the title and heading path in front, full text search, one vector per part, a content hash per file, the model name stored with the vectors, the same results after a rebuild.
 2. Indexing outside a call, in batches; in a call only the phrase is embedded.
 3. Search: full text rank and vector rank merged by reciprocal rank fusion, scope before ranking, results with file and line; `sufler search "text"` (kb-05).
-4. `sufler add <path> --scope ... --pack ...` as docs/08-store.md describes it (kb-07 to kb-09).
+4. `sufler add <path> --scope ... --pack ...` as docs/08-store.md describes it (kb-07 to kb-10).
 5. A bounded desk: agenda, series tiles and a capped number of subject tiles; a search hit becomes a tile when the talk reaches it; the keeper's prompt no longer grows with the number of notes.
 6. The `store-50` fixture with 20 lookups and a test that reports how many land in the top 5 (sto-01).
 
