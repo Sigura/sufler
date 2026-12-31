@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import time
@@ -456,7 +457,7 @@ class Hub:
         async with self._index_lock:
             try:
                 await asyncio.to_thread(kb_index.update, self.config.kb, embed, model)
-            except ProviderError as exc:
+            except (ProviderError, OSError, sqlite3.Error) as exc:
                 print(
                     f"The index was not updated: {exc}. It catches up next time.", file=sys.stderr
                 )
