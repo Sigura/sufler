@@ -288,6 +288,43 @@ def details(reply: dict[str, Any], documents: list[dict[str, str]]) -> dict[str,
     }
 
 
+EXPLAIN_START = re.compile(r'"explain"\s*:\s*"')
+HEX = re.compile(r"[0-9a-fA-F]{4}")
+ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+
+
+def explain_so_far(raw: str) -> str:
+    """The `explain` text of a details reply still arriving, as far as it can be read: an escape
+    cut off at the end waits for the next piece."""
+    start = EXPLAIN_START.search(raw)
+    if not start:
+        return ""
+    out: list[str] = []
+    i = start.end()
+    while i < len(raw) and raw[i] != '"':
+        if raw[i] != "\\":
+            out.append(raw[i])
+            i += 1
+        elif raw[i + 1 : i + 2] == "u":
+            code = raw[i + 2 : i + 6]
+            if len(code) < 4 or not HEX.fullmatch(code):
+                break
+            n, i = int(code, 16), i + 6
+            # A character outside the basic plane comes as two escapes.
+            if 0xD800 <= n < 0xDC00:
+                low = raw[i : i + 6]
+                if not HEX.fullmatch(low[2:]) or len(low) < 6:
+                    break
+                n, i = 0x10000 + ((n - 0xD800) << 10) + (int(low[2:], 16) - 0xDC00), i + 6
+            out.append(chr(n))
+        elif i + 1 < len(raw):
+            out.append(ESCAPES.get(raw[i + 1], raw[i + 1]))
+            i += 2
+        else:
+            break
+    return "".join(out)
+
+
 def compact_material(phrases: list[Event]) -> str:
     return json.dumps(
         [{"id": p["id"], "name": p["name"], "text": p["text"]} for p in phrases],

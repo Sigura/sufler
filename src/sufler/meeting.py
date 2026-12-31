@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +68,8 @@ class Meeting:
         self.focused: str | None = None  # the gathered tile
         self._details: set[asyncio.Task[None]] = set()
         self._detailing: dict[str, asyncio.Task[None]] = {}
+        # Text still being written goes to the page only, never into the log.
+        self.on_stream: Callable[[dict[str, Any]], None] | None = None
 
     @classmethod
     def resume(cls, path: Path, config: Config) -> Meeting:
@@ -309,6 +312,7 @@ class Meeting:
 
     async def _details_for(self, tile_id: str) -> None:
         assert self.gate
+        shown, written = "", False
         try:
             tile = self.tiles[tile_id]
             documents = [
@@ -318,16 +322,33 @@ class Meeting:
             ]
             documents = list({d["path"]: d for d in documents}.values())
             said = [self.phrases[p] for p, ids in sorted(self.matched.items()) if tile_id in ids]
-            reply = await self.gate.chat(
+            pieces: list[str] = []
+
+            def more(piece: str) -> None:
+                nonlocal shown
+                pieces.append(piece)
+                text = keeper.explain_so_far("".join(pieces))
+                if len(text) > len(shown) and self.on_stream:
+                    self.on_stream(
+                        {"type": "details_text", "tile": tile_id, "more": text[len(shown) :]}
+                    )
+                    shown = text
+
+            reply = await self.gate.stream(
                 "details",
                 keeper.DETAILS_PROMPT.format(read=self.config.read),
                 keeper.details_material(tile, self._note(tile.get("source", "")), said, documents),
+                more,
             )
             parsed = keeper.parse_json(reply) if reply else None
             found = keeper.details(parsed, documents) if parsed else None
             if found and tile_id in self.tiles and not self.ended:
                 self.emit("details", tile=tile_id, **found)
+                written = True
         finally:
+            # A call that failed or was cancelled takes back the half the page shows.
+            if shown and not written and self.on_stream:
+                self.on_stream({"type": "details_text", "tile": tile_id, "clear": True})
             if self._detailing.get(tile_id) is asyncio.current_task():
                 del self._detailing[tile_id]
 
@@ -699,7 +720,7 @@ class Meeting:
             ids = section.phrases[section.compacted :]
             phrases = {i: self.phrases[i] for i in ids}
             reply = await self.gate.chat(
-                "compactor", keeper.COMPACT_PROMPT, keeper.compact_material(list(phrases.values()))
+                "compact", keeper.COMPACT_PROMPT, keeper.compact_material(list(phrases.values()))
             )
             parsed = keeper.parse_json(reply) if reply else None
             if parsed and section_id in self.outline.sections:

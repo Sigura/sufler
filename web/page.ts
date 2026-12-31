@@ -265,8 +265,25 @@ function showDetails(m: Message): void {
   part.append(node("p", "explain", d.explain));
   if (d.example) part.append(node("p", "example", d.example));
   for (const s of d.sources) part.append(node("div", "src", s.path));
-  box.querySelector(".details")?.remove();
+  for (const old of box.querySelectorAll(".details")) old.remove();
   box.append(part);
+}
+
+// The explanation shows as it is written; the finished details take its place.
+function streamDetails(m: Message): void {
+  const box = tileNodes.get(String(m.tile));
+  if (!box) return;
+  let part = box.querySelector<HTMLElement>(".details.streaming");
+  if (m.clear === true) {
+    part?.remove();
+    return;
+  }
+  if (!part) {
+    part = node("div", "details streaming");
+    part.append(node("p", "explain", ""));
+    box.append(part);
+  }
+  part.querySelector(".explain")?.append(String(m.more));
 }
 
 function showPin(m: Message): void {
@@ -450,6 +467,7 @@ function receive(m: Message): void {
     case "tile": showTile(m); break;
     case "focus": showFocus(m); break;
     case "details": showDetails(m); break;
+    case "details_text": streamDetails(m); break;
     case "divide": dividing = String(m.tile); break;
     case "pin": showPin(m); break;
     case "words_view":

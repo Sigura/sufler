@@ -74,7 +74,9 @@ The review method comes from `llm_coder`, where a reviewer model reads the coder
 
 ## Providers
 
-One config file lists providers. Each profile picks a fast model for the outline keeper and a strong model for the answer writer. A profile can name a provider and model per stage: keeper, details, compact, summary and, later, answer. A stage with none set uses the first listed provider that answers, as today, and Private still uses local providers only. Not built yet (docs/15-requests.md, Next, task 2).
+One config file lists providers. Each profile picks a fast model for the outline keeper and a strong model for the answer writer. A profile can name a provider and model per stage: keeper, details, compact, summary and, later, answer. A stage with none set uses the first listed provider that answers, as today, and Private still uses local providers only. A stage names one of its profile's providers in `[profiles.<name>.stages]`, as `details = { provider = "deepseek", model = "deepseek-pro" }`, and then calls only that one.
+
+A writer streams its reply: the details of a tile show on the page as they are written, and the event log keeps the final text once, so a replay gives the same result. Another provider is tried only while no text has arrived. When the tile is removed or replaced, the call stops and its connection closes. Each streamed call logs the time to its first words as `first_ms`.
 
 | Provider | Use |
 |---|---|

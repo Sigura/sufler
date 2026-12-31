@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -39,6 +39,11 @@ read = "en"
 # A profile calls only the providers it lists, in this order. Private always uses local ones only.
 [profiles.company]
 providers = []
+# A stage can name one of the profile's providers, and a model of it; that stage then calls only
+# it. Stages: keeper, details, compact, summary, answer. A stage not named here calls the list.
+# [profiles.company.stages]
+# keeper = { provider = "local" }
+# details = { provider = "deepseek", model = "deepseek-pro" }
 
 [profiles.private]
 providers = []
@@ -77,11 +82,15 @@ class SpeechConfig:
     others: str = "@DEFAULT_MONITOR@"
 
 
+STAGES = ("keeper", "details", "compact", "summary", "answer")
+
+
 @dataclass(frozen=True)
 class Profile:
     name: str
     providers: tuple[ProviderConfig, ...]
     store: bool
+    stages: dict[str, ProviderConfig] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -112,6 +121,35 @@ def is_local_url(url: str, local_hosts: tuple[str, ...]) -> bool:
     except ValueError:
         return False
     return address.is_loopback or address.is_private
+
+
+def _stages(
+    path: Path,
+    profile: str,
+    raw: dict[str, object],
+    providers: dict[str, ProviderConfig],
+    listed: list[str],
+) -> dict[str, ProviderConfig]:
+    """The provider each stage names, with its model. Only a provider the profile lists can be
+    named, so a stage never reaches past what the profile allows."""
+    named = raw.get("stages", {})
+    if not isinstance(named, dict):
+        raise ConfigError(f"{path}: profiles.{profile}.stages must be a table")
+    stages: dict[str, ProviderConfig] = {}
+    for stage, pick in named.items():
+        if stage not in STAGES:
+            raise ConfigError(
+                f"{path}: profile '{profile}' names unknown stage '{stage}'; known: "
+                f"{', '.join(STAGES)}"
+            )
+        if not isinstance(pick, dict) or pick.get("provider") not in listed:
+            raise ConfigError(
+                f"{path}: stage '{stage}' of profile '{profile}' must name one of its providers "
+                f'{listed} as {{ provider = "..." }}'
+            )
+        provider = providers[pick["provider"]]
+        stages[stage] = replace(provider, model=str(pick.get("model", provider.model)))
+    return stages
 
 
 def load(path: Path = CONFIG_PATH) -> Config:
@@ -152,7 +190,8 @@ def load(path: Path = CONFIG_PATH) -> Config:
                 raise ConfigError(
                     f"{path}: the private profile may list local providers only, not {outside}"
                 )
-        profiles[name] = Profile(name, chosen, store=name != "private")
+        stages = _stages(path, name, raw.get("profiles", {}).get(name, {}), providers, listed)
+        profiles[name] = Profile(name, chosen, store=name != "private", stages=stages)
     speech = None
     if "speech" in raw:
         sp = raw["speech"]
