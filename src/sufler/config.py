@@ -49,9 +49,11 @@ providers = []
 [profiles.private]
 providers = []
 
-# Meetings from sound: your microphone and what your speakers play go to the speech service,
-# on this laptop (scripts/start-speech.sh) or on a GPU server on your own network.
+# Meetings from sound: your microphone and what your speakers play go to the speech service.
+# The GPU server is tried first; this laptop's own service (scripts/start-speech.sh) when the
+# server does not answer, on its GPU, or on its CPU only while on mains power.
 # [speech]
+# server = "ws://gpu.lan:8790"
 # url = "ws://127.0.0.1:8790"
 # token_env = "SUFLER_SPEECH_TOKEN"
 # languages = ["en", "ru"]
@@ -76,11 +78,12 @@ class ProviderConfig:
 
 @dataclass(frozen=True)
 class SpeechConfig:
-    url: str
+    url: str  # this laptop's own speech service; empty when it has none
     token_env: str = ""
     languages: tuple[str, ...] = ("en", "ru")
     mic: str = "@DEFAULT_SOURCE@"
     others: str = "@DEFAULT_MONITOR@"
+    server: str = ""  # the GPU server's speech service
 
 
 STAGES = ("keeper", "details", "compact", "summary", "answer", "order")
@@ -196,20 +199,22 @@ def load(path: Path = CONFIG_PATH) -> Config:
     speech = None
     if "speech" in raw:
         sp = raw["speech"]
-        if "url" not in sp:
-            raise ConfigError(f"{path}: [speech] has no url")
-        # Private meetings use it too, so the sound must not leave your own network.
-        if not is_local_url(sp["url"], local_hosts):
-            raise ConfigError(
-                f"{path}: [speech] url {sp['url']} is not a loopback or private address and its "
-                "host is not in local_hosts"
-            )
+        if not sp.get("url") and not sp.get("server"):
+            raise ConfigError(f"{path}: [speech] has no url and no server")
+        for key in ("url", "server"):
+            # Private meetings use it too, so the sound must not leave your own network.
+            if sp.get(key) and not is_local_url(sp[key], local_hosts):
+                raise ConfigError(
+                    f"{path}: [speech] {key} {sp[key]} is not a loopback or private address and "
+                    "its host is not in local_hosts"
+                )
         speech = SpeechConfig(
-            sp["url"],
+            sp.get("url", ""),
             sp.get("token_env", ""),
             tuple(sp.get("languages", ("en", "ru"))),
             sp.get("mic", "@DEFAULT_SOURCE@"),
             sp.get("others", "@DEFAULT_MONITOR@"),
+            sp.get("server", ""),
         )
     me = raw.get("me", {})
     return Config(

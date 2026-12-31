@@ -9,7 +9,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
 
-from .events import Event
+from .events import Event, elapsed
 from .kb import KB, Doc, Scope, write_whole
 from .meeting import Meeting
 from .provider import Gate
@@ -57,8 +57,19 @@ def _line(meeting: Meeting, p: Event) -> str:
     return f"- {p['t'][:8]} **{_name(meeting, p)}**: {p['text']}"
 
 
+def in_time(meeting: Meeting) -> list[int]:
+    """Phrase ids in the order they were said: text of kept sound comes later than it was said."""
+    if not meeting.phrases:
+        return []
+    first = meeting.phrases[min(meeting.phrases)]["t"]
+    # Kept sound can be older than the first phrase: times within 12 hours either side sort.
+    return sorted(
+        meeting.phrases, key=lambda i: (elapsed(first, meeting.phrases[i]["t"]) + 43200) % 86400
+    )
+
+
 def transcript(meeting: Meeting) -> str:
-    lines = [_line(meeting, meeting.phrases[i]) for i in sorted(meeting.phrases)]
+    lines = [_line(meeting, meeting.phrases[i]) for i in in_time(meeting)]
     return "# Transcript\n\n" + "\n".join(lines) + "\n"
 
 
@@ -91,7 +102,7 @@ def meeting_file(meeting: Meeting) -> str:
 def _marked(meeting: Meeting, mark: str) -> list[str]:
     """Each marked phrase with its source: who said it, when, and its line in `transcript.md`."""
     ids = sorted({m["phrase"] for m in meeting.marks if m["mark"] == mark})
-    row = {i: n for n, i in enumerate(sorted(meeting.phrases), TRANSCRIPT_TOP + 1)}
+    row = {i: n for n, i in enumerate(in_time(meeting), TRANSCRIPT_TOP + 1)}
     return [
         f"{_line(meeting, meeting.phrases[i])} ([line {row[i]}](transcript.md#L{row[i]}))"
         for i in ids

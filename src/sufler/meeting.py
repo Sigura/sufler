@@ -605,22 +605,50 @@ class Meeting:
         is the label you gave it, else a suggestion from an earlier meeting, else Person N."""
         if self.paused or not text.strip():
             return
-        me = stream == "me"
-        if me:
-            name = "You"
-        elif voice in self.voices:
+        if stream != "me":
+            for alert in self.names.mentions(text, t):
+                self.emit("alert", t=alert.t, name=alert.name, text=alert.text)
+        await self.phrase(t, **self._speaker(stream, voice, suggest), lang=lang, text=text.strip())
+
+    def _speaker(self, stream: str, voice: str, suggest: str | None) -> dict[str, Any]:
+        if stream == "me":
+            return {"speaker": "me", "name": "You"}
+        if voice in self.voices:
             name = self.voices[voice]
         elif suggest:
             name = f"{suggest}?"
         else:
             name = f"Person {voice.lstrip('v')}"
-        if not me:
-            for alert in self.names.mentions(text, t):
-                self.emit("alert", t=alert.t, name=alert.name, text=alert.text)
-        fields = {"voice": voice, "suggest": suggest} if not me else {}
-        await self.phrase(
-            t, speaker="me" if me else "others", name=name, lang=lang, text=text.strip(), **fields
+        return {"speaker": "others", "name": name, "voice": voice, "suggest": suggest}
+
+    def kept(self, start: str, end: str, phrases: list[dict[str, Any]]) -> None:
+        """Text of sound that was kept while no speech service could take it: in a section of
+        its own, at the times it was said, with no name alert, as it comes late. The talk goes
+        on in the section that was open."""
+        phrases = [p for p in phrases if str(p.get("text", "")).strip()]
+        if not phrases or self.ended:
+            return
+        if not self.outline.current:
+            self._open(start, max(self.phrases, default=0) + 1, title="Opening")
+        back = self.outline.current
+        self._open(
+            start, max(self.phrases, default=0) + 1, title=f"Kept sound, {start[:5]}–{end[:5]}"
         )
+        for p in phrases:
+            speaker = self._speaker(str(p.get("stream")), str(p.get("voice", "")), p.get("suggest"))
+            first = max(self.phrases, default=0) + 1
+            self.emit(
+                "phrase",
+                t=p["t"],
+                id=first,
+                **speaker,
+                lang=p.get("lang", "en"),
+                text=p["text"].strip(),
+                kept=True,
+            )
+        if back:
+            after: dict[str, Any] = {"from": max(self.phrases) + 1}
+            self.emit("outline", op="back", id=back.id, **after)
 
     async def phrase(self, t: str, **fields: Any) -> None:
         if not self.outline.current:

@@ -21,6 +21,7 @@ from websockets.typing import Origin
 
 from sufler import config as config_module
 from sufler import meeting as meeting_module
+from sufler import sound as sound_module
 from sufler import writer
 from sufler.config import Config, ConfigError, Profile, ProviderConfig, SpeechConfig
 from sufler.events import read_log
@@ -29,6 +30,7 @@ from sufler.kb import index
 from sufler.meeting import Meeting
 from sufler.provider import Gate, ProviderError
 from sufler.replay import replay, score
+from sufler.sound import Machine
 
 
 def free_port() -> int:
@@ -59,12 +61,14 @@ class FakeSpeech:
             self.texts.append(msg)
             if msg["type"] == "end":
                 for text in self.last_words:
-                    await self.say("others", "v2", text, 30)
+                    await self.say("others", "v2", text, 30, ws)
                 await ws.send(json.dumps({"type": "ended"}))
 
-    async def say(self, stream: str, voice: str, text: str, start: float) -> None:
+    async def say(self, stream: str, voice: str, text: str, start: float, ws: Any = None) -> None:
         phrase = {"type": "phrase", "stream": stream, "voice": voice, "suggest": None}
-        await self.ws.send(json.dumps(phrase | {"text": text, "lang": "en", "start": start}))
+        await (ws or self.ws).send(
+            json.dumps(phrase | {"text": text, "lang": "en", "start": start})
+        )
 
 
 def recorder(device: str) -> list[str]:
@@ -75,14 +79,23 @@ def recorder(device: str) -> list[str]:
     return [sys.executable, "-c", code]
 
 
+GPU_ON_MAINS = Machine(gpu=True, mains=True)
+
+
 class Rig:
     """A hub on a free port with a page connected, and a fake speech service behind it."""
 
     def __init__(
-        self, tmp_path: Path, config: Config, script: Script, languages: tuple[str, ...] = ("en",)
+        self,
+        tmp_path: Path,
+        config: Config,
+        script: Script,
+        languages: tuple[str, ...] = ("en",),
+        server: str = "",
+        machine: Machine = GPU_ON_MAINS,
     ) -> None:
         self.tmp, self.config, self.script = tmp_path, config, script
-        self.languages = languages
+        self.languages, self.server, self.machine = languages, server, machine
         self.port = free_port()
         self.messages: list[dict[str, Any]] = []
         self.speech = FakeSpeech()
@@ -92,9 +105,13 @@ class Rig:
         self.speech_server: Server = await serve(self.speech.handle, "127.0.0.1", 0)
         speech_port = next(iter(self.speech_server.sockets)).getsockname()[1]
         url = f"ws://127.0.0.1:{speech_port}"
-        config = replace(self.config, speech=SpeechConfig(url, languages=self.languages))
-        self.hub = Hub(config, state=self.tmp / "state", chat=self.script)
+        speech = SpeechConfig(url, languages=self.languages, server=self.server)
+        self.hub = Hub(
+            replace(self.config, speech=speech), state=self.tmp / "state", chat=self.script
+        )
         self.hub.recorder = recorder
+        self.hub.machine = lambda: self.machine
+        self.hub.kept_root, self.hub.kept_key = self.tmp / "kept", self.tmp / "kept.key"
         ready = asyncio.Event()
         self.server = asyncio.create_task(self.hub.serve("127.0.0.1", self.port, ready))
         await ready.wait()
@@ -107,6 +124,9 @@ class Rig:
         await self.page.close()
         self.server.cancel()
         await asyncio.gather(self.server, self.reader, return_exceptions=True)
+        for task in self.hub.waiting:
+            task.cancel()
+        await asyncio.gather(*self.hub.waiting, return_exceptions=True)
         if self.hub.sound:
             await self.hub.sound.stop()
         if self.hub.last_sound:
@@ -421,6 +441,186 @@ def test_the_speech_service_must_be_on_your_network(tmp_path: Path) -> None:
         config_module.load(path)
     path.write_text('[speech]\nurl = "ws://10.0.0.5:8790"\n')
     assert config_module.load(path).speech == SpeechConfig("ws://10.0.0.5:8790")
+    path.write_text('[speech]\nserver = "ws://speech.example.com:8790"\n')
+    with pytest.raises(ConfigError, match=r"server .* not a loopback or private"):
+        config_module.load(path)
+    path.write_text('[speech]\nserver = "ws://10.0.0.7:8790"\n')
+    assert config_module.load(path).speech == SpeechConfig("", server="ws://10.0.0.7:8790")
+
+
+def test_speech_runs_on_the_best_option_the_laptop_has() -> None:
+    both = SpeechConfig("ws://127.0.0.1:8790", server="ws://10.0.0.7:8790")
+    laptop = ("ws://127.0.0.1:8790",)
+    cases = {
+        Machine(gpu=True, mains=False): [("server GPU", both.server), ("laptop GPU", *laptop)],
+        Machine(gpu=False, mains=True): [("server GPU", both.server), ("laptop CPU", *laptop)],
+        Machine(gpu=False, mains=False): [("server GPU", both.server)],
+    }
+    for machine, expected in cases.items():
+        assert sound_module.options(both, machine) == expected
+    assert sound_module.options(replace(both, server=""), Machine(gpu=False, mains=False)) == []
+
+
+async def started_speech(port: int) -> tuple[FakeSpeech, Server]:
+    fake = FakeSpeech()
+    return fake, await serve(fake.handle, "127.0.0.1", port)
+
+
+async def test_a_call_moves_to_the_server_when_it_comes_and_keeps_both_voices_apart(
+    tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sound_module, "CHECK_S", 0.1)
+    port = free_port()
+    async with Rig(tmp_path, config, script, server=f"ws://127.0.0.1:{port}") as rig:
+        await rig.start(title="Sync")
+        assert rig.last_state()["speech"] == "laptop GPU"
+        assert not rig.last_state()["sound_trouble"]  # the server not answering is no trouble
+        await rig.say("The laptop hears Anna.", voice="v1")
+        server, listening = await started_speech(port)
+        try:
+            await asyncio.wait_for(server.connected.wait(), 2)
+            await asyncio.sleep(0.1)
+            assert rig.last_state()["speech"] == "server GPU"
+            assert {"type": "end"} in rig.speech.texts  # the laptop sent its last phrases
+            await server.say("others", "v1", "The server hears Boris.", 1)
+            await asyncio.sleep(0.05)
+            await rig.send(rig.page, type="label_voice", voice="v1/2", name="Boris")
+            await rig.send(rig.page, type="action", name="stop")
+            done = await rig.wait("done")
+        finally:
+            listening.close()
+            await listening.wait_closed()
+    transcript = (Path(done["folder"]) / "transcript.md").read_text()
+    assert "**Person 1**: The laptop hears Anna." in transcript
+    assert "**Boris**: The server hears Boris." in transcript
+    assert {"type": "label", "voice": "v1", "name": "Boris"} in server.texts
+
+
+async def test_on_battery_with_no_gpu_the_laptop_does_no_speech_work(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    battery = Machine(gpu=False, mains=False)
+    async with Rig(tmp_path, config, script, machine=battery) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        await asyncio.sleep(0.1)
+        assert rig.last_state()["speech"] == "keep"
+        await rig.send(rig.page, type="action", name="private")
+        await asyncio.sleep(sound_module.RETRY_S + 0.2)
+        assert rig.last_state()["speech"] == "off"  # a Private call keeps nothing
+        assert rig.speech.ws is None
+        assert not await kept_spans(rig)  # the sound kept before it went too
+
+
+async def test_unplugged_on_the_laptop_cpu_the_call_stops_speech_work(
+    tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sound_module, "CHECK_S", 0.1)
+    async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=True)) as rig:
+        await rig.start(title="Sync")
+        assert rig.last_state()["speech"] == "laptop CPU"
+        rig.machine = Machine(gpu=False, mains=False)
+        await asyncio.sleep(0.3)
+        assert rig.last_state()["speech"] == "keep"
+        assert {"type": "end"} in rig.speech.texts
+        assert rig.hub.meeting and not rig.hub.meeting.ended  # the call goes on
+
+
+def test_kept_sound_is_encrypted_and_a_cut_last_record_is_skipped(tmp_path: Path) -> None:
+    kept = sound_module.Kept(tmp_path / "kept" / "call", tmp_path / "kept.key", "events.jsonl")
+    kept.write(0, b"\x01\x02" * 1600)
+    kept.write(1, b"\x03\x04" * 1600)
+    assert kept.spans() == []  # a span still written is not sent
+    kept.close_span()
+    [span] = kept.spans()
+    assert b"\x01\x02\x01\x02" not in span.read_bytes()
+    assert span.stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "kept.key").stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "kept").stat().st_mode & 0o777 == 0o700
+    assert list(kept.read(span)) == [b"\x00" + b"\x01\x02" * 1600, b"\x01" + b"\x03\x04" * 1600]
+    span.write_bytes(span.read_bytes()[:-10])  # the hub died in the middle of a write
+    assert list(kept.read(span)) == [b"\x00" + b"\x01\x02" * 1600]
+    kept.forget()
+    assert not (tmp_path / "kept" / "call").exists()
+
+
+async def kept_spans(rig: Rig) -> list[Path]:
+    await asyncio.sleep(0.3)  # the recorder gives one second of each stream at once
+    return list((rig.tmp / "kept").glob("*/*.kept"))
+
+
+async def test_sound_kept_on_battery_gets_its_text_when_mains_power_comes(
+    tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sound_module, "RETRY_S", 0.1)
+    async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=False)) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        assert rig.last_state()["speech"] == "keep"
+        assert len(await kept_spans(rig)) == 1
+        rig.speech.last_words = ["The budget is approved."]
+        rig.machine = Machine(gpu=False, mains=True)
+        await asyncio.wait_for(rig.speech.connected.wait(), 2)
+        for _ in range(40):
+            if not await kept_spans(rig):
+                break
+        assert not await kept_spans(rig)
+        assert rig.speech.bytes == {0: 32000, 1: 32000}  # the kept second of both streams
+        rig.speech.last_words = []
+        assert rig.hub.meeting
+        kept = [p for p in rig.hub.meeting.phrases.values() if p.get("kept")]
+        assert [p["text"] for p in kept] == ["The budget is approved."]
+        assert rig.hub.meeting.outline.view()[-1]["title"].startswith("Kept sound, ")
+        assert rig.hub.meeting.outline.view()[-1]["open"] is False  # the talk goes on before it
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+    transcript = (Path(done["folder"]) / "transcript.md").read_text()
+    assert "The budget is approved." in transcript
+    assert not (tmp_path / "kept").exists() or not list((tmp_path / "kept").iterdir())
+
+
+async def test_a_call_stopped_with_kept_sound_writes_its_files_once_the_text_is_there(
+    tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sound_module, "CHECK_S", 0.1)
+    async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=False)) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        assert len(await kept_spans(rig)) == 1
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+        assert done["waiting"] and rig.last_state()["waiting"] == 1
+        assert rig.hub.meeting is None  # another call can start
+        folder = next((config.kb / "meetings").glob("*/*/*"))
+        assert not (folder / "summary.md").exists()
+        rig.speech.last_words = ["Kept until the end."]
+        rig.machine = Machine(gpu=False, mains=True)
+        for _ in range(60):
+            if (folder / "summary.md").exists() and not rig.hub.waiting:
+                break
+            await asyncio.sleep(0.05)
+        assert "Kept until the end." in (folder / "transcript.md").read_text()
+        assert rig.last_state()["waiting"] == 0
+        assert not list((tmp_path / "kept").iterdir())
+
+
+async def test_a_hub_restarted_while_a_call_waits_for_its_kept_sound_goes_on_waiting(
+    tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sound_module, "CHECK_S", 0.1)
+    async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=False)) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        assert len(await kept_spans(rig)) == 1
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+    folder = next((config.kb / "meetings").glob("*/*/*"))
+    assert not (folder / "summary.md").exists()
+    restarted = Rig(tmp_path, config, script)
+    restarted.speech.last_words = ["Said before the restart."]
+    async with restarted as rig:
+        for _ in range(60):
+            if (folder / "summary.md").exists() and not rig.hub.waiting:
+                break
+            await asyncio.sleep(0.05)
+        assert "Said before the restart." in (folder / "transcript.md").read_text()
+        assert not rig.hub.meeting  # it does not start listening again
 
 
 def stored(kb: Path, name: str, title: str, decisions: list[str], tasks: list[str]) -> None:
