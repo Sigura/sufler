@@ -185,7 +185,16 @@ def _index(args: argparse.Namespace, config: config_module.Config) -> int:
     return 0
 
 
+def _stored(config: config_module.Config) -> list[str]:
+    """The profiles that store calls: the scopes a file of the knowledge base can name."""
+    return [p for p in config.profiles if config.profiles[p].store]
+
+
 def _search(args: argparse.Namespace, config: config_module.Config) -> int:
+    scopes = [*_stored(config), kb.index.UNSCOPED]
+    if args.scope and args.scope not in scopes:
+        print(f"--scope is one of {', '.join(scopes)}", file=sys.stderr)
+        return 1
     found = kb.KB(config.kb, kb.Scope(args.scope, args.pack))
     if not found.indexed:
         print("No index yet: run `sufler index` first.", file=sys.stderr)
@@ -276,7 +285,7 @@ def _review(rows: list[folder.Row], scope: str, pack: str, scopes: list[str]) ->
 
 
 def _add(args: argparse.Namespace, config: config_module.Config) -> int:
-    scopes = [p for p in config.profiles if config.profiles[p].store]
+    scopes = _stored(config)
     if args.scope and args.scope not in scopes:
         print(f"--scope is one of {', '.join(scopes)}", file=sys.stderr)
         return 1
@@ -401,7 +410,11 @@ def main() -> int:
 
     se = commands.add_parser("search", help="search the knowledge base; results give file and line")
     se.add_argument("text")
-    se.add_argument("--scope", default="", help="company or personal; files of others are left out")
+    se.add_argument(
+        "--scope",
+        default="",
+        help="a profile that stores calls, or private; files of others are left out",
+    )
     se.add_argument("--pack", default="", help="leave out the notes of other packs")
     se.add_argument("--limit", type=int, default=10)
     se.set_defaults(func=_search)

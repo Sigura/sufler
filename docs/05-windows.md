@@ -85,7 +85,7 @@ Looking at another screen shows on camera. The compact layout is a narrow strip 
 
 ## Dismiss
 
-A dismiss is a negative signal. It counts fully on the tile and, with less weight, on its siblings: tiles with shared key words, a close meaning or the same source document. A key word on more than 3 tiles of the desk, dismissed ones included, names no subject (a tag such as `python` on most notes), so it makes no siblings. Without that rule, two dismisses on a desk where 8 of 12 tiles carry `python` muted 6 of the 10 tiles left.
+A dismiss is a negative signal. It counts fully on the tile and, with less weight, on its siblings: tiles with shared key words, a close meaning or the same source document. A key word on more than 3 tiles of the desk (`broad_key` in `settings.json`), dismissed ones included, names no subject (a tag such as `python` on most notes), so it makes no siblings. Without that rule, two dismisses on a desk where 8 of 12 tiles carry `python` muted 6 of the 10 tiles left.
 
 | Rule | Detail |
 |---|---|

@@ -148,6 +148,9 @@ class Settings:
     # In a call the store is searched on a question to you, on a change of topic, and otherwise
     # at most once in this many seconds of talk.
     search_every_s: float = 15.0
+    # A key word on more tiles than this names no subject (a broad tag such as "python"), so it
+    # makes no siblings.
+    broad_key: int = 3
 
 
 @dataclass(frozen=True)
