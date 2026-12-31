@@ -39,7 +39,8 @@ A tile has one of four sizes. The size says how close the subject is to the talk
 | New tile | a tile that appeared or changed size less than 0.3 seconds ago ignores a click |
 | While you speak | tiles do not change, except the tile for a question asked before you began to speak |
 | Pin | a pinned tile keeps its size for the whole call: it neither grows, fades nor gives way to the limit, though it still counts in it; `Pin` on the tile, or P with the pointer over it, pins it and again lets it go |
-| Dismiss | Delete with the pointer over a tile, or × on it, removes a tile; it counts as not useful, and the subject does not come back in this call. Every tile shows its × at all times |
+| Dismiss | Delete with the pointer over a tile, or × on it, removes a tile; it counts as not useful, and the subject does not come back in this call. Every tile shows its × at all times. The rules are under Dismiss below |
+| Near duplicates | two tiles that say nearly the same thing merge into one |
 | Scope | Company and Personal tiles never mix |
 | Same look | tiles look and behave the same in the meeting and interview layouts; only what fills them differs |
 
@@ -82,6 +83,21 @@ A meeting has no coding view. On the phone the areas become tabs: outline, tiles
 
 Looking at another screen shows on camera. The compact layout is a narrow strip that you put under the camera, so your eyes stay near it. It shows the listening state and, for the largest tile, the title, the first line and the facts. The `Compact` action switches between the strip and the full window.
 
+## Dismiss
+
+A dismiss is a negative signal. It counts fully on the tile and, with less weight, on its siblings: tiles with shared key words, a close meaning or the same source document.
+
+| Rule | Detail |
+|---|---|
+| First dismiss | the tile is removed and does not come back in this call; each sibling needs one more signal than usual to grow |
+| Second dismiss in a group | the group is muted for the rest of the call |
+| Muted group | its tiles shrink to plain words; a click on a word brings its tile back |
+| A question to you | one that names a muted subject brings that tile back |
+| Pin or gather | pinning or gathering a sibling clears its penalty |
+| This call only | across calls a dismiss is logged, not applied |
+| Undo | one undo for the last dismiss |
+| Tuned later | the penalty and the count of 2 are named constants, tuned after real use |
+
 ## Gather and divide
 
 You can direct the forecast. A click tells Sufler which subject matters now, and it brings everything related to it together.
@@ -96,6 +112,7 @@ You can direct the forecast. A click tells Sufler which subject matters now, and
 
 | Rule | Detail |
 |---|---|
+| Order of the related tiles | a stronger model orders them; a click can wait about 300 ms for it, tile sizes never wait |
 | Strong signal | your click counts as a strong signal for the subject and for those related to it, so the next forecast starts from them |
 | Details | a sub agent writes level 2 for the gathered tile, and it grows in place |
 | Analysis goes on | the outline, the subtitles, other tiles and the coding tabs keep updating while tiles are gathered |

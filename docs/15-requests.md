@@ -1,6 +1,6 @@
 # Requests
 
-Every enhancement and decision asked for from 2026-12-30 to 2026-12-31, grouped by subject. Each group says what is not built yet. When a request and another page or the code disagree, the request wins.
+Every enhancement and decision asked for from 2026-12-30 to 2026-12-31, grouped by subject, including the decisions taken after the docs push on 2026-12-31. Each group says what is not built yet. When a request and another page or the code disagree, the request wins.
 
 The page [schemes.html](schemes.html) draws how the data, the context for the models, the window and the names must work. Open it in a browser.
 
@@ -18,6 +18,8 @@ Three decisions of 2026-12-31, in docs/03-sections.md and docs/05-windows.md; re
 
 Add or extend scenario tests for each.
 
+State on 2026-12-31: built (pull request #8, merged).
+
 ### 2. Make the architecture ready for answers (no answer card yet)
 
 Answers to questions are not built and will not be built in this task. Prepare three things they need, so nothing has to be reworked later. Read docs/04-answers.md and src/sufler/provider.py first.
@@ -28,6 +30,8 @@ Answers to questions are not built and will not be built in this task. Prepare t
 
 Measure and log the time to first words for details.
 
+State on 2026-12-31: built (pull request #9, merged).
+
 ### 3. Sources of decisions, and people files
 
 Two decisions of 2026-12-31, in docs/08-store.md; read it first.
@@ -37,7 +41,7 @@ Two decisions of 2026-12-31, in docs/08-store.md; read it first.
 
 Voice prints stay with the speech service and never enter the knowledge base. Add scenario tests.
 
-State on 2026-12-31: built on the branch claude/decision-sources. The format of the source and of the person file is in docs/08-store.md.
+State on 2026-12-31: built in pull request #10, not merged yet. The format of the source and of the person file is in docs/08-store.md.
 
 ### 4. The knowledge base as its own module
 
@@ -63,7 +67,36 @@ Steps, each with tests:
 
 Rules: no new dependency without your yes; the proposal step of `sufler add` never calls an outside provider; existing scenario tests keep passing. If the change is too large for one pull request, stop after step 3, open it, and say what is left.
 
-State on 2026-12-31: steps 1, 2, 3, 5 and 6 are built in src/sufler/index.py (pull requests #5 and #6, not merged yet). The stemmer was chosen over lemmas, and numpy is approved. Left: step 4, the module boundary (search, add and read as the only entry points; writer.brief() still reads `notes/` itself), whole-file writes for two writers, and checking that the keeper's prompt does not grow with the notes.
+State on 2026-12-31: steps 1, 2, 3, 5 and 6 are built in src/sufler/index.py (pull requests #5 and #6, merged). The stemmer was chosen over lemmas, and numpy is approved. Left: step 4, the module boundary (search, add and read as the only entry points; writer.brief() still reads `notes/` itself), whole-file writes for two writers, and checking that the keeper's prompt does not grow with the notes.
+
+### 5. The search query and the lookup log
+
+Two decisions of 2026-12-31, in docs/08-store.md (A query with context, Lookup log); read it first.
+
+1. The search text is the last two or three phrases with the titles of the root section and the open section in front. For a question the keeper marked, it is the question's title. Never one raw phrase.
+2. Every lookup is logged from the start, in the event log of the meeting: the query, the results with file and line, and later what you clicked, pinned or dismissed of the tiles it made.
+
+Add scenario tests. `store-50` keeps passing.
+
+### 6. Tiles: dismiss spreads, near duplicates merge, related tiles ordered
+
+Decisions of 2026-12-31, in docs/05-windows.md (Dismiss, Near duplicates, Gather and divide) and docs/06-packs.md; read them first.
+
+1. A dismiss spreads to siblings with less weight: shared key words, close meaning or the same source document. Build every row of the Dismiss table, with the penalty and the count of 2 as named constants.
+2. Two tiles that say nearly the same thing merge into one. Propose the closeness as a named constant.
+3. A gather orders the related tiles by a stronger model, waiting at most about 300 ms; tile sizes never wait for it.
+
+Add scenario tests for each.
+
+### 7. A series is the calls that share a tag
+
+A decision of 2026-12-31, in docs/13-preparation.md; read it first.
+
+1. A tag typed in the title (`Second round #acme`) goes into `tags` of `meeting.md`; you can edit it there later.
+2. The brief finds the series by your tags. With no tag, the words of the title act as tags. `tags_auto` never defines a series.
+3. No company field and no person form.
+
+Add scenario tests, including a second round that finds the first.
 
 ## 1. Capture: sound only
 
@@ -91,8 +124,12 @@ State on 2026-12-31: steps 1, 2, 3, 5 and 6 are built in src/sufler/index.py (pu
 - Words sit beside the tiles instead of a separate word cloud. They help pick the right section by how they relate to the meeting or section subject, not by how often they are said.
 - Tile sizes: word, sticker, card, large. At most 2 large tiles and 5 cards (the oldest shrinks). A tile fades one size after 120 s; a gathered or pinned tile does not fade.
 - Pin, dismiss, and a counter for new tiles. Pointer over the tiles freezes changes driven by the talk.
-- Every tile shows its × at all times, not only under the pointer. Not built yet: the × shows on hover.
+- Every tile shows its × at all times, not only under the pointer.
 - Dismiss is a signal: a dismissed subject counts as not useful and does not come back in that call.
+- Dismiss is a negative signal that spreads to siblings with less weight. Siblings are tiles with shared key words, close meaning or the same source document. A second dismiss in a group mutes it for the call; a muted group shrinks to words, and a click on a word or a question to you that names the subject brings a tile back. Pinning or gathering a sibling clears its penalty. The penalty lasts for the call only; across calls a dismiss is logged, not applied. One undo for the last dismiss. The penalty and the count of 2 are named constants (docs/05-windows.md, Dismiss).
+- Two tiles that say nearly the same thing merge into one.
+- When you gather a tile, a stronger model orders its related tiles. A click can wait about 300 ms; tile sizing cannot.
+- Not built yet: the spread of a dismiss, muted groups, undo of a dismiss, merging near duplicates, and the order by a stronger model (Next, task 6).
 - A section change is never confirmed. `Undo section` takes a wrong one back with one key.
 - Tiles from the talk: the outline keeper builds tiles from the talk and groups it.
 - Layout A, history: earlier top-level sections move to a left column with short lines, while only the detailed subsections of the open section stay in the center. The left column is hidden until the first section closes.
@@ -106,19 +143,20 @@ State on 2026-12-31: steps 1, 2, 3, 5 and 6 are built in src/sufler/index.py (pu
 - Match by meaning too, not only exact key words (embedding signal). A key word plus a close embedding gives a card; a close embedding alone gives a sticker. The 0.6 threshold is a first value to tune on subjects-30.
 - The last question of the open section stays large until the next question, or until the section closes; then it shrinks to a card (pack-09).
 - No main agent keeps the call in a growing memory. The outline is the memory: every model call reads the root sections and the open section from it.
-- Not built yet: the open section and its root theme go in front of the phrase before it is embedded, and tiles tied to the open section get a signal multiplier.
 
 ## 5. Level-2 details
 
 - A gathered tile grows an explanation, an example and sources, written by a sub agent from my notes and what was said (win-02, win-03). One call per tile.
-- Open: stream the details, add a diagram, measure the 2 s target.
+- Open: add a diagram, and check the 2 s target in real calls (the details stream, and the time to first words is logged).
 
 ## 6. Interviews and presets
 
 - Interview types are packs. Data Scientist is the default; the type is picked at the start (win-07, win-14).
 - Changing the type during the call swaps the note tiles to the new pack.
 - The last preset (meeting or interview, profile, type) is remembered per title. You type or pick a title, press Listen to sound, and Sufler offers that title's preset; it listens once you confirm (win-11). A private call leaves no trace.
-- A series is the meetings with the same title. The people in the brief are those labelled in earlier meetings of the series.
+- A series is the calls that share one of your own tags, not the calls with the same title. A tag is typed inside the title (`Second round #acme`) or edited later in `meeting.md`. With no tag, the words of the title act as tags. `tags_auto` never defines a series; it only helps search. No entity forms: no company field, no person form.
+- The people in the brief are those labelled in earlier meetings of the series.
+- Not built yet: series by tags; today a series is the meetings with the same title and profile (Next, task 7).
 - Not built yet: the Interview profile.
 
 ## 7. Coding section
@@ -149,12 +187,18 @@ State on 2026-12-31: steps 1, 2, 3, 5 and 6 are built in src/sufler/index.py (pu
 - The folder lives on both machines and is kept in sync. The server is also the backup. Each machine builds its own index from the files.
 - The server does the GPU work, speech and embeddings, when the laptop is busy or on battery.
 - It must hold 10,000 Markdown files. Search is by words and by meaning together.
-- The index, the split between the desk and the store, and `store-50` are built (pull requests #5 and #6). Not built yet: `sufler add`, the module boundary for a tool server, and the rest of the rules on the Knowledge base page (Next, task 4).
+- Russian word forms: a stemmer, not lemmas, and no new dependency. Aliases cover the words it gets wrong.
+- The search text is never one raw phrase: the last two or three phrases with the root section and open section titles in front, or the keeper's question title.
+- Every lookup is logged from the start: the query, the results, and what you clicked, pinned or dismissed.
+- Fine-tuned embeddings come later, decided after a few weeks of real use and trained from the lookup log.
+- Test sets only for critical parts: about 20 questions that must find the right note (`store-50`), and questions to you that must be marked as such. The rest is judged in real calls.
+- Index, search and import live in one module with three operations: search, add and read. The hub calls it and holds no knowledge base logic. The command line uses it now; the personal assistant gets a tool server on the same module later. Scope is enforced inside the module, whichever side asks.
+- The index, the split between the desk and the store, the stemmer and `store-50` are built (pull requests #5 and #6). One phrase with the two titles in front is built (pull request #8). Not built yet: `sufler add`, the module boundary for a tool server, and the rest of the rules on the Knowledge base page (Next, task 4); the query of two or three phrases and the lookup log (Next, task 5).
 
 ## 10. Answers
 
 - Answers without a click are skipped for now. The architecture is prepared for them.
-- Not built yet, as preparation: replies that stream, a model chosen per stage, and a writer call that can be cancelled.
+- Built as preparation (pull request #9): replies that stream, a model chosen per stage, and a writer call that can be cancelled.
 
 ## Still open
 
@@ -165,5 +209,4 @@ State on 2026-12-31: steps 1, 2, 3, 5 and 6 are built in src/sufler/index.py (pu
 - Review TinyASR.
 - 5 real calls for milestone 1.
 - The coding view.
-- Is the title of an interview the company name, so a second round finds the first?
 - Which tool keeps the folder in sync between the laptop and the server.

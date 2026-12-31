@@ -46,7 +46,7 @@ It opens when you pick the preset, before you confirm the start, as the tiles de
 | Agenda | the sections that will be opened | `agenda.md` |
 | Cues | the 5 questions you answered worst in rehearsal, with cue and facts | `questions.md` and the score |
 
-A series is the meetings with the same title, typed or picked at the start. A first interview has no "last time", so its brief starts with the agenda and the cues. Company and personal scopes never mix in a brief.
+A series is the calls that share one of your own tags, not the calls with the same title. You type a tag inside the title (`Second round #acme`) or edit `tags` in `meeting.md` later. With no tag, the words of the title act as tags. `tags_auto` never defines a series; it only helps search. There are no entity forms: no company field and no person form. Not built yet: today a series is the meetings with the same title and profile. A first interview has no "last time", so its brief starts with the agenda and the cues. Company and personal scopes never mix in a brief.
 
 ## After the call
 
