@@ -2170,3 +2170,34 @@ def test_each_role_is_one_command(
     no_own = replace(config, speech=SpeechConfig("", server="ws://10.0.0.7:8790"))
     assert cli._serve(argparse.Namespace(role="laptop"), no_own) == 0
     assert started == [["hub"]]
+
+
+def test_the_laptop_starts_its_speech_service_again_when_it_stopped(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[str] = []
+
+    class Crashed:
+        def __init__(self, argv: list[str], env: dict[str, str]) -> None:
+            started.append("speech")
+
+        def poll(self) -> int:
+            return 1
+
+        def terminate(self) -> None:
+            pass
+
+        def wait(self) -> None:
+            pass
+
+    plugged = config_module.Machine(gpu=False, mains=True)
+    monkeypatch.setattr(config_module, "this_machine", lambda: plugged)
+    monkeypatch.setattr(cli.subprocess, "Popen", Crashed)
+    monkeypatch.setattr(cli, "_run", lambda args, config: time.sleep(0.3) or 0)
+    laptop = replace(
+        config,
+        speech=SpeechConfig("ws://127.0.0.1:8790"),
+        settings=replace(config.settings, power_check_s=0.05),
+    )
+    assert cli._serve(argparse.Namespace(role="laptop"), laptop) == 0
+    assert len(started) >= 3

@@ -68,6 +68,9 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
         # On battery with no GPU the laptop's CPU does no speech work: the service runs only
         # while it may.
         allowed = not config_module.on_battery_cpu(url, config_module.machine_for(config))
+        if child and (code := child[0].poll()) is not None:
+            child.pop()
+            print(f"The speech service stopped (exit code {code}).", file=sys.stderr)
         if allowed and not child:
             child.append(subprocess.Popen([str(SPEECH_SCRIPT)], env=env))
         elif not allowed and child:
