@@ -78,10 +78,14 @@ function send(message: object): void {
 function warning(m: Message): string {
   const parts: string[] = [];
   const why = String(m.sound_trouble || (m.cpu_ask === true ? "No server answers." : "No server answers, and the laptop does no speech work."));
-  if (m.speech === "keep") parts.push(`${why} The sound is kept, encrypted, and transcribed when a speech service is back.`);
+  if (m.speech === "keep" && m.kept_full === true) parts.push(`${why} Kept sound reached its limit of ${String(m.kept_max_mb)} MB: what is said now is not kept.`);
+  else if (m.speech === "keep") parts.push(`${why} The sound is kept, encrypted, and transcribed when a speech service is back.`);
   else if (m.speech === "off") parts.push(`${why} Private call: what is said now is not transcribed or kept.`);
   else if (m.sound_trouble) parts.push(String(m.sound_trouble));
   if (m.cpu_ask === true) parts.push("The laptop's CPU can transcribe with the small model, which transcribes worse.");
+  const keptMb = Number(m.kept_mb ?? 0);
+  if (keptMb > 0) parts.push(`${keptMb} MB of kept sound waits for its text.`);
+  if (m.kept_notice) parts.push(String(m.kept_notice));
   const waiting = Number(m.waiting ?? 0);
   if (waiting) parts.push(`${waiting} ended call${waiting > 1 ? "s wait" : " waits"} for a speech service: the files are written once the kept sound has its text.`);
   if (m.no_speech === true) {
@@ -91,7 +95,13 @@ function warning(m: Message): string {
   return parts.join(" ");
 }
 
+// Kept sound that was waiting and is now gone: its text is written and the sound deleted.
+let keptBefore = 0;
+
 function showState(m: Message): void {
+  const keptNow = Number(m.kept_mb ?? 0);
+  if (keptBefore > 0 && keptNow === 0) showAlert({ type: "alert", name: "Kept sound", text: "transcribed and deleted" });
+  keptBefore = keptNow;
   const listening = m.listening === true;
   const paused = m.paused === true;
   inMeeting = listening || paused;

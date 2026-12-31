@@ -52,7 +52,7 @@ Where a picture is read faster than words, the card shows one: a table, a diagra
 | Presets | Meeting + language + profile, Interview + language + type; default profile Company, default type `Data Scientist` |
 | Meeting apps | any: browser or desktop client |
 | Text source | text of the meeting comes from sound only; an optional extension reads the coding task page and nothing else |
-| Storage | text is kept until you ask to archive it; sound is not kept |
+| Storage | text is kept until you ask to archive it; sound only while no speech service can take it, encrypted, and deleted as soon as its text is written; never for a Private call |
 | Memory | Markdown files are the source of truth; a rebuildable index beside them; OpenViking only if the index proves too weak |
 | Code | Python hub and speech service, TypeScript page |
 | Desktop | X11 now, Wayland behind the same interface later |

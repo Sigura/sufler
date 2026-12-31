@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
@@ -60,11 +61,15 @@ class Kept:
     of time, each chunk an AES-GCM record. `owner` names the meeting's log, so a hub that
     restarts finds the meeting that waits for this text."""
 
-    def __init__(self, folder: Path, key: Path, owner: str) -> None:
+    def __init__(self, folder: Path, key: Path, owner: str, max_bytes: int = 0) -> None:
         self.folder, self.key, self.owner = folder, key, owner
         self._aead: AESGCM | None = None
         self.path: Path | None = None
         self.file: Any = None
+        # The kept sound of all calls may not grow past `max_bytes`; 0 means no limit.
+        self.max_bytes = max_bytes
+        self.full = False
+        self._used: int | None = None  # bytes kept, counted again after a span is deleted
 
     @property
     def aead(self) -> AESGCM:
@@ -72,7 +77,18 @@ class Kept:
             self._aead = AESGCM(load_key(self.key))
         return self._aead
 
-    def write(self, stream: int, data: bytes) -> None:
+    def used(self) -> int:
+        """Bytes of kept sound on disk, of every call."""
+        return sum(p.stat().st_size for p in self.folder.parent.glob("*/*.kept"))
+
+    def write(self, stream: int, data: bytes) -> bool:
+        """False, and nothing written, once the limit is reached."""
+        if self.max_bytes:
+            if self._used is None:
+                self._used = self.used()
+            self.full = self._used + len(data) > self.max_bytes
+            if self.full:
+                return False
         if not self.file:
             self.folder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             self.folder.mkdir(mode=0o700, exist_ok=True)
@@ -84,6 +100,14 @@ class Kept:
         sealed = self.aead.encrypt(nonce, bytes([stream]) + data, self.path.name.encode())
         self.file.write(len(sealed).to_bytes(4, "big") + nonce + sealed)
         self.file.flush()
+        if self._used is not None:
+            self._used += 16 + len(sealed)
+        return True
+
+    def drop(self, path: Path) -> None:
+        """A span whose text is written, or that can never have one."""
+        path.unlink()
+        self._used = None
 
     def close_span(self) -> None:
         if self.file:
@@ -155,8 +179,10 @@ class Sound:
         check_s: float = Settings.speech_check_s,
         on_ask: Callable[[bool], None] = lambda ask: None,
         always_hq: bool = False,
+        on_lost: Callable[[datetime, str], None] = lambda start, why: None,
+        on_full: Callable[[bool], None] = lambda full: None,
     ) -> None:
-        self.check_s, self.on_ask = check_s, on_ask
+        self.check_s, self.on_ask, self.on_lost, self.on_full = check_s, on_ask, on_lost, on_full
         self.cpu_ok = self.cpu_ask = False
         self.cpu_declined = always_hq
         self.wake = asyncio.Event()
@@ -317,7 +343,9 @@ class Sound:
 
     async def _send_kept(self, url: str) -> bool:
         """Sends each kept span to the service at `url` in a session of its own and hands its
-        text to `on_kept`; a span is deleted once its text is there. True when none is left."""
+        text to `on_kept`; a span is deleted once its text is there. A span that cannot be
+        decrypted (the key was replaced) can never have text: it is deleted and passed to
+        `on_lost`. True when none is left."""
         assert self.kept
         for path in self.kept.spans():
             opened = await self._open([(KEEP, url)], quiet=True)
@@ -341,10 +369,14 @@ class Sound:
                     return False
             except (OSError, ConnectionClosed):
                 return False
+            except InvalidTag:
+                self.on_lost(start, "it could not be decrypted with the current key")
+                self.kept.drop(path)
+                continue
             finally:
                 await ws.close()
             self.on_kept(start, phrases)
-            path.unlink()
+            self.kept.drop(path)
         return True
 
     def has_kept(self) -> bool:
@@ -394,7 +426,10 @@ class Sound:
                 with contextlib.suppress(ConnectionClosed):  # the session loop reconnects
                     await ws.send(head + data)
             elif self.kept and self.option == KEEP and not self.private() and not self.stopping:
+                was = self.kept.full
                 self.kept.write(stream, data)
+                if self.kept.full != was:
+                    self.on_full(self.kept.full)
 
     async def label(self, voice: str, name: str) -> None:
         """Only the service that still holds the voice's group can keep its label."""

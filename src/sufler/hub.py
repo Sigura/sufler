@@ -13,7 +13,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from http import HTTPStatus
 from importlib import resources
 from pathlib import Path
@@ -30,7 +30,7 @@ from .events import Event, EventLog, clock, read_log
 from .kb import write_whole
 from .meeting import Meeting
 from .provider import Chat, Embed, Gate, chat_once, embed_once
-from .sound import Kept, Sound, parec
+from .sound import Kept, Sound, parec, started
 
 TICK_S = 0.5
 STATIC = {"/": ("index.html", "text/html"), "/page.js": ("page.js", "text/javascript")}
@@ -83,6 +83,7 @@ class Hub:
         self.kept_key = CONFIG_PATH.parent / "kept.key"
         # Stopped calls that wait for the text of their kept sound before their files are written.
         self.waiting: set[asyncio.Task[None]] = set()
+        self.kept_notice = ""  # kept sound deleted at start for its age, said until a call starts
         # The meeting that just ended, its files as written and its speech session: voices are
         # labelled in the view after the meeting.
         self.last: Meeting | None = None
@@ -137,6 +138,7 @@ class Hub:
         untitled = not title.strip()
         title = title.strip() or "Call"
         kind, pack = self._preset(kind, pack, title)
+        self.kept_notice = ""
         now = datetime.now()
         if self.config.profile(profile).store:
             name = f"{now:%Y-%m-%d-%H%M}-{writer.slug(title)}"
@@ -218,13 +220,34 @@ class Hub:
             self.config.settings.speech_check_s,
             ask,
             self.config.settings.always_hq,
+            functools.partial(self._kept_lost, meeting),
+            lambda full: self._announce(),
         )
         self.sound.start()
 
     def _kept(self, meeting: Meeting) -> Kept:
         path = str(meeting.log.path)
         folder = self.kept_root / hashlib.sha256(path.encode()).hexdigest()[:16]
-        return Kept(folder, self.kept_key, path)
+        return Kept(
+            folder, self.kept_key, path, int(self.config.settings.kept_max_mb * 1024 * 1024)
+        )
+
+    def _drop_old(self, meeting: Meeting, folder: Path) -> None:
+        """Kept sound older than `kept_max_days` is deleted: no speech service took it in time."""
+        days = self.config.settings.kept_max_days
+        cutoff = datetime.now() - timedelta(days=days)
+        old = [p for p in folder.glob("*.kept") if started(p) < cutoff]
+        for path in old:
+            self._kept_lost(meeting, started(path), f"it was older than {days:g} days")
+            path.unlink()
+        if old:
+            self.kept_notice = (
+                f"Kept sound older than {days:g} days was deleted: no speech service took it. "
+                f"{meeting.header.get('title', 'A call')} lost {len(old)} part(s)."
+            )
+
+    def _kept_lost(self, meeting: Meeting, start: datetime, why: str) -> None:
+        meeting.emit("kept_lost", start=clock(start), reason=why)
 
     def _kept_text(
         self, meeting: Meeting, start: datetime, phrases: list[tuple[dict[str, Any], datetime]]
@@ -302,11 +325,15 @@ class Hub:
                 await sound.transcribe_kept()
             finally:
                 await sound.close()
-            await meeting.finish(t)
-            meeting.log.close()
-            await self._store(meeting, meeting.gate)
-            if sound.kept:
-                sound.kept.forget()
+            # Every span has its text in the log now: nothing kept is needed, even when writing
+            # the files fails.
+            try:
+                await meeting.finish(t)
+                meeting.log.close()
+                await self._store(meeting, meeting.gate)
+            finally:
+                if sound.kept:
+                    sound.kept.forget()
 
         def written(task: asyncio.Task[None]) -> None:
             self.waiting.discard(task)
@@ -331,6 +358,7 @@ class Hub:
                 shutil.rmtree(owner.parent)
                 continue
             meeting = Meeting.resume(path, self.config)
+            self._drop_old(meeting, owner.parent)
             meeting.gate = self._gate(meeting.profile)
             sound = Sound(
                 speech,
@@ -342,6 +370,7 @@ class Hub:
                 kept=self._kept(meeting),
                 on_kept=functools.partial(self._kept_text, meeting),
                 check_s=self.config.settings.speech_check_s,
+                on_lost=functools.partial(self._kept_lost, meeting),
             )
             self._wait_for_text(meeting, sound, None)
 
@@ -445,6 +474,12 @@ class Hub:
             "speech": self.speech_option if m else "",
             "cpu_ask": bool(m and self.sound and self.sound.cpu_ask),
             "waiting": len(self.waiting),
+            "kept_mb": round(
+                sum(p.stat().st_size for p in self.kept_root.glob("*/*.kept")) / 2**20, 2
+            ),
+            "kept_full": bool(m and self.sound and self.sound.kept and self.sound.kept.full),
+            "kept_max_mb": self.config.settings.kept_max_mb,
+            "kept_notice": self.kept_notice,
         }
 
     def _broadcast(self, message: dict[str, Any]) -> None:

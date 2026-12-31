@@ -136,6 +136,10 @@ class Settings:
     cpu_whisper_model: str = "small"
     # Never offer the small model on the laptop's CPU: sound waits for the server or a GPU.
     always_hq: bool = False
+    # Kept sound, all calls together, stops growing at this size: what is said then is not kept.
+    kept_max_mb: float = 2048.0
+    # Kept sound older than this is deleted when the hub starts.
+    kept_max_days: float = 7.0
 
 
 @dataclass(frozen=True)
