@@ -7,6 +7,14 @@ interface Tile { id: string; group: string; size: string; title: string; line: s
 interface Said { id: number; t: string; speaker: string; name: string; voice: string | null; text: string }
 interface Talk { title: string; level: number; phrases: Said[] }
 interface Details { explain: string; example: string; sources: { path: string; title: string }[] }
+interface Delay { last: number | null; median: number | null; worst: number | null; count: number }
+interface Rate { last_minute: number; average: number }
+interface Model { stage: string; provider: string; model: string; calls: number; errors: number; tokens: number }
+interface Lookup { t: string; query: string; results: { path: string; line: number; close: number }[]; tile: string | null; title: string }
+interface TileDebug {
+  id: string; title: string; size: string | null; penalty: number; muted: boolean; pinned: boolean;
+  signals: { t: string; why: string; close?: number }[]; sizes: { t: string; size: string; why: string }[];
+}
 interface Message {
   type: string;
   t?: string;
@@ -70,6 +78,11 @@ let hovered: string | null = null;
 // The hub places each tile at the size of a word beside the larger tile closest to it.
 let near: Record<string, { above: string[]; below: string[] }> = {};
 const wordHost = new Map<string, string>();
+// The debug panel: closed at the start of every call, opened only by you. The hub sends its
+// numbers while it is open, with the history of the tile last under the pointer.
+const debug = el<HTMLElement>("debug");
+let debugOpen = false;
+let debugTile: string | null = null;
 
 function send(message: object): void {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -118,6 +131,8 @@ function showState(m: Message): void {
   callPack.value = String(m.pack ?? "");
   callPack.hidden = !inMeeting || m.kind !== "interview";
   for (const id of ACTIONS) el(id).hidden = !inMeeting;
+  el("debug_open").hidden = !inMeeting;
+  if (!inMeeting && debugOpen) setDebug(false);
   el("private").hidden = !inMeeting || m.profile === "private";
   showUndo();
   el("pause").textContent = paused ? "Resume" : "Pause";
@@ -476,6 +491,76 @@ function showOutline(sections: Section[]): void {
   strip.replaceChildren(...parts);
 }
 
+function setDebug(open: boolean): void {
+  debugOpen = open;
+  debug.hidden = !open;
+  el("debug_open").classList.toggle("on", open);
+  if (open) {
+    debug.style.top = `${document.querySelector("header")?.getBoundingClientRect().bottom ?? 52}px`;
+    debug.replaceChildren(node("div", "none", "Waiting for the numbers."));
+  }
+  send({ type: "debug", on: open });
+  if (open && debugTile) send({ type: "debug_tile", tile: debugTile });
+}
+
+function table(head: string[], rows: (string | number | null)[][]): HTMLElement {
+  const made = node("table", "");
+  const top = node("tr", "");
+  for (const h of head) top.append(node("th", "", h));
+  made.append(top);
+  for (const r of rows) {
+    const row = node("tr", "");
+    for (const cell of r) row.append(node("td", "", cell === null ? "-" : String(cell)));
+    made.append(row);
+  }
+  return made;
+}
+
+function tileDebug(t: TileDebug): HTMLElement {
+  const part = node("div", "");
+  const state = [t.size ?? "gone", `penalty ${t.penalty}`, t.muted ? "muted" : "", t.pinned ? "pinned" : ""];
+  part.append(node("div", "", [t.id, t.title, ...state].filter(Boolean).join(" · ")));
+  part.append(table(["Time", "Signal", "Closeness"], t.signals.map((s) => [s.t, s.why, s.close ?? null])));
+  part.append(table(["Time", "Size", "Why"], t.sizes.map((s) => [s.t, s.size, s.why])));
+  return part;
+}
+
+function showDebug(m: Message): void {
+  if (!debugOpen) return;
+  const d = m.delays as Record<string, Delay>;
+  const delay = (name: string, x: Delay) => [name, x.last, x.median, x.worst];
+  const s = m.speech as { option: string; pieces: Rate; waiting: number };
+  const rate = (name: string, x: Rate) => [name, x.last_minute, x.average];
+  const lookups = (m.lookups as Lookup[]).slice().reverse();
+  const tile = m.tile as TileDebug | undefined;
+  const parts: HTMLElement[] = [];
+  const section = (title: string, body: HTMLElement) => parts.push(node("h3", "", title), body);
+  section("Delays (ms)", table(["", "Last", "Median", "Worst"], [
+    delay("Phrase end to text", d.speech),
+    delay("Text to outline", d.outline),
+    delay("Click to details", d.details),
+  ]));
+  section("Speech", table(["Option", "Pieces per minute", "Pieces waiting"], [[s.option || "none", s.pieces.last_minute, s.waiting]]));
+  section("Models", table(
+    ["Stage", "Provider", "Model", "Calls", "Errors", "Tokens"],
+    (m.models as Model[]).map((x) => [x.stage, x.provider, x.model, x.calls, x.errors, x.tokens]),
+  ));
+  section("Per minute", table(["", "Last minute", "Call average"], [
+    rate("Embeddings", m.embeddings as Rate),
+    rate("Searches", m.searches as Rate),
+  ]));
+  section("Last lookups", lookups.length
+    ? table(["Time", "Query", "Results", "Tile"], lookups.map((l) => [
+      l.t,
+      l.query,
+      l.results.map((r) => `${r.path}:${r.line} ${r.close}`).join("\n"),
+      l.tile ? `${l.tile} ${l.title}` : null,
+    ]))
+    : node("div", "none", "No lookup yet."));
+  section("Tile under the pointer", tile ? tileDebug(tile) : node("div", "none", "Point at a tile."));
+  debug.replaceChildren(...parts);
+}
+
 function showDone(m: Message): void {
   el("done").classList.add("show");
   el("done-title").textContent = m.waiting
@@ -484,6 +569,9 @@ function showDone(m: Message): void {
       ? `Meeting ended. Files are in ${String(m.folder)}`
       : "Private meeting ended. Nothing was stored.";
   el("done-text").textContent = String(m.summary ?? "");
+  // A private call has no folder, so no report.
+  el("report-row").hidden = !m.folder;
+  el("report-path").textContent = "";
   showTalk((m.sections as Talk[] | undefined) ?? []);
   el("talk-title").hidden = !talk.childElementCount;
   tiles.replaceChildren();
@@ -509,6 +597,8 @@ function receive(m: Message): void {
       waiting = [];
       near = {};
       wordHost.clear();
+      if (debugOpen) setDebug(false);
+      debugTile = null;
       outline.replaceChildren();
       talk.replaceChildren();
       el("done").classList.remove("show");
@@ -541,6 +631,8 @@ function receive(m: Message): void {
     case "store_off": showAlert({ type: "alert", name: "No tiles from the knowledge base", text: m.reason }); break;
     case "outline_view": showOutline(m.sections as Section[]); break;
     case "done": showDone(m); break;
+    case "debug": showDebug(m); break;
+    case "report": el("report-path").textContent = `Wrote ${String(m.path)}`; break;
   }
 }
 
@@ -564,6 +656,10 @@ for (const id of ACTIONS) el(id).addEventListener("click", () => send({ type: "a
 for (const id of ["confirm_cpu", "dismiss_cpu", "always_hq"]) el(id).addEventListener("click", () => send({ type: id }));
 el("undo_dismiss").addEventListener("click", () => send({ type: "action", name: "undo_dismiss" }));
 el("start").addEventListener("click", start);
+el("debug_open").addEventListener("pointerdown", (event) => event.preventDefault()); // keeps the focus where it was
+el("debug_open").addEventListener("click", () => setDebug(!debugOpen));
+el("report").addEventListener("click", () => send({ type: "report", full: false }));
+el("report_full").addEventListener("click", () => send({ type: "report", full: true }));
 el("sound").addEventListener("click", () => {
   // An untitled call is named from its talk after it ends.
   offer = el<HTMLInputElement>("title").value.trim();
@@ -576,6 +672,11 @@ el("callpack").addEventListener("change", () => send({ type: "pack", pack: el<HT
 tiles.addEventListener("pointerenter", () => { pointerOver = true; });
 tiles.addEventListener("pointerover", (event) => {
   hovered = (event.target as HTMLElement).closest<HTMLElement>(".tile")?.dataset.tile ?? null;
+  // The panel keeps the last tile pointed at when the pointer leaves the tiles.
+  if (hovered && hovered !== debugTile) {
+    debugTile = hovered;
+    if (debugOpen) send({ type: "debug_tile", tile: hovered });
+  }
 });
 tiles.addEventListener("pointerleave", () => {
   pointerOver = false;
@@ -605,6 +706,7 @@ document.addEventListener("keydown", (event) => {
   const typing = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement;
   if (event.key === "Enter" && offer !== null && !typing) start();
   if (event.key === "Escape" && gathered) send({ type: "focus", tile: null });
+  if (event.key === "`" && inMeeting && !typing) setDebug(!debugOpen);
   if (canUndo && inMeeting && !typing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
     send({ type: "action", name: "undo_dismiss" });
   }

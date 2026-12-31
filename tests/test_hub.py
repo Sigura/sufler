@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, make_config, say, stamp
+from conftest import LOCAL, OUTSIDE, Script, batched, make_config, say, stamp
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.asyncio.server import Server, serve
 from websockets.exceptions import InvalidStatus
@@ -74,11 +74,18 @@ class FakeSpeech:
                     await self.say("others", "v2", text, 30, ws)
                 await ws.send(json.dumps({"type": "ended"}))
 
-    async def say(self, stream: str, voice: str, text: str, start: float, ws: Any = None) -> None:
+    async def say(
+        self,
+        stream: str,
+        voice: str,
+        text: str,
+        start: float,
+        ws: Any = None,
+        end: float | None = None,
+    ) -> None:
         phrase = {"type": "phrase", "stream": stream, "voice": voice, "suggest": None}
-        await (ws or self.ws).send(
-            json.dumps(phrase | {"text": text, "lang": "en", "start": start})
-        )
+        phrase |= {"text": text, "lang": "en", "start": start}
+        await (ws or self.ws).send(json.dumps(phrase | ({} if end is None else {"end": end})))
 
 
 def recorder(device: str) -> list[str]:
@@ -430,6 +437,7 @@ async def test_sec_01_live_shift_flag_does_not_hold_up_the_phrases(
     config = make_config(tmp_path, company=(replace(LOCAL, embed_model="e"),))
     async with Rig(tmp_path, config, script) as rig:
 
+        @batched
         def slow_embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
             time.sleep(0.2)
             return ([1.0, 0.1] if "budget" in text else [0.1, 1.0]), 1
@@ -476,6 +484,79 @@ async def test_a_meeting_from_sound_with_voices_you_name(tmp_path: Path, script:
     assert "**Boris**: Then I do the notes." in transcript
     assert "**Boris**: One more thing before we go." in transcript
     assert "**Person 1**: Artur, can you take the release?" in transcript
+
+
+async def test_the_speech_option_and_the_delay_of_each_phrase_are_logged(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start()
+        await asyncio.sleep(0.3)
+        # The phrase ended 0.1 s after the session began, and arrives about 0.3 s after it.
+        await rig.speech.say("others", "v1", "We ship on Friday.", 0, end=0.1)
+        await rig.say("No end time.", start=1)
+        assert rig.hub.meeting
+        log = rig.hub.meeting.log.path
+        events = read_log(log)
+    speech = [(e["option"], e["kept"]) for e in events if e["type"] == "speech"]
+    assert speech == [("laptop GPU", 0)]
+    first, second = [e for e in events if e["type"] == "phrase"]
+    assert 100 <= first["lag_ms"] < 5000
+    assert "lag_ms" not in second  # a phrase with no end time, as a replay of phrases has
+
+
+async def test_a_speech_event_follows_the_count_of_kept_spans(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    battery = Machine(gpu=False, mains=False)
+    async with Rig(tmp_path, config, script, machine=battery) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        await asyncio.sleep(1.2)
+        assert rig.hub.meeting
+        events = read_log(rig.hub.meeting.log.path)
+    speech = [(e["option"], e["kept"]) for e in events if e["type"] == "speech"]
+    assert speech == [("keep", 0), ("keep", 1)]
+
+
+async def test_the_hub_sends_debug_numbers_only_while_a_page_has_the_panel_open(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start()
+        await rig.speech.say("others", "v1", "We ship on Friday.", 0, end=0.5)
+        await asyncio.sleep(1.2)
+        assert not [m for m in rig.messages if m["type"] == "debug"]
+        await rig.send(rig.page, type="debug_tile", tile="agenda-1")
+        await rig.send(rig.page, type="debug", on=True)
+        first = await rig.wait("debug")
+        assert first["speech"]["option"] == "laptop GPU"
+        assert first["delays"]["speech"]["count"] == 1
+        assert first["tile"]["id"] == "agenda-1"
+        await asyncio.sleep(1.2)
+        debug = [m for m in rig.messages if m["type"] == "debug"]
+        assert 2 <= len(debug) <= 3  # at most one a second
+        await rig.send(rig.page, type="debug", on=False)
+        await asyncio.sleep(0.6)
+        sent = len([m for m in rig.messages if m["type"] == "debug"])
+        await asyncio.sleep(1.2)
+        assert len([m for m in rig.messages if m["type"] == "debug"]) == sent
+
+
+async def test_the_report_button_writes_the_report_into_the_meeting_folder(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(title="Mobile sync")
+        await rig.speech.say("others", "v1", "We ship on Friday.", 0, end=0.5)
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+        await rig.send(rig.page, type="report", full=False)
+        written = await rig.wait("report")
+    folder = Path(done["folder"])
+    assert Path(written["path"]) == folder / "report.md"
+    text = (folder / "report.md").read_text()
+    assert "| Phrase end to text |" in text
+    assert "Friday" not in text and "Mobile sync" not in text
 
 
 def test_the_speech_service_must_be_on_your_network(tmp_path: Path) -> None:
@@ -1408,6 +1489,7 @@ async def test_a_dismiss_makes_its_siblings_need_one_more_signal(
 def close_by_meaning(meeting: Meeting) -> None:
     """A stand-in embedding model: rollout and canary texts are close, and not the same."""
 
+    @batched
     def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
         lower = text.lower()
         if "rollout" in lower:
@@ -1813,6 +1895,7 @@ def by_meaning(meeting: Meeting) -> list[str]:
     """A stand-in embedding model: text about splitting users is close to the A/B test note."""
     embedded: list[str] = []
 
+    @batched
     def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
         embedded.append(text)
         about = any(w in text.lower() for w in ("split", "сплит", "a/b"))
@@ -1898,6 +1981,7 @@ async def test_a_phrase_is_matched_with_its_root_and_open_section_in_front(
 
 
 async def test_a_tile_tied_to_the_open_section_gets_a_stronger_signal(meeting: Meeting) -> None:
+    @batched
     def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
         if "half" in text:
             return [0.55, 0.835], 1  # 0.55 from the tile: below CLOSE_ABOVE on its own

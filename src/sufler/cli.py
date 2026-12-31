@@ -14,7 +14,7 @@ import webbrowser
 from pathlib import Path
 
 from . import config as config_module
-from . import kb, keeper, writer
+from . import kb, keeper, report, writer
 from .events import read_log
 from .hub import Hub
 from .kb import folder
@@ -124,6 +124,18 @@ def _write(args: argparse.Namespace, config: config_module.Config) -> int:
     )
     files = asyncio.run(writer.write(meeting, folder, gate))
     print(f"Wrote {', '.join(files)} to {folder}")
+    return 0
+
+
+def _report(args: argparse.Namespace, config: config_module.Config) -> int:
+    log = args.path / "events.jsonl" if args.path.is_dir() else args.path
+    if not log.is_file():
+        print(f"{log} does not exist", file=sys.stderr)
+        return 1
+    if report.private(read_log(log)):
+        print("A private meeting has no report.", file=sys.stderr)
+        return 1
+    print(f"Wrote {report.write(log, args.full)}")
     return 0
 
 
@@ -367,6 +379,13 @@ def main() -> int:
     write.add_argument("log", type=Path)
     write.add_argument("--force", action="store_true", help="write over files that exist")
     write.set_defaults(func=_write)
+
+    rp = commands.add_parser("report", help="write the numbers of a call into its folder")
+    rp.add_argument("path", type=Path, help="the meeting's folder or its events.jsonl")
+    rp.add_argument(
+        "--full", action="store_true", help="report-full.md, with queries, file paths and titles"
+    )
+    rp.set_defaults(func=_report)
 
     sc = commands.add_parser("score", help="boundaries and questions of a log against marks")
     sc.add_argument("log", type=Path)

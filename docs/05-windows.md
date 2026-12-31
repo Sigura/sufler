@@ -181,6 +181,33 @@ An interview has two views. The questions view is the tiles. The coding view giv
 
 X11 cannot hide a window from screen capture, so keeping it on a screen you do not share is what keeps it out of the call.
 
+## Debug panel
+
+The debug panel shows how Sufler itself is doing during the call. It is hidden at the start of every call and never opens by itself.
+
+| Rule | Detail |
+|---|---|
+| Open | `Debug` at the right end of the top bar, or the backtick key while the window has focus; the same again closes it; the panel never takes the keyboard |
+| Place | a drawer on the right, a third of the width, over the tiles; the tiles do not move |
+| Delays | in ms, the last, the median and the worst: from the end of a phrase in the sound to its text, from the text to the outline update, from a click to the first words of the details |
+| Speech | the speech option in use, the phrases from speech per minute, and the kept spans that wait for a speech service |
+| Models | per stage: the provider, the model, the calls, the errors and the tokens |
+| Per minute | embeddings and searches, over the last minute and as the average of the call |
+| Lookups | the last 10 searches: the time, the query, each result as file, line and closeness, and the tile it made |
+| Tile under the pointer | its signals with their reasons and closeness, its sizes, its penalty and whether it is muted; the panel keeps the last tile when the pointer leaves the tiles |
+| Updates | the hub sends the numbers once a second, and only while a window has the panel open |
+
+## Report
+
+After the call, `Report` in the view after the meeting, or `sufler report <meeting folder or events.jsonl>`, writes the numbers of the whole call into the meeting folder. The numbers come from the event log, the same way as in the debug panel, so a replayed log has a report too.
+
+| Form | File | Holds |
+|---|---|---|
+| Numbers only, the default | `report.md` | the delays, speech, models and rates of the debug panel for the whole call, and how many tiles you clicked, pinned and dismissed; no phrase, title, name, query or file path: tiles by id, such as `prep-3`, and searches by their closeness only |
+| Full | `report-full.md`, from `Full report` or `--full` | the same, with the queries, the files found and the tile titles |
+
+A private call has no folder, so it has no report. A report is kept out of the index.
+
 ## After the meeting
 
 A summary view opens for you to confirm. The same text goes to Telegram once the assistant bot exists.
@@ -194,3 +221,4 @@ A summary view opens for you to confirm. The same text goes to Telegram once the
 | Questions to me | each with the person who asked it, and a link to its line in the transcript, like decisions and tasks |
 | Tiles and coding tabs | tiles that were a card or larger, and the tabs, marked used or not useful; you mark the ones that are still unmarked |
 | Prep list | questions that got a weak answer, and words that were misspelled, offered as additions to the pack |
+| Report | `Report` and `Full report` write the numbers of the call into its folder, as described under Report above |

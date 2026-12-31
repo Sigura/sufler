@@ -24,12 +24,12 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
-from . import writer
+from . import report, writer
 from .config import CONFIG_PATH, SETTINGS_NAME, Config, Machine, machine_for
 from .events import Event, EventLog, clock, read_log
 from .kb import write_whole
 from .meeting import Meeting
-from .provider import Chat, Embed, Gate, chat_once, embed_once
+from .provider import Chat, Embed, Gate, chat_once, embed_batch
 from .sound import Kept, Sound, parec, started
 
 TICK_S = 0.5
@@ -38,6 +38,7 @@ VIEW_EVENTS = {"phrase", "outline", "compact"}
 WORD_EVENTS = {"tile", "signal"}
 # A wrong microphone or output device is costly to notice late.
 NO_SPEECH_S = 20
+DEBUG_S = 1.0
 
 
 def state_dir() -> Path:
@@ -59,7 +60,7 @@ class Hub:
         allow_hosts: tuple[str, ...] = (),
         state: Path | None = None,
         chat: Chat = chat_once,
-        embed: Embed = embed_once,
+        embed: Embed = embed_batch,
     ):
         self.chat = chat
         self.embed = embed
@@ -89,6 +90,11 @@ class Hub:
         self.last: Meeting | None = None
         self.last_sound: Sound | None = None
         self.written: dict[str, str] = {}
+        # Pages with the debug panel open, the tile last under a pointer, and what was sent.
+        self.debug_pages: set[ServerConnection] = set()
+        self.debug_tile: str | None = None
+        self.debug_sent = 0.0
+        self.speech_logged: tuple[str, int] | None = None
 
     # ── meeting life ────────────────────────────────────────────────────────
 
@@ -104,6 +110,7 @@ class Hub:
         self.gate = meeting.gate = self._gate(meeting.profile)
         meeting.on_stream = self._broadcast
         self.last_heard = time.monotonic()
+        self.speech_logged, self.debug_tile = None, None
         meeting.log.listeners.append(self._on_event)
         self.pointer.write_text(str(meeting.log.path))
 
@@ -181,6 +188,7 @@ class Hub:
         assert meeting and speech
 
         async def heard(msg: dict[str, Any], at: datetime) -> None:
+            arrived = datetime.now()
             self.last_heard = time.monotonic()
             if self.no_speech:
                 self.no_speech = False
@@ -192,6 +200,7 @@ class Hub:
                 msg.get("suggest") if isinstance(msg.get("suggest"), str) else None,
                 str(msg.get("text", "")),
                 str(msg.get("lang", "en")),
+                _lag_ms(msg, at, arrived),
             )
 
         def trouble(text: str) -> None:
@@ -201,6 +210,7 @@ class Hub:
 
         def chosen(option: str) -> None:
             self.speech_option = option
+            self._log_speech()
             self._announce()
 
         def ask(cpu_ask: bool) -> None:
@@ -228,6 +238,16 @@ class Hub:
             lambda full: self._announce(),
         )
         self.sound.start()
+
+    def _log_speech(self) -> None:
+        """A `speech` event when the option in use or the count of kept spans changes."""
+        m, sound = self.meeting, self.sound
+        if not m or m.ended or not sound or not self.speech_option:
+            return
+        now = (self.speech_option, sound.kept_count())
+        if now != self.speech_logged:
+            self.speech_logged = now
+            m.emit("speech", option=now[0], kept=now[1])
 
     def _kept(self, meeting: Meeting) -> Kept:
         path = str(meeting.log.path)
@@ -393,6 +413,22 @@ class Hub:
         writer.remember(self.config.kb, str(meeting.header.get("title", "")), chosen)
         return written
 
+    async def _report(self, ws: ServerConnection, full: bool) -> None:
+        """The report of the call that just ended, into its folder. A private call has none."""
+        if not self.last or not self.config.profile(self.last.profile).store:
+            return
+        path = report.write(self.last.log.path, full)
+        await ws.send(json.dumps({"type": "report", "path": str(path)}, ensure_ascii=False))
+
+    def _send_debug(self) -> None:
+        m = self.meeting
+        if not m or not self.debug_pages or time.monotonic() - self.debug_sent < DEBUG_S:
+            return
+        self.debug_sent = time.monotonic()
+        found = report.numbers(read_log(m.log.path), True, self.debug_tile, clock())
+        message = json.dumps({"type": "debug"} | found, ensure_ascii=False)
+        broadcast(self.debug_pages, message)
+
     def _done_view(self) -> None:
         assert self.last and self.done
         self.done |= {
@@ -546,6 +582,16 @@ class Hub:
                     await self.sound.label(voice, label)
             elif self.last:
                 await self._label_after(voice, label)
+        elif kind == "debug":
+            if msg.get("on") is True:
+                self.debug_pages.add(ws)
+                self._send_debug()
+            else:
+                self.debug_pages.discard(ws)
+        elif kind == "debug_tile" and isinstance(msg.get("tile"), str):
+            self.debug_tile = msg["tile"][:100]
+        elif kind == "report" and not m:
+            await self._report(ws, msg.get("full") is True)
         elif kind == "focus" and m:
             tile = msg.get("tile")
             m.focus(tile if isinstance(tile, str) else None)
@@ -585,6 +631,7 @@ class Hub:
             pass
         finally:
             self.pages.discard(ws)
+            self.debug_pages.discard(ws)
 
     async def _welcome(self, ws: ServerConnection) -> None:
         """A screen is a view of the log: a page that opens late gets the whole log first."""
@@ -628,6 +675,8 @@ class Hub:
     async def _tick(self) -> None:
         while True:
             await asyncio.sleep(TICK_S)
+            self._log_speech()
+            self._send_debug()
             if self.meeting and self.meeting.realtime and not self.meeting.paused:
                 self.meeting.fade(clock())
                 silent = time.monotonic() - self.last_heard >= NO_SPEECH_S
@@ -642,3 +691,11 @@ class Hub:
             if ready:
                 ready.set()
             await self._tick()
+
+
+def _lag_ms(msg: dict[str, Any], at: datetime, arrived: datetime) -> int | None:
+    """From the end of the phrase in the sound to its arrival here; `at` is its start."""
+    end, start = msg.get("end"), msg.get("start") or 0
+    if not isinstance(end, int | float) or not isinstance(start, int | float):
+        return None
+    return int(((arrived - at).total_seconds() - (end - start)) * 1000)

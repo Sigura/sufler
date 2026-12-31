@@ -141,6 +141,22 @@
              font-size: 0.8em; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
   .divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
   .part:first-child .divider { margin-top: 0; }
+  /* the debug panel: a drawer over the tiles, which keep their place */
+  #debug_open { color: var(--dim); }
+  #debug_open.on { color: var(--accent); border-color: var(--accent); }
+  #debug { position: fixed; top: 52px; right: 0; bottom: 0; width: 33vw; min-width: 320px; z-index: 5;
+           overflow-y: auto; padding: 10px 14px; background: var(--panel); border-left: 1px solid var(--line);
+           font-size: 0.78em; line-height: 1.4; box-shadow: -8px 0 24px rgb(0 0 0 / 35%); }
+  #debug h3 { margin: 12px 0 4px; color: var(--faint); font-size: 0.9em; font-weight: 600;
+              letter-spacing: 0.08em; text-transform: uppercase; }
+  #debug h3:first-child { margin-top: 0; }
+  #debug table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  #debug th { text-align: left; color: var(--dim); font-weight: 600; }
+  #debug th, #debug td { padding: 1px 6px 1px 0; vertical-align: top; overflow-wrap: anywhere; }
+  #debug td { white-space: pre-line; }
+  #debug .none { color: var(--faint); }
+  #done .report { margin-top: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #report-path { color: var(--dim); font-size: 0.85em; overflow-wrap: anywhere; }
   @media (max-width: 700px) {
     body { font-size: 16px; }
     header { padding: 8px 12px; gap: 6px 8px; }
@@ -167,6 +183,7 @@
   <button id="undo_dismiss" hidden title="Bring back the last tile you dismissed (Ctrl+Z)">Undo dismiss</button>
   <button id="private" hidden>Private</button>
   <button id="stop" hidden>Stop</button>
+  <button id="debug_open" hidden title="Debug panel (`)">Debug</button>
 </header>
 <div id="alert" role="alert"></div>
 <div id="warn" role="status" hidden><span id="warn-text"></span> <span id="cpu_buttons" hidden><button id="confirm_cpu" title="Transcribe this call on the laptop's CPU">Start</button> <button id="dismiss_cpu" title="Not in this call: the sound waits for the server">Dismiss</button> <button id="always_hq" title="Never offer the small model: written to settings.json">Always HQ</button></span></div>
@@ -186,6 +203,11 @@
 </section>
 <section id="done">
   <div id="done-title"></div><pre id="done-text"></pre>
+  <div class="report" id="report-row" hidden>
+    <button id="report" title="Numbers only, into report.md of the meeting folder">Report</button>
+    <button id="report_full" title="With queries, file paths and tile titles, into report-full.md">Full report</button>
+    <span id="report-path"></span>
+  </div>
   <div id="talk-title" hidden>Transcript · click a name to label the voice</div>
   <div id="talk"></div>
 </section>
@@ -203,6 +225,7 @@
     <div id="tiles" aria-live="off"></div>
   </div>
 </main>
+<aside id="debug" aria-label="Debug" hidden></aside>
 <script type="module" src="/page.js"></script>
 </body>
 </html>

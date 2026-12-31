@@ -69,6 +69,7 @@ Every step writes an event to an append-only log, one JSON object per line.
 | Screens | the window and the page are views of the log |
 | Recovery | after a crash the hub reads the log and continues |
 | Knowledge base | the Markdown files of a meeting are written from its log |
+| Debug panel and report | the numbers of the call come from its log: the delays, the `call` event of each model call with its stage, provider, model, tokens and time, and the `lookup` events |
 
 In a private meeting the log is a temporary file on the notebook. It serves recovery during the call and is deleted when the meeting ends. No Markdown files are written from it.
 
@@ -78,7 +79,7 @@ Each stage reads some event types and writes others. A stage can be replaced wit
 
 | Stage | Reads | Writes |
 |---|---|---|
-| Text source | sound, through the speech service | `phrase` |
+| Text source | sound, through the speech service | `phrase`, with `lag_ms`, the time from the end of the phrase in the sound to its arrival in the hub; `speech`, with the option in use and the kept spans waiting, each time either changes |
 | Boundary flags | `phrase` | `flag` |
 | Outline keeper | `phrase`, `flag` | `outline`, `mark` |
 | Compactor | `outline` when a section closes, and its `phrase` events | `compact` |
