@@ -86,6 +86,21 @@ def embed_once(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
     return vector, int((reply.get("usage") or {}).get("total_tokens", 0))
 
 
+def embed_many(provider: ProviderConfig, texts: list[str]) -> list[list[float]]:
+    """The embeddings of a batch of texts, in their order."""
+    reply = _post(provider, "/embeddings", {"model": provider.embed_model, "input": texts})
+    try:
+        rows = sorted(reply["data"], key=lambda row: int(row["index"]))
+        vectors = [[float(x) for x in row["embedding"]] for row in rows]
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise ProviderError(
+            f"{provider.name} sent an unexpected embedding answer: {str(reply)[:300]}"
+        ) from exc
+    if len(vectors) != len(texts):
+        raise ProviderError(f"{provider.name} sent {len(vectors)} embeddings for {len(texts)}")
+    return vectors
+
+
 Chat = Callable[[ProviderConfig, str, str], tuple[str, int]]
 Embed = Callable[[ProviderConfig, str], tuple[list[float], int]]
 

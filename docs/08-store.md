@@ -55,14 +55,14 @@ The desk and the store are two things.
 | Read by | the page and the outline keeper | the index only |
 | Becomes a tile | at the start | when a search result is close to the talk |
 
-Rules for the index. None is built yet.
+Rules for the index. Built so far: parts, only what changed, words and meaning, Russian word forms, exact search and scope first. `sufler index` builds the index outside a call. The other rules come with the bounded desk.
 
 | Rule | Detail |
 |---|---|
 | Parts, not files | a file is split by its headings into parts of a few hundred words; each part carries the title and the heading path, and a result points to the file and the line |
 | Only what changed | a file is indexed again only when its content hash changes; each vector is stored with the name of its model, and a new model means a rebuild |
 | Words and meaning | full text ranking and vectors are searched together, and the two result lists are merged by rank, not by adding scores |
-| Russian word forms | full text search must match "релиза" to "релиз", by stemming or lemmas; how is an open question, and it sets the tokenizer |
+| Russian word forms | full text search matches "релиза" to "релиз": the Snowball stemmer cuts each word to its stem, when a file is indexed and when you search |
 | One model | the same multilingual embedding model for notes and for speech, with normalised vectors and the prefixes the model asks for |
 | Never in the call | the files are embedded in batches when they are indexed; in a call only the phrase is embedded |
 | Exact search | all vectors sit in one matrix in memory; at this size an exact search takes milliseconds |

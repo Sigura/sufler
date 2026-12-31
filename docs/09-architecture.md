@@ -108,8 +108,8 @@ The hub and the window are built and tested in a devbox container with a virtual
 | Voice detector | silero-vad (approved) |
 | Voice groups | speechbrain ECAPA embeddings (approved) |
 | Embeddings | a multilingual model |
-| Vector search over the index | numpy, for one matrix in memory |
-| Russian word forms in full text search | a stemmer or a lemma library; open |
+| Vector search over the index | numpy, for one matrix in memory (approved) |
+| Russian word forms in full text search | snowballstemmer, the Snowball stemmer for Russian and English (approved) |
 | Diagrams | Mermaid in the page |
 | Code checker sandbox | a WebAssembly Python runtime; SQLite in memory |
 | Window shell, only if needed | PySide6 |

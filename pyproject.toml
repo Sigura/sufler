@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Dialog helper: live transcript, sections and a summary for a meeting"
 requires-python = ">=3.12"
 dependencies = [
+    "numpy>=2.6.0",
+    "snowballstemmer>=3.2.1",
     "websockets>=15",
 ]
 
@@ -38,3 +40,8 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 python_version = "3.12"
 strict = true
 files = ["src"]
+
+# snowballstemmer ships no type information.
+[[tool.mypy.overrides]]
+module = ["snowballstemmer"]
+ignore_missing_imports = true

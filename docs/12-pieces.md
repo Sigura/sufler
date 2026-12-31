@@ -53,7 +53,6 @@ Milestone 1 can be used in company calls only after the first two open questions
 | Is faster-whisper on cut pieces fast enough, or is a streaming engine needed? | the delay target depends on it; needs a test on the laptop GPU |
 | Is a vision model's reading of a screenshot good enough for code? | coding tasks depend on it without the extension; needs a test on `code-pages` |
 | Which tool keeps the knowledge base in sync between the laptop and the server: git or a sync tool? | the folder lives on both; decides how hand edits and new meetings reach the other machine |
-| How are Russian word forms matched in full text search: a stemmer or lemmas? | sets the tokenizer of the index, so it is decided before the index is built |
 | Is the title of an interview the company name? | a series is the calls with the same title; decides whether a second round finds the first |
 | Who adds the `desktop` role to devbox, and when? | pieces 3 and 7 are built and tested in it, and devbox has no such role today |
 | Which findings of `llm_coder` and `burnish` carry over to the review and polish passes? | sets the reviewer's prompts, the round limit and the polish model |
