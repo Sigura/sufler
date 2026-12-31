@@ -22,8 +22,10 @@ Kotlin with Compose Desktop, which `patchbrush` uses, would also draw the window
 | Sub agent for a focused card | hub | provider |
 | Speech service (`speech/`) | the laptop when it has a GPU, otherwise the GPU server | hub, over a WebSocket; a token when not local |
 | Embeddings, local chat models, translation models | GPU server | hub, over your private network |
-| Knowledge base and index | the notebook and the GPU server, files kept in sync; each builds its own index | hub |
+| Knowledge base and index | the notebook and the GPU server, files kept in sync; each builds its own index | hub and command line, through the knowledge base module |
 | Outside providers | internet | hub |
+
+Index, search and import live in one knowledge base module with three operations: search, add and read. The hub calls it and holds no knowledge base logic. The command line uses it now, and the personal assistant gets a tool server on the same module later. Scope is enforced inside the module, whichever side asks.
 
 A notebook is a thin installation: the hub, plus the speech service when it has a GPU. The second notebook installs the same and syncs the same knowledge base. If the GPU server cannot be reached, the hub works from its local copy and the files sync later.
 

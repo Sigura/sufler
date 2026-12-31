@@ -59,6 +59,7 @@ tags_auto: [experiment, significance]
 | Embedding | a phrase is close to the document | weak |
 | Active window | its title holds a tag; matched on the notebook, and the title is not sent to a provider | weak |
 | Your click | you click a tile or a word, as on the Window page | strong, for the subject and for those related to it |
+| Your dismiss | you remove a tile, as on the Window page | negative: the tile goes, and its siblings need one more signal to grow |
 | Next section | the open section's tags and embedding, matched to the sections of `questions.md` and of stored meetings | the "next" mark on a tile |
 
 The signals on a subject set the size of its tile. Sizes are described on the Window page.

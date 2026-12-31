@@ -7,7 +7,7 @@ The knowledge base is a part of Sufler in its own right: you fill, edit and sear
 ```
 sufler-kb/
   meetings/2026/12/2026-12-30-mobile-sync/
-    meeting.md       date, profile, pack, people, languages, index: true
+    meeting.md       date, profile, pack, tags, people, languages, index: true
     summary.md       5 lines, decisions, tasks, prep list
     outline.md       sections with times
     transcript.md    phrases with time and speaker
@@ -55,21 +55,23 @@ The desk and the store are two things.
 | Read by | the page and the outline keeper | the index only |
 | Becomes a tile | at the start | when a search result is close to the talk |
 
-Rules for the index. Built so far: parts, only what changed, words and meaning, Russian word forms, exact search, scope first, and `store-50` as a test. `sufler index` builds the index outside a call. The desk holds the agenda, the series and the 30 newest notes of the pack. In a call, a note on the desk takes its vector from the index, and a search hit close to a phrase becomes a sticker, at most 8 at a time. The query puts the root section's title and the open section's title in front of the phrase. Still to come: the budget and the lookup log.
+Rules for the index. Built so far: parts, only what changed, words and meaning, Russian word forms, exact search, scope first, and `store-50` as a test. `sufler index` builds the index outside a call. The desk holds the agenda, the series and the 30 newest notes of the pack. In a call, a note on the desk takes its vector from the index, and a search hit close to a phrase becomes a sticker, at most 8 at a time. The query puts the root section's title and the open section's title in front of the phrase. Still to come: the last two or three phrases in the query, the keeper's question title as a query, the budget and the lookup log.
 
 | Rule | Detail |
 |---|---|
 | Parts, not files | a file is split by its headings into parts of a few hundred words; each part carries the title and the heading path, and a result points to the file and the line |
 | Only what changed | a file is indexed again only when its content hash changes; each vector is stored with the name of its model, and a new model means a rebuild |
 | Words and meaning | full text ranking and vectors are searched together, and the two result lists are merged by rank, not by adding scores |
-| Russian word forms | full text search matches "релиза" to "релиз": the Snowball stemmer cuts each word to its stem, when a file is indexed and when you search |
+| Russian word forms | full text search matches "релиза" to "релиз": the Snowball stemmer cuts each word to its stem, when a file is indexed and when you search. A stemmer, not lemmas, so no new dependency; aliases cover the words it gets wrong |
 | One model | the same multilingual embedding model for notes and for speech, with normalised vectors and the prefixes the model asks for |
 | Never in the call | the files are embedded in batches when they are indexed; in a call only the phrase is embedded |
 | Exact search | all vectors sit in one matrix in memory; at this size an exact search takes milliseconds |
 | Scope first | profile, pack and `index: false` filter the parts before ranking |
-| A query with context | the query is the phrase with the open section and its root theme in front, not one bare phrase |
+| A query with context | never one raw phrase: the last two or three phrases with the titles of the root section and the open section in front, or the title of a question the keeper marked |
 | A budget | a prompt gets the best parts up to a token limit, never a whole file cut at a fixed length |
-| Measured | `store-50` and `subjects-30` score every change, and each lookup is logged |
+| Lookup log | every lookup is logged from the start: the query, the results, and what you clicked, pinned or dismissed |
+| Test sets for critical parts only | about 20 questions that must find the right note (`store-50`), and questions to you that must be marked as such (`meet-30`); the rest is judged in real calls |
+| Fine-tuned embeddings | later: decided after a few weeks of real use, and trained from the lookup log |
 
 A stronger model may reorder the top 20 to 50 results where there is time, for details and answers. Tile sizes never wait for it.
 
@@ -178,7 +180,7 @@ Which tool keeps the folder in sync (git or a sync tool) is an open question.
 
 ## One module
 
-The knowledge base is one module with three operations: search, add and read. The hub and the CLI call only these, and later a personal assistant calls the same ones through a tool server. The module imports nothing from the hub or the meeting code. Scope (profile, pack, `index: false`) is checked inside it on every operation, whoever calls it. Two writers are safe: a file is written whole, to a temporary file that is then renamed, and the index is keyed by content hash. Not built yet.
+The knowledge base is one module with three operations: search, add and read. The hub and the CLI call only these, and later a personal assistant calls the same ones through a tool server. The module imports nothing from the hub or the meeting code. Scope (profile, pack, `index: false`) is checked inside it on every operation, whoever calls it. The hub holds no knowledge base logic of its own. The command line uses the module now; the personal assistant gets a tool server on the same module later. Two writers are safe: a file is written whole, to a temporary file that is then renamed, and the index is keyed by content hash. Not built yet.
 
 ## Adding a folder
 
