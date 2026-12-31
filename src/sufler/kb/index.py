@@ -315,6 +315,14 @@ def embedding_provider(config: Config) -> ProviderConfig | None:
     return next((p for p in config.profile("private").providers if p.embed_model), None)
 
 
+def query_provider(config: Config, model: str) -> ProviderConfig | None:
+    """The provider a query to an index of `model` is embedded with, whatever the meeting's
+    profile: one of the private profile with that model, so it is local too."""
+    if not model:
+        return None
+    return next((p for p in config.profile("private").providers if p.embed_model == model), None)
+
+
 def embedder(config: Config) -> tuple[str, Embed | None]:
     """The model the index is embedded with, and how."""
     provider = embedding_provider(config)

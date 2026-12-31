@@ -21,7 +21,7 @@ from sufler.config import Config, Profile, ProviderConfig
 from sufler.events import EventLog, read_log
 from sufler.kb import KB, OutOfScope, Scope, index, write_whole
 from sufler.meeting import Meeting
-from sufler.provider import Gate
+from sufler.provider import Gate, ProviderError
 
 CONCEPTS = (("rollback", "откат", "revert"), ("release", "релиз", "ship"), ("budget", "money"))
 
@@ -169,7 +169,8 @@ def test_kb_03_a_rebuild_gives_the_same_results(tmp_path: Path) -> None:
 
 
 def embedded_in_call(meeting: Meeting) -> list[str]:
-    """The meeting embeds with the model the index was built with, and records each text."""
+    """The meeting embeds with the model the index was built with, the private profile's, and
+    records each text."""
     texts: list[str] = []
     one = embed_counting([])
 
@@ -179,6 +180,8 @@ def embedded_in_call(meeting: Meeting) -> list[str]:
 
     assert meeting.gate
     profile = Profile("company", (replace(LOCAL, embed_model="e"),), True)
+    private = Profile("private", profile.providers, False)
+    meeting.config = replace(meeting.config, profiles={"company": profile, "private": private})
     meeting.gate = Gate(profile, lambda **f: meeting.emit("call", **f), meeting.gate._chat, embed)
     return texts
 
@@ -307,6 +310,89 @@ async def test_every_lookup_is_logged_with_what_you_did_to_its_tile(meeting: Mee
         if e.get("lookup") == first["id"] and e["type"] != "tile"
     ]
     assert done == [("signal", "click"), ("pin", None), ("dismiss", None)]
+
+
+def two_models(meeting: Meeting, private_model: str, reach: bool = True) -> list[tuple[str, str]]:
+    """The company profile embeds phrases with an outside model the index was not built with;
+    the private profile's local provider has `private_model`. Records who embedded what."""
+    calls: list[tuple[str, str]] = []
+    one = embed_counting([])
+
+    def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
+        calls.append((provider.name, text))
+        if provider.local and not reach:
+            raise ProviderError(f"{provider.name} unreachable at {provider.url}: refused")
+        if provider.embed_model == "e":
+            return one([text])[0], 1
+        return [1.0, 0.0, 0.0, 0.0, 0.0], 1
+
+    assert meeting.gate
+    company = Profile("company", (replace(OUTSIDE, embed_model="outside-e"),), True)
+    local = replace(LOCAL, embed_model=private_model)
+    private = Profile("private", (local,), False)
+    meeting.config = replace(meeting.config, profiles={"company": company, "private": private})
+    meeting.gate = Gate(company, lambda **f: meeting.emit("call", **f), meeting.gate._chat, embed)
+    return calls
+
+
+def store_off(meeting: Meeting) -> list[str]:
+    return [e["reason"] for e in read_log(meeting.log.path) if e["type"] == "store_off"]
+
+
+async def test_a_search_embeds_its_query_with_the_index_model_whatever_the_profile(
+    meeting: Meeting,
+) -> None:
+    kb = meeting.config.kb
+    store(kb)
+    index.update(kb, embed_counting([]), "e")
+    calls = two_models(meeting, "e")
+    meeting.emit("pack", pack="backend", skills=[])
+    await say(meeting, 1, "How fast can we revert a bad build?")
+    assert "notes/backend/deploys.md" in {t["source"] for t in meeting.tiles.values()}
+    # The query went to the index's local model; the phrase to the profile's own.
+    assert ("local", "Opening How fast can we revert a bad build?") in calls
+    assert ("outside", "How fast can we revert a bad build?") in calls
+    assert store_off(meeting) == []
+
+
+@pytest.mark.parametrize(
+    ("private_model", "built_with", "reason"),
+    [
+        ("", "e", "the index was embedded with e, and no provider of the private profile has"),
+        ("e2", "e", "the index was embedded with e, the private profile embeds with e2"),
+        ("e", "", "the index was built without embeddings: run `sufler index` to embed it with e"),
+    ],
+)
+async def test_no_index_model_in_reach_is_said_once(
+    meeting: Meeting, private_model: str, built_with: str, reason: str
+) -> None:
+    kb = meeting.config.kb
+    store(kb)
+    index.update(kb, embed_counting([]) if built_with else None, built_with)
+    calls = two_models(meeting, private_model)
+    meeting.emit("pack", pack="backend", skills=[])
+    await say(meeting, 1, "How fast can we revert a bad build?")
+    await say(meeting, 3, "How fast can we revert a bad build?")
+    [said] = store_off(meeting)
+    assert said.startswith(reason)
+    assert lookups(meeting) == []
+    assert {name for name, _ in calls} == {"outside"}
+
+
+async def test_an_index_model_that_does_not_answer_is_said_once_with_the_reason(
+    meeting: Meeting,
+) -> None:
+    kb = meeting.config.kb
+    store(kb)
+    index.update(kb, embed_counting([]), "e")
+    calls = two_models(meeting, "e", reach=False)
+    meeting.emit("pack", pack="backend", skills=[])
+    await say(meeting, 1, "How fast can we revert a bad build?")
+    await say(meeting, 3, "How fast can we revert a bad build?")
+    assert store_off(meeting) == ["local unreachable at http://127.0.0.1:8080/v1: refused"]
+    assert [name for name, _ in calls].count("local") == 2
+    errors = [e for e in read_log(meeting.log.path) if e["type"] == "call" and e.get("error")]
+    assert [e["provider"] for e in errors] == ["local", "local"]
 
 
 STORE_50 = Path(__file__).parent / "fixtures" / "store-50"

@@ -75,6 +75,7 @@ Rules for the index. Built so far: parts, only what changed, words and meaning, 
 | Words and meaning | full text ranking and vectors are searched together, and the two result lists are merged by rank, not by adding scores |
 | Russian word forms | full text search matches "релиза" to "релиз": the Snowball stemmer cuts each word to its stem, when a file is indexed and when you search. A stemmer, not lemmas, so no new dependency; aliases cover the words it gets wrong |
 | One model | the same multilingual embedding model for notes and for speech, with normalised vectors and the prefixes the model asks for |
+| The index's model for queries | a lookup's query is embedded with the model the index was built with, a local provider of the private profile, whatever the meeting's profile embeds phrases with; so the query stays in your network. When that model is not in reach (no provider has it, the index was built with another one, or it does not answer), the call logs one `store_off` event with the reason and the page shows it once |
 | Never in the call | the files are embedded in batches when they are indexed; in a call only the phrase is embedded |
 | Exact search | all vectors sit in one matrix in memory; at this size an exact search takes milliseconds |
 | Scope first | profile, pack and `index: false` filter the parts before ranking |

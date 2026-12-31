@@ -1,7 +1,8 @@
 """OpenAI-style chat adapter (OpenAI, DeepSeek, a local server) behind the profile's gate.
 
 A model is reached only through `Gate.chat`, which calls the providers the meeting's profile
-lists and logs every call, so a scenario can check that no other provider was called."""
+lists and logs every call, so a scenario can check that no other provider was called. The one
+exception is `Gate.embed_by`, which may call a local provider the profile does not list."""
 
 from __future__ import annotations
 
@@ -280,19 +281,31 @@ class Gate:
                 return None
             if not provider.embed_model:
                 continue
-            if on_battery_cpu(provider.url, self._machine()):
-                if provider.name not in self._held:
-                    self._held.add(provider.name)
-                    self._log_call(stage="embed", provider=provider.name, skipped="on battery")
-                continue
-            self._held.discard(provider.name)
-            start = time.monotonic()
-            try:
-                vector, tokens = await asyncio.to_thread(self._embed, provider, text)
-            except ProviderError as exc:
-                self._log_call(stage="embed", provider=provider.name, error=str(exc))
-                continue
-            ms = int((time.monotonic() - start) * 1000)
-            self._log_call(stage="embed", provider=provider.name, tokens=tokens, ms=ms)
-            return vector, provider.embed_model
+            found = await self.embed_by(provider, text)
+            if not isinstance(found, str):
+                return found, provider.embed_model
         return None
+
+    async def embed_by(self, provider: ProviderConfig, text: str) -> list[float] | str:
+        """The embedding from this one provider, whatever the profile lists, or why there is
+        none. The caller picks it: the index's queries go to the index's own local model. Logged
+        like every call, and kept off the laptop's CPU on battery."""
+        if self.closed:
+            return "the call ended"
+        if not provider.local and provider not in self.providers:
+            return f"{provider.name} is neither local nor listed in the {self.profile.name} profile"
+        if on_battery_cpu(provider.url, self._machine()):
+            if provider.name not in self._held:
+                self._held.add(provider.name)
+                self._log_call(stage="embed", provider=provider.name, skipped="on battery")
+            return f"{provider.name} runs on this laptop's CPU, which is on battery"
+        self._held.discard(provider.name)
+        start = time.monotonic()
+        try:
+            vector, tokens = await asyncio.to_thread(self._embed, provider, text)
+        except ProviderError as exc:
+            self._log_call(stage="embed", provider=provider.name, error=str(exc))
+            return str(exc)
+        ms = int((time.monotonic() - start) * 1000)
+        self._log_call(stage="embed", provider=provider.name, tokens=tokens, ms=ms)
+        return vector
