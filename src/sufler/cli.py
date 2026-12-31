@@ -45,7 +45,6 @@ def _run(args: argparse.Namespace, config: config_module.Config) -> int:
 
 
 SPEECH_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "start-speech.sh"
-POWER_CHECK_S = 10
 
 
 def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
@@ -55,8 +54,9 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
     if not SPEECH_SCRIPT.exists():
         print("sufler serve runs from the project checkout: scripts/ is missing.", file=sys.stderr)
         return 1
+    env = {**os.environ, "SUFLER_CPU_WHISPER": config.settings.cpu_whisper_model}
     if args.role == "server":
-        os.execv(SPEECH_SCRIPT, [str(SPEECH_SCRIPT), "--host", "0.0.0.0"])
+        os.execve(SPEECH_SCRIPT, [str(SPEECH_SCRIPT), "--host", "0.0.0.0"], env)
     speech = config.speech
     if not (speech and speech.url and config_module.on_this_machine(speech.url)):
         return _run(args, config)
@@ -69,14 +69,14 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
         # while it may.
         allowed = not config_module.on_battery_cpu(url, config_module.machine_for(config))
         if allowed and not child:
-            child.append(subprocess.Popen([str(SPEECH_SCRIPT)]))
+            child.append(subprocess.Popen([str(SPEECH_SCRIPT)], env=env))
         elif not allowed and child:
             proc = child.pop()
             proc.terminate()
             proc.wait()
 
     def watch() -> None:
-        while not stop.wait(POWER_CHECK_S):
+        while not stop.wait(config.settings.power_check_s):
             follow_power()
 
     follow_power()

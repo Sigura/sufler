@@ -18,14 +18,13 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
-from .config import Machine, SpeechConfig, this_machine
+from .config import Machine, Settings, SpeechConfig, this_machine
 
 RATE = 16000
 CHUNK = RATE * 2 // 10  # 100 ms of 16-bit samples
 RETRY_S = 2
 END_WAIT_S = 30
 # How often a call on a lesser option looks for a better one, and whether it may stay.
-CHECK_S = 10
 OPEN_S = 5
 MIC, OTHERS = 0, 1
 
@@ -133,8 +132,8 @@ def parec(device: str) -> list[str]:
 class Sound:
     """While a meeting from sound runs: records both streams and sends them while not paused to
     the best speech service it reaches, and hands each phrase that comes back to `on_phrase`.
-    The choice is made again when a service goes, and every CHECK_S while a better one may
-    come, so the call never stops because one option went away."""
+    The choice is made again when a service goes, and every `check_s` while a better one
+    may come, so the call never stops because one option went away."""
 
     def __init__(
         self,
@@ -151,7 +150,9 @@ class Sound:
         on_kept: Callable[[datetime, list[tuple[dict[str, Any], datetime]]], None] = (
             lambda start, phrases: None
         ),
+        check_s: float = Settings.speech_check_s,
     ) -> None:
+        self.check_s = check_s
         self.config, self.words = config, words
         self.on_phrase, self.on_trouble, self.paused = on_phrase, on_trouble, paused
         self.recorder, self.machine, self.private = recorder, machine, private
@@ -245,7 +246,7 @@ class Sound:
             if self.kept and self.kept.spans() and not (self.sending and not self.sending.done()):
                 self.sending = asyncio.create_task(self._send_kept(dict(found)[option]))
             while not listen.done():
-                await asyncio.wait([listen], timeout=CHECK_S)
+                await asyncio.wait([listen], timeout=self.check_s)
                 if listen.done() or self.stopping:
                     continue
                 found = options(self.config, self.machine())
@@ -323,7 +324,7 @@ class Sound:
             for _, url in options(self.config, self.machine()):
                 if await self._send_kept(url):
                     return
-            await asyncio.sleep(CHECK_S)
+            await asyncio.sleep(self.check_s)
 
     def _phrase(
         self, msg: dict[str, Any], since: datetime, session: int

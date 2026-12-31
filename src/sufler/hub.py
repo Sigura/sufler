@@ -211,6 +211,7 @@ class Hub:
             chosen,
             None if meeting.profile == "private" else self._kept(meeting),
             kept,
+            self.config.settings.speech_check_s,
         )
         self.sound.start()
 
@@ -334,6 +335,7 @@ class Hub:
                 machine=self.machine,
                 kept=self._kept(meeting),
                 on_kept=functools.partial(self._kept_text, meeting),
+                check_s=self.config.settings.speech_check_s,
             )
             self._wait_for_text(meeting, sound, None)
 

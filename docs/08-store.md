@@ -19,11 +19,14 @@ sufler-kb/
   .index/            the search index; safe to delete
 ```
 
-`settings.json` is optional. Sufler reads it at start and stops with a message on a key it does not know, a value of the wrong type or broken JSON. Its one key so far:
+`settings.json` is optional. Sufler reads it at start and stops with a message on a key it does not know, a value of the wrong type or broken JSON. Its keys:
 
 | Key | Default | Meaning |
 |---|---|---|
 | `cpu_work_on_battery` | `false` | `true` lets speech and embeddings run on this laptop's CPU on battery too (task 8 keeps them off) |
+| `speech_check_s` | `10` | seconds between looks for a better speech service while a call is on a lesser one |
+| `power_check_s` | `10` | seconds between power checks of the laptop's own speech service (`sufler serve --role laptop`) |
+| `cpu_whisper_model` | `"small"` | the whisper model a speech service with no GPU starts with, on the laptop or the server |
 
 Sound is not kept.
 

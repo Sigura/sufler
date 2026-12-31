@@ -24,7 +24,15 @@ from sufler import cli, writer
 from sufler import config as config_module
 from sufler import meeting as meeting_module
 from sufler import sound as sound_module
-from sufler.config import Config, ConfigError, Machine, Profile, ProviderConfig, SpeechConfig
+from sufler.config import (
+    Config,
+    ConfigError,
+    Machine,
+    Profile,
+    ProviderConfig,
+    Settings,
+    SpeechConfig,
+)
 from sufler.events import read_log
 from sufler.hub import Hub
 from sufler.kb import index
@@ -469,7 +477,7 @@ async def started_speech(port: int) -> tuple[FakeSpeech, Server]:
 async def test_a_call_moves_to_the_server_when_it_comes_and_keeps_both_voices_apart(
     tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sound_module, "CHECK_S", 0.1)
+    config = replace(config, settings=Settings(speech_check_s=0.1))
     port = free_port()
     async with Rig(tmp_path, config, script, server=f"ws://127.0.0.1:{port}") as rig:
         await rig.start(title="Sync")
@@ -514,7 +522,7 @@ async def test_on_battery_with_no_gpu_the_laptop_does_no_speech_work(
 async def test_unplugged_on_the_laptop_cpu_the_call_stops_speech_work(
     tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sound_module, "CHECK_S", 0.1)
+    config = replace(config, settings=Settings(speech_check_s=0.1))
     async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=True)) as rig:
         await rig.start(title="Sync")
         assert rig.last_state()["speech"] == "laptop CPU"
@@ -580,7 +588,7 @@ async def test_sound_kept_on_battery_gets_its_text_when_mains_power_comes(
 async def test_a_call_stopped_with_kept_sound_writes_its_files_once_the_text_is_there(
     tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sound_module, "CHECK_S", 0.1)
+    config = replace(config, settings=Settings(speech_check_s=0.1))
     async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=False)) as rig:
         await rig.send(rig.page, type="start", title="Sync")
         assert len(await kept_spans(rig)) == 1
@@ -604,7 +612,7 @@ async def test_a_call_stopped_with_kept_sound_writes_its_files_once_the_text_is_
 async def test_a_hub_restarted_while_a_call_waits_for_its_kept_sound_goes_on_waiting(
     tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sound_module, "CHECK_S", 0.1)
+    config = replace(config, settings=Settings(speech_check_s=0.1))
     async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=False)) as rig:
         await rig.send(rig.page, type="start", title="Sync")
         assert len(await kept_spans(rig)) == 1
@@ -1665,13 +1673,15 @@ def test_each_role_is_one_command(
 ) -> None:
     started: list[list[str]] = []
 
-    def execv(path: str, argv: list[str]) -> None:
+    def execve(path: str, argv: list[str], env: dict[str, str]) -> None:
         started.append(argv)
+        assert env["SUFLER_CPU_WHISPER"] == "small"
         raise SystemExit(0)
 
     class Child:
-        def __init__(self, argv: list[str]) -> None:
+        def __init__(self, argv: list[str], env: dict[str, str]) -> None:
             started.append(argv)
+            assert env["SUFLER_CPU_WHISPER"] == "small"
 
         def terminate(self) -> None:
             started.append(["terminated"])
@@ -1679,7 +1689,7 @@ def test_each_role_is_one_command(
         def wait(self) -> None:
             pass
 
-    monkeypatch.setattr(cli.os, "execv", execv)
+    monkeypatch.setattr(cli.os, "execve", execve)
     plugged = config_module.Machine(gpu=False, mains=True)
     monkeypatch.setattr(config_module, "this_machine", lambda: plugged)
     monkeypatch.setattr(cli.subprocess, "Popen", Child)

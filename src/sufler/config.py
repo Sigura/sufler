@@ -128,6 +128,12 @@ class Settings:
 
     # Speech and embeddings may run on this laptop's CPU on battery too (task 8 keeps them off).
     cpu_work_on_battery: bool = False
+    # While on a lesser speech option, how often a better one is looked for.
+    speech_check_s: float = 10.0
+    # How often the laptop's own speech service checks the power.
+    power_check_s: float = 10.0
+    # The whisper model a speech service with no GPU starts with (scripts/start-speech.sh).
+    cpu_whisper_model: str = "small"
 
 
 @dataclass(frozen=True)
@@ -177,8 +183,13 @@ def load_settings(kb: Path) -> Settings:
     for key, value in raw.items():
         if key not in known:
             raise ConfigError(f"{path}: unknown setting '{key}'; known: {', '.join(known)}")
-        if type(value) is not type(getattr(defaults, key)):
-            raise ConfigError(f"{path}: '{key}' must be {type(getattr(defaults, key)).__name__}")
+        default = getattr(defaults, key)
+        if isinstance(default, float):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+                raise ConfigError(f"{path}: '{key}' must be a number of seconds above 0")
+            raw[key] = float(value)
+        elif type(value) is not type(default) or value == "":
+            raise ConfigError(f"{path}: '{key}' must be a {type(default).__name__}")
     return Settings(**raw)
 
 

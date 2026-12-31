@@ -284,8 +284,11 @@ def test_settings_json_in_the_kb_lets_this_laptops_cpu_work_on_battery(
         and sound_module.options(config.speech, config_module.machine_for(config)) == []
     )
 
-    (kb / "settings.json").write_text('{"cpu_work_on_battery": true}')
+    (kb / "settings.json").write_text(
+        '{"cpu_work_on_battery": true, "speech_check_s": 5, "cpu_whisper_model": "base"}'
+    )
     config = config_module.load(path)
+    assert config.settings == config_module.Settings(True, 5.0, 10.0, "base")
     assert not config_module.on_battery_cpu(here, config_module.machine_for(config))
     assert config.speech and sound_module.options(
         config.speech, config_module.machine_for(config)
@@ -293,8 +296,11 @@ def test_settings_json_in_the_kb_lets_this_laptops_cpu_work_on_battery(
 
     for text, error in (
         ('{"cpu_on_battery": true}', "unknown setting 'cpu_on_battery'"),
-        ('{"cpu_work_on_battery": "yes"}', "'cpu_work_on_battery' must be bool"),
+        ('{"cpu_work_on_battery": "yes"}', "'cpu_work_on_battery' must be a bool"),
         ("{cpu_work_on_battery: true}", "not valid JSON"),
+        ('{"speech_check_s": 0}', "'speech_check_s' must be a number of seconds above 0"),
+        ('{"power_check_s": true}', "'power_check_s' must be a number of seconds above 0"),
+        ('{"cpu_whisper_model": ""}', "'cpu_whisper_model' must be a str"),
     ):
         (kb / "settings.json").write_text(text)
         with pytest.raises(ConfigError, match=error):
