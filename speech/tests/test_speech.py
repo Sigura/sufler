@@ -128,6 +128,18 @@ def test_the_service_sends_phrases_by_stream_and_voice(tmp_path: Path) -> None:
     assert "Anna" in Labels(tmp_path / "labels.json").items
 
 
+def test_a_fast_turn_inside_one_piece_is_split_by_voice(tmp_path: Path) -> None:
+    # Boris answers after 0.2 s, too short a pause to end the piece.
+    turn = b"\x01" + tone(2, 1000) + tone(0.2, QUIET) + tone(2, 3000) + tone(1, QUIET)
+    hello = {"hello": "hub", "languages": ["en"]}
+    got = asyncio.run(_run(tmp_path, "", [turn, b"\x01" + tone(0.1, QUIET)], hello))
+    phrases = [(m["voice"], m["text"], m["start"], m["end"]) for m in got if m["type"] == "phrase"]
+    assert [p[:2] for p in phrases] == [("v1", "said at 1000"), ("v2", "said at 3000")]
+    (_, _, start, cut), (_, _, then, end) = phrases
+    # The cut falls in the pause, and the two parts cover the piece.
+    assert start == 0.0 and 2.0 <= cut == then <= 2.2 and abs(end - 4.8) < 0.05
+
+
 def test_a_wrong_token_gets_nothing(tmp_path: Path) -> None:
     frames = [b"\x01" + tone(2, 1000) + tone(1, QUIET)]
     got = asyncio.run(_run(tmp_path, "secret", frames, {"hello": "hub", "token": "nope"}))

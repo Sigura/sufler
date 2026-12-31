@@ -138,7 +138,7 @@ Needs from devbox: a service on the laptop must reach the server's ports (Syncth
 - Voice labelling happens in the view after the meeting, not during the call.
 - A person file can also be written by hand, for someone with no voice label.
 - Enhancement: naming a voice during the call. Build it only if it is a quick win and naming works well.
-- Not built yet: splitting a piece when the voice changes (fast turns currently put both speakers in v1).
+- A piece of the others of 2 s or more is checked for a second voice, one ECAPA embedding per second; where neighbouring seconds differ, it is cut at the quietest frame within half a second, and each part gets its own text and voice group (a fast turn has no pause long enough to end the piece).
 
 ## 3. The window during a call
 
@@ -228,7 +228,6 @@ Needs from devbox: a service on the laptop must reach the server's ports (Syncth
 
 - Tune the embedding threshold.
 - Build the Interview profile.
-- Split a piece when the voice changes.
 - Review TinyASR.
 - devbox: let a service reach a peer machine by address and port, for the laptop and server roles (Next, task 8).
 - The coding view.

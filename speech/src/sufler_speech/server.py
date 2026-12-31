@@ -19,6 +19,7 @@ import asyncio
 import hmac
 import json
 import os
+import struct
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,7 +29,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 from .engine import FRAME, RATE, Engine
-from .voices import Groups, Labels
+from .voices import JOIN_ABOVE, Groups, Labels, cosine
 
 SPEECH_ABOVE = 0.5
 END_SILENCE_S = 0.6
@@ -40,6 +41,8 @@ LONG_PIECE_S = 6.0
 CUT_WINDOW_S = 1.0
 # Shorter pieces give unreliable voice embeddings: they keep the voice heard last.
 EMBED_MIN_S = 1.0
+# A piece of the others this long is checked, in windows of EMBED_MIN_S, for a second voice.
+TURN_MIN_S = 2 * EMBED_MIN_S
 STREAMS = {0: "me", 1: "others"}
 TOKEN_ENV = "SUFLER_SPEECH_TOKEN"
 FRAME_BYTES = FRAME * 2
@@ -123,6 +126,17 @@ class Cutter:
         return Piece(self.stream, pcm, round(start, 2), round(end, 2))
 
 
+def _quietest(pcm: bytes, around: int, reach: int) -> int:
+    """Where the frame with the least energy ends, of those within `reach` bytes of `around`; of
+    equally quiet frames, the nearest to `around`."""
+    near = []
+    for end in range(FRAME_BYTES, len(pcm) + 1, FRAME_BYTES):
+        if abs(end - around) <= reach:
+            energy = sum(s * s for (s,) in struct.iter_unpack("<h", pcm[end - FRAME_BYTES : end]))
+            near.append((energy, abs(end - around), end))
+    return min(near)[2] if near else around
+
+
 class Session:
     """One meeting: pieces are worked in the order they were cut, one at a time."""
 
@@ -148,11 +162,41 @@ class Session:
 
     async def work(self, send: Callable[[dict[str, Any]], Any]) -> None:
         while (piece := await self.queue.get()) is not None:
-            phrase = await self.phrase(piece)
-            if phrase:
-                await send(phrase)
+            for part, vector in await self.turns(piece):
+                phrase = await self.phrase(part, vector)
+                if phrase:
+                    await send(phrase)
 
-    async def phrase(self, piece: Piece) -> dict[str, Any] | None:
+    async def turns(self, piece: Piece) -> list[tuple[Piece, list[float] | None]]:
+        """A piece of the others cut where the voice changes, each part with the mean vector of
+        its windows: a fast turn has no pause long enough to end the piece."""
+        if piece.stream != "others" or piece.end - piece.start < TURN_MIN_S:
+            return [(piece, None)]
+        size = int(EMBED_MIN_S * RATE) * 2
+        count = len(piece.pcm) // size
+        # The last window takes the rest, so every sample is heard.
+        windows = [piece.pcm[n * size : (n + 1) * size] for n in range(count - 1)]
+        windows.append(piece.pcm[(count - 1) * size :])
+        vectors = [await asyncio.to_thread(self.engine.embed, w) for w in windows]
+        turns = [n for n in range(1, count) if cosine(vectors[n - 1], vectors[n]) <= JOIN_ABOVE]
+        if not turns:
+            return [(piece, None)]
+        # A turn is cut at the quietest frame within half a window of where the voices meet.
+        cuts = [0, *(_quietest(piece.pcm, n * size, size // 2) for n in turns), len(piece.pcm)]
+        firsts = [0, *turns, count]
+        parts: list[tuple[Piece, list[float] | None]] = []
+        for k in range(len(turns) + 1):
+            group = vectors[firsts[k] : firsts[k + 1]]
+            mean = [sum(column) / len(group) for column in zip(*group, strict=True)]
+            start = piece.start + cuts[k] / 2 / RATE
+            end = piece.end if k == len(turns) else piece.start + cuts[k + 1] / 2 / RATE
+            pcm = piece.pcm[cuts[k] : cuts[k + 1]]
+            parts.append((Piece(piece.stream, pcm, round(start, 2), round(end, 2)), mean))
+        return parts
+
+    async def phrase(
+        self, piece: Piece, vector: list[float] | None = None
+    ) -> dict[str, Any] | None:
         text, lang = await asyncio.to_thread(
             self.engine.transcribe, piece.pcm, self.languages, self.words
         )
@@ -160,7 +204,9 @@ class Session:
             return None
         voice, suggest = "me", None
         if piece.stream == "others":
-            if piece.end - piece.start >= EMBED_MIN_S or not self.groups.last:
+            if vector is not None:
+                voice = self.groups.assign(vector)
+            elif piece.end - piece.start >= EMBED_MIN_S or not self.groups.last:
                 vector = await asyncio.to_thread(self.engine.embed, piece.pcm)
                 voice = self.groups.assign(vector)
             else:
