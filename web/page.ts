@@ -78,9 +78,11 @@ function send(message: object): void {
 function warning(m: Message): string {
   const parts: string[] = [];
   const why = String(m.sound_trouble || "No server and on battery.");
-  if (m.speech === "keep") parts.push(`${why} What is said now is not transcribed until a speech service is back.`);
-  else if (m.speech === "off") parts.push(`${why} Private call: what is said now is not transcribed.`);
+  if (m.speech === "keep") parts.push(`${why} The sound is kept, encrypted, and transcribed when a speech service is back.`);
+  else if (m.speech === "off") parts.push(`${why} Private call: what is said now is not transcribed or kept.`);
   else if (m.sound_trouble) parts.push(String(m.sound_trouble));
+  const waiting = Number(m.waiting ?? 0);
+  if (waiting) parts.push(`${waiting} ended call${waiting > 1 ? "s wait" : " waits"} for a speech service: the files are written once the kept sound has its text.`);
   if (m.no_speech === true) {
     parts.push("No speech heard for 20 s. Is the right microphone and output chosen in [speech]?");
   }
@@ -464,9 +466,11 @@ function showOutline(sections: Section[]): void {
 
 function showDone(m: Message): void {
   el("done").classList.add("show");
-  el("done-title").textContent = m.folder
-    ? `Meeting ended. Files are in ${String(m.folder)}`
-    : "Private meeting ended. Nothing was stored.";
+  el("done-title").textContent = m.waiting
+    ? "Meeting ended. Its files are written once the kept sound has its text."
+    : m.folder
+      ? `Meeting ended. Files are in ${String(m.folder)}`
+      : "Private meeting ended. Nothing was stored.";
   el("done-text").textContent = String(m.summary ?? "");
   showTalk((m.sections as Talk[] | undefined) ?? []);
   el("talk-title").hidden = !talk.childElementCount;

@@ -111,6 +111,7 @@ The hub and the window are built and tested in a devbox container with a virtual
 | Voice groups | speechbrain ECAPA embeddings (approved) |
 | Embeddings | a multilingual model |
 | Vector search over the index | numpy, for one matrix in memory (approved) |
+| Kept sound, encrypted on disk | cryptography, AES-GCM (approved) |
 | Russian word forms in full text search | snowballstemmer, the Snowball stemmer for Russian and English (approved) |
 | Diagrams | Mermaid in the page |
 | Code checker sandbox | a WebAssembly Python runtime; SQLite in memory |

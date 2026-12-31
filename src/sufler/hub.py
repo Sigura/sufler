@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
+import hashlib
 import json
 import os
 import shutil
@@ -22,12 +24,12 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from . import writer
-from .config import Config
+from .config import CONFIG_PATH, Config
 from .events import Event, EventLog, clock, read_log
 from .kb import write_whole
 from .meeting import Meeting
 from .provider import Chat, Embed, Gate, chat_once, embed_once
-from .sound import Machine, Sound, parec, this_machine
+from .sound import Kept, Machine, Sound, parec, this_machine
 
 TICK_S = 0.5
 STATIC = {"/": ("index.html", "text/html"), "/page.js": ("page.js", "text/javascript")}
@@ -43,6 +45,10 @@ def state_dir() -> Path:
     path = base / "sufler" if runtime else base
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     return path
+
+
+def data_dir() -> Path:
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "sufler"
 
 
 class Hub:
@@ -71,6 +77,11 @@ class Hub:
         self.machine: Callable[[], Machine] = this_machine
         self.sound_trouble = ""
         self.speech_option = ""
+        # Sound no service could take waits here, encrypted, outside the synced folder.
+        self.kept_root = data_dir() / "kept"
+        self.kept_key = CONFIG_PATH.parent / "kept.key"
+        # Stopped calls that wait for the text of their kept sound before their files are written.
+        self.waiting: set[asyncio.Task[None]] = set()
         # The meeting that just ended, its files as written and its speech session: voices are
         # labelled in the view after the meeting.
         self.last: Meeting | None = None
@@ -185,6 +196,9 @@ class Hub:
             self.speech_option = option
             self._announce()
 
+        def kept(start: datetime, phrases: list[tuple[dict[str, Any], datetime]]) -> None:
+            self._kept_text(meeting, start, phrases)
+
         self.sound = Sound(
             speech,
             list(self.config.names),
@@ -195,8 +209,22 @@ class Hub:
             self.machine,
             lambda: meeting.profile == "private",
             chosen,
+            None if meeting.profile == "private" else self._kept(meeting),
+            kept,
         )
         self.sound.start()
+
+    def _kept(self, meeting: Meeting) -> Kept:
+        path = str(meeting.log.path)
+        folder = self.kept_root / hashlib.sha256(path.encode()).hexdigest()[:16]
+        return Kept(folder, self.kept_key, path)
+
+    def _kept_text(
+        self, meeting: Meeting, start: datetime, phrases: list[tuple[dict[str, Any], datetime]]
+    ) -> None:
+        end = max((at for _, at in phrases), default=start)
+        rows = [msg | {"t": clock(at)} for msg, at in phrases]
+        meeting.kept(clock(start), clock(end), rows)
 
     def make_private(self) -> None:
         """cap-03: from here on only local models are called, and nothing of the meeting stays."""
@@ -204,6 +232,10 @@ class Hub:
         if not meeting or meeting.profile == "private":
             return
         meeting.emit("action", name="private")
+        # A Private call keeps no sound, the sound kept before included.
+        if self.sound and self.sound.kept:
+            self.sound.kept.forget()
+            self.sound.kept = None
         old = meeting.log.path
         listeners = meeting.log.listeners
         meeting.log.close()
@@ -226,19 +258,16 @@ class Hub:
         sound, self.sound, self.sound_trouble, self.speech_option = self.sound, None, "", ""
         if sound:
             await sound.stop()
+        if sound and sound.has_kept():
+            self._wait_for_text(meeting, sound, clock())
+            return
+        if sound and sound.kept:
+            sound.kept.forget()
         await meeting.finish(clock())
         meeting.log.close()
         self.done = {"type": "done", "profile": meeting.profile}
         if self.config.profile(meeting.profile).store:
-            folder = meeting.log.path.parent
-            self.written = await writer.write(meeting, folder, self.gate)
-            writer.people(self.config.kb, list(meeting.voices.values()))
-            # Written only now: a meeting made private leaves no trace, its title included.
-            kind = meeting.header.get("kind", "meeting")
-            chosen = {"kind": kind, "profile": meeting.profile}
-            if kind == "interview":
-                chosen["pack"] = meeting.pack
-            writer.remember(self.config.kb, str(meeting.header.get("title", "")), chosen)
+            self.written = await self._store(meeting, self.gate)
             self.last, self.last_sound = meeting, sound
             self._done_view()
         else:
@@ -249,6 +278,79 @@ class Hub:
         self.meeting = self.gate = None
         self._broadcast(self.done)
         self._announce()
+
+    def _wait_for_text(self, meeting: Meeting, sound: Sound, t: str | None) -> None:
+        """A stopped call with kept sound: its files are written once that sound has its text.
+        Another call can start meanwhile."""
+        if self._on_event in meeting.log.listeners:
+            meeting.log.listeners.remove(self._on_event)
+        if self.meeting is meeting:
+            self.pointer.unlink(missing_ok=True)
+            self.meeting = self.gate = None
+            self.done = {"type": "done", "profile": meeting.profile, "waiting": True}
+            self._broadcast(self.done)
+
+        async def later() -> None:
+            try:
+                await sound.transcribe_kept()
+            finally:
+                await sound.close()
+            await meeting.finish(t)
+            meeting.log.close()
+            await self._store(meeting, meeting.gate)
+            if sound.kept:
+                sound.kept.forget()
+
+        def written(task: asyncio.Task[None]) -> None:
+            self.waiting.discard(task)
+            self._announce()
+
+        task = asyncio.create_task(later())
+        self.waiting.add(task)
+        task.add_done_callback(written)
+        self._announce()
+
+    def _resume_waiting(self) -> None:
+        """Calls that waited for their kept sound when the hub stopped go on waiting."""
+        speech = self.config.speech
+        if not speech:
+            return
+        current = self.pointer.read_text() if self.pointer.exists() else ""
+        for owner in self.kept_root.glob("*/log"):
+            path = Path(owner.read_text())
+            if str(path) == current:
+                continue  # an open call: recover() goes on with it
+            if not path.exists():
+                shutil.rmtree(owner.parent)
+                continue
+            meeting = Meeting.resume(path, self.config)
+            meeting.gate = self._gate(meeting.profile)
+            sound = Sound(
+                speech,
+                [],
+                self._no_phrase,
+                lambda text: None,
+                lambda: False,
+                machine=self.machine,
+                kept=self._kept(meeting),
+                on_kept=functools.partial(self._kept_text, meeting),
+            )
+            self._wait_for_text(meeting, sound, None)
+
+    async def _no_phrase(self, msg: dict[str, Any], at: datetime) -> None:
+        pass
+
+    async def _store(self, meeting: Meeting, gate: Gate | None) -> dict[str, str]:
+        folder = meeting.log.path.parent
+        written = await writer.write(meeting, folder, gate)
+        writer.people(self.config.kb, list(meeting.voices.values()))
+        # Written only now: a meeting made private leaves no trace, its title included.
+        kind = meeting.header.get("kind", "meeting")
+        chosen = {"kind": kind, "profile": meeting.profile}
+        if kind == "interview":
+            chosen["pack"] = meeting.pack
+        writer.remember(self.config.kb, str(meeting.header.get("title", "")), chosen)
+        return written
 
     def _done_view(self) -> None:
         assert self.last and self.done
@@ -326,6 +428,7 @@ class Hub:
             "sound": self.config.speech is not None,
             "sound_trouble": self.sound_trouble,
             "speech": self.speech_option if m else "",
+            "waiting": len(self.waiting),
         }
 
     def _broadcast(self, message: dict[str, Any]) -> None:
@@ -470,6 +573,7 @@ class Hub:
 
     async def serve(self, host: str, port: int, ready: asyncio.Event | None = None) -> None:
         self.recover()
+        self._resume_waiting()
         async with serve(self._handle, host, port, process_request=self._request):
             if ready:
                 ready.set()
