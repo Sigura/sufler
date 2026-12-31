@@ -217,10 +217,14 @@ class Gate:
             try:
                 reply, tokens = await asyncio.to_thread(self._chat, provider, system, material)
             except ProviderError as exc:
-                self._log_call(stage=stage, provider=provider.name, error=str(exc))
+                self._log_call(
+                    stage=stage, provider=provider.name, model=provider.model, error=str(exc)
+                )
                 continue
             ms = int((time.monotonic() - start) * 1000)
-            self._log_call(stage=stage, provider=provider.name, tokens=tokens, ms=ms)
+            self._log_call(
+                stage=stage, provider=provider.name, model=provider.model, tokens=tokens, ms=ms
+            )
             return reply
         return None
 
@@ -257,14 +261,21 @@ class Gate:
                 self._log_call(stage=stage, provider=provider.name, cancelled=True)
                 raise
             except ProviderError as exc:
-                self._log_call(stage=stage, provider=provider.name, error=str(exc))
+                self._log_call(
+                    stage=stage, provider=provider.name, model=provider.model, error=str(exc)
+                )
                 if first:
                     return None
                 continue
             ms = int((time.monotonic() - start) * 1000)
             first_ms = int((first[0] - start) * 1000) if first else None
             self._log_call(
-                stage=stage, provider=provider.name, tokens=tokens, ms=ms, first_ms=first_ms
+                stage=stage,
+                provider=provider.name,
+                model=provider.model,
+                tokens=tokens,
+                ms=ms,
+                first_ms=first_ms,
             )
             return reply
         return None
@@ -304,8 +315,11 @@ class Gate:
         try:
             vector, tokens = await asyncio.to_thread(self._embed, provider, text)
         except ProviderError as exc:
-            self._log_call(stage="embed", provider=provider.name, error=str(exc))
+            model = provider.embed_model
+            self._log_call(stage="embed", provider=provider.name, model=model, error=str(exc))
             return str(exc)
         ms = int((time.monotonic() - start) * 1000)
-        self._log_call(stage="embed", provider=provider.name, tokens=tokens, ms=ms)
+        self._log_call(
+            stage="embed", provider=provider.name, model=provider.embed_model, tokens=tokens, ms=ms
+        )
         return vector

@@ -379,6 +379,10 @@ class Sound:
             self.kept.drop(path)
         return True
 
+    def kept_count(self) -> int:
+        """The kept spans that wait for their text, the one being written included."""
+        return len(list(self.kept.folder.glob("*.kept"))) if self.kept else 0
+
     def has_kept(self) -> bool:
         return bool(self.kept and self.kept.spans())
 

@@ -610,16 +610,26 @@ class Meeting:
         self.emit("outline", t=t, **fields)
 
     async def heard(
-        self, t: str, stream: str, voice: str, suggest: str | None, text: str, lang: str
+        self,
+        t: str,
+        stream: str,
+        voice: str,
+        suggest: str | None,
+        text: str,
+        lang: str,
+        lag_ms: int | None = None,
     ) -> None:
         """A phrase from the speech service. A voice is a group of this meeting only; its name
-        is the label you gave it, else a suggestion from an earlier meeting, else Person N."""
+        is the label you gave it, else a suggestion from an earlier meeting, else Person N.
+        `lag_ms` is the time from the end of the phrase in the sound to its arrival."""
         if self.paused or not text.strip():
             return
         if stream != "me":
             for alert in self.names.mentions(text, t):
                 self.emit("alert", t=alert.t, name=alert.name, text=alert.text)
-        await self.phrase(t, **self._speaker(stream, voice, suggest), lang=lang, text=text.strip())
+        lag = {} if lag_ms is None else {"lag_ms": lag_ms}
+        speaker = self._speaker(stream, voice, suggest)
+        await self.phrase(t, **speaker, lang=lang, text=text.strip(), **lag)
 
     def _speaker(self, stream: str, voice: str, suggest: str | None) -> dict[str, Any]:
         if stream == "me":
