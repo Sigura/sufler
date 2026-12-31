@@ -5,8 +5,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
+import subprocess
 import sys
 import tempfile
+import threading
 import webbrowser
 from pathlib import Path
 
@@ -39,6 +42,52 @@ def _run(args: argparse.Namespace, config: config_module.Config) -> int:
     except KeyboardInterrupt:
         print("Stopped. An open meeting goes on from its log at the next start.")
     return 0
+
+
+SPEECH_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "start-speech.sh"
+POWER_CHECK_S = 10
+
+
+def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
+    """One command per machine, run as a devbox service (task 8). The server serves speech to
+    your network; the laptop runs the hub, and its own speech service when `[speech] url` is
+    on this machine, for when the server does not answer."""
+    if not SPEECH_SCRIPT.exists():
+        print("sufler serve runs from the project checkout: scripts/ is missing.", file=sys.stderr)
+        return 1
+    if args.role == "server":
+        os.execv(SPEECH_SCRIPT, [str(SPEECH_SCRIPT), "--host", "0.0.0.0"])
+    speech = config.speech
+    if not (speech and speech.url and config_module.on_this_machine(speech.url)):
+        return _run(args, config)
+    url = speech.url
+    child: list[subprocess.Popen[bytes]] = []
+    stop = threading.Event()
+
+    def follow_power() -> None:
+        # On battery with no GPU the laptop's CPU does no speech work: the service runs only
+        # while it may.
+        allowed = not config_module.on_battery_cpu(url, config_module.this_machine())
+        if allowed and not child:
+            child.append(subprocess.Popen([str(SPEECH_SCRIPT)]))
+        elif not allowed and child:
+            proc = child.pop()
+            proc.terminate()
+            proc.wait()
+
+    def watch() -> None:
+        while not stop.wait(POWER_CHECK_S):
+            follow_power()
+
+    follow_power()
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        return _run(args, config)
+    finally:
+        stop.set()
+        for proc in child:
+            proc.terminate()
+            proc.wait()
 
 
 def _replay(args: argparse.Namespace, config: config_module.Config) -> int:
@@ -276,16 +325,20 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
 
     run = commands.add_parser("run", help="start the hub and serve its page")
-    run.add_argument("--host", default="127.0.0.1")
-    run.add_argument("--port", type=int, default=8765)
-    run.add_argument(
-        "--allow-host",
-        action="append",
-        default=[],
-        help="one more host name the page may be opened under (127.0.0.1 and localhost always)",
-    )
-    run.add_argument("--open", action="store_true", help="open the page in the browser")
+    serve = commands.add_parser("serve", help="this machine's role, as a devbox service")
+    serve.add_argument("--role", choices=("laptop", "server"), required=True)
+    for hub in (run, serve):
+        hub.add_argument("--host", default="127.0.0.1")
+        hub.add_argument("--port", type=int, default=8765)
+        hub.add_argument(
+            "--allow-host",
+            action="append",
+            default=[],
+            help="one more host name the page may be opened under (127.0.0.1 and localhost always)",
+        )
+        hub.add_argument("--open", action="store_true", help="open the page in the browser")
     run.set_defaults(func=_run)
+    serve.set_defaults(func=_serve)
 
     rep = commands.add_parser("replay", help="feed a saved event log into a new one")
     rep.add_argument("log", type=Path)

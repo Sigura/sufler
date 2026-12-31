@@ -126,7 +126,7 @@ Step 2: built in src/sufler/sound.py (`Kept`) and hub.py (pull request #17, merg
 
 Step 3: built in src/sufler/provider.py and cli.py, not merged yet. On battery with no GPU, an embedding provider on this laptop (a loopback url) is skipped and the next listed one answers; the skip is logged once as a `call` with `skipped`. `sufler index` stops with a message rather than embed the index on the CPU, since a half-embedded index would keep files without vectors, and `sufler search` ranks by full text only. Speech follows the same rule since step 1. Chat calls to a model on this laptop are not held back: the rule names speech and embeddings only. Not tested against a real server: that waits for the devbox change below.
 
-Needs from devbox: a service on the laptop must reach the server's ports (Syncthing at 22000, the speech service at 8790). With `FIREWALL=proxy` a container reaches only the proxy, which passes web requests by host name. devbox lets model servers through by address and port already; the request is the same for a named peer (Still open).
+Step 4: built in src/sufler/cli.py, not merged yet. `sufler serve --role server` starts the speech service for the network, `--role laptop` the hub and the laptop's own speech service; the four `devbox serve` commands are in docs/09-architecture.md, Roles. devbox lets a service reach a named peer with `--peer` (devbox pull request #150), so the laptop reaches the server's ports 22000 and 8790 past the proxy. Not run on the two machines yet.
 
 ## 1. Capture: sound only
 
@@ -235,6 +235,6 @@ Needs from devbox: a service on the laptop must reach the server's ports (Syncth
 - Tune the embedding threshold.
 - Build the Interview profile.
 - Review TinyASR.
-- devbox: let a service reach a peer machine by address and port, for the laptop and server roles (Next, task 8).
+- Run the two roles on the laptop and the server, and check the folder sync and the move to the server's speech (task 8).
 - The coding view.
 - 5 real calls for milestone 1.

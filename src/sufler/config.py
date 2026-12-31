@@ -138,15 +138,18 @@ def this_machine() -> Machine:
     return Machine(gpu, plugged or not batteries)
 
 
+def on_this_machine(url: str) -> bool:
+    host = urlsplit(url).hostname or ""
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def on_battery_cpu(url: str, machine: Machine) -> bool:
     """Work sent to `url` would run on this machine's CPU while it is on battery: it is not
     sent (task 8)."""
-    host = urlsplit(url).hostname or ""
-    try:
-        here = host == "localhost" or ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        here = False
-    return here and not machine.gpu and not machine.mains
+    return on_this_machine(url) and not machine.gpu and not machine.mains
 
 
 def is_local_url(url: str, local_hosts: tuple[str, ...]) -> bool:

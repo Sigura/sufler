@@ -3,8 +3,9 @@
 # devbox service on each side (docs/08-store.md, Where it lives).
 #
 #   scripts/sync.sh id                                   this machine's device ID (made on first use)
-#   scripts/sync.sh run --role server --peer LAPTOP_ID   on the server: devbox serve sync --port 22000 -- ...
+#   scripts/sync.sh run --role server --peer LAPTOP_ID   on the server: devbox serve sync --port LAN_IP:22000 -- ...
 #   scripts/sync.sh run --role laptop --peer SERVER_ID --address tcp://SERVER:22000
+#                                                        on the laptop: devbox serve sync --peer SERVER:22000 -- ...
 #
 # Options of run: --kb DIR (default: kb of ~/.config/sufler/config.toml, else ~/sufler-kb),
 # --listen PORT (22000). Keys and state stay in .sync/ of the project, never in the folder.

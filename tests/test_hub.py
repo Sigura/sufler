@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import os
@@ -19,10 +20,10 @@ from websockets.asyncio.server import Server, serve
 from websockets.exceptions import InvalidStatus
 from websockets.typing import Origin
 
+from sufler import cli, writer
 from sufler import config as config_module
 from sufler import meeting as meeting_module
 from sufler import sound as sound_module
-from sufler import writer
 from sufler.config import Config, ConfigError, Machine, Profile, ProviderConfig, SpeechConfig
 from sufler.events import read_log
 from sufler.hub import Hub
@@ -1657,3 +1658,51 @@ async def test_win_11_the_last_preset_of_a_title_is_offered(
         await rig.send(rig.page, type="action", name="stop")
         await rig.wait("done")
     assert "Secret" not in (config.kb / "presets.json").read_text()
+
+
+def test_each_role_is_one_command(
+    tmp_path: Path, config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[list[str]] = []
+
+    def execv(path: str, argv: list[str]) -> None:
+        started.append(argv)
+        raise SystemExit(0)
+
+    class Child:
+        def __init__(self, argv: list[str]) -> None:
+            started.append(argv)
+
+        def terminate(self) -> None:
+            started.append(["terminated"])
+
+        def wait(self) -> None:
+            pass
+
+    monkeypatch.setattr(cli.os, "execv", execv)
+    plugged = config_module.Machine(gpu=False, mains=True)
+    monkeypatch.setattr(config_module, "this_machine", lambda: plugged)
+    monkeypatch.setattr(cli.subprocess, "Popen", Child)
+    monkeypatch.setattr(cli, "_run", lambda args, config: started.append(["hub"]) or 0)
+    script = str(cli.SPEECH_SCRIPT)
+    with pytest.raises(SystemExit):
+        cli._serve(argparse.Namespace(role="server"), config)
+    assert started == [[script, "--host", "0.0.0.0"]]  # speech for your network
+
+    started.clear()
+    laptop = replace(
+        config, speech=SpeechConfig("ws://127.0.0.1:8790", server="ws://10.0.0.7:8790")
+    )
+    assert cli._serve(argparse.Namespace(role="laptop"), laptop) == 0
+    assert started == [[script], ["hub"], ["terminated"]]
+
+    started.clear()
+    battery = config_module.Machine(gpu=False, mains=False)
+    monkeypatch.setattr(config_module, "this_machine", lambda: battery)
+    assert cli._serve(argparse.Namespace(role="laptop"), laptop) == 0
+    assert started == [["hub"]]  # on battery with no GPU no speech service runs here
+
+    started.clear()
+    no_own = replace(config, speech=SpeechConfig("", server="ws://10.0.0.7:8790"))
+    assert cli._serve(argparse.Namespace(role="laptop"), no_own) == 0
+    assert started == [["hub"]]

@@ -25,6 +25,28 @@ Kotlin with Compose Desktop, which `patchbrush` uses, would also draw the window
 | Knowledge base and index | the notebook and the GPU server, files kept in sync; each builds its own index | hub and command line, through the knowledge base module |
 | Outside providers | internet | hub |
 
+## Roles
+
+The same code runs on both machines, each as devbox services in its role: one for the folder (`scripts/sync.sh`, docs/08-store.md) and one for Sufler. On the laptop, the second service reaches the server's ports through `--peer`, past the proxy; devbox looks up the name when the service starts, so after the server's address changes, `devbox doctor` says so and the service is stopped and started again.
+
+| Role | Folder | Sufler |
+|---|---|---|
+| Server (GPU) | `devbox serve sync --port <server LAN IP>:22000 -- scripts/sync.sh run --role server --peer <laptop ID>` | `devbox serve sufler --port <server LAN IP>:8790 -- uv run sufler serve --role server` |
+| Laptop | `devbox serve sync --peer server.lan:22000 -- scripts/sync.sh run --role laptop --peer <server ID> --address tcp://server.lan:22000` | `devbox serve sufler --port 8765 --peer server.lan:8790 -- uv run sufler serve --role laptop` |
+
+`sufler serve --role server` starts the speech service for your network (`scripts/start-speech.sh --host 0.0.0.0`); it needs a token in `SUFLER_SPEECH_TOKEN`, from the `ENV_FILE` of `.devbox.conf`. `--role laptop` runs the hub, as `sufler run` does, and the laptop's own speech service when `[speech] url` is on this machine, while the laptop has a GPU or mains power: power is checked every 10 seconds. The laptop's config names the server and lets its name count as your network:
+
+```toml
+local_hosts = ["server.lan"]
+
+[speech]
+server = "ws://server.lan:8790"
+url = "ws://127.0.0.1:8790"
+token_env = "SUFLER_SPEECH_TOKEN"
+```
+
+Not checked yet on the two machines: whether the page opens through `--port 8765` with the hub listening on 127.0.0.1 inside the service; if it does not, add `--host 0.0.0.0` (the port is still published on localhost only). The check for the folder: a file written on one side shows up on the other within a few seconds; if not, `devbox doctor`, `devbox net log` and `ufw` on both machines.
+
 Index, search and import live in one knowledge base module with three operations: search, add and read. The hub calls it and holds no knowledge base logic. The command line uses it now, and the personal assistant gets a tool server on the same module later. Scope is enforced inside the module, whichever side asks.
 
 A notebook is a thin installation: the hub, plus the speech service when it has a GPU. The second notebook installs the same and syncs the same knowledge base. If the GPU server cannot be reached, the hub works from its local copy and the files sync later.

@@ -183,8 +183,8 @@ Syncthing was chosen on 2026-12-31. It runs on both machines and syncs both ways
 It runs as a devbox service on each side, from `scripts/sync.sh`. The script writes the whole Syncthing config on every start: one folder, one peer, no discovery, no relays, no NAT traversal and no web page, so it talks to the other machine only. Keys stay in `.sync/` of the project.
 
 1. On each machine, mount the folder into the devbox (`RW_MOUNTS`) and run `scripts/sync.sh id` for its device ID.
-2. Server: `devbox serve sync --port 22000 -- scripts/sync.sh run --role server --peer <laptop ID>`.
-3. Laptop: `devbox serve sync -- scripts/sync.sh run --role laptop --peer <server ID> --address tcp://<server>:22000`.
+2. Server: `devbox serve sync --port <server LAN IP>:22000 -- scripts/sync.sh run --role server --peer <laptop ID>`, published on the LAN address, not localhost.
+3. Laptop: `devbox serve sync --peer server.lan:22000 -- scripts/sync.sh run --role laptop --peer <server ID> --address tcp://server.lan:22000`; `--peer` lets the service reach the server's port past the proxy.
 
 The laptop's service can reach the server only once devbox lets a service through to a peer's address and port (docs/15-requests.md, task 8).
 
