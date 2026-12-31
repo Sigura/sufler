@@ -4,6 +4,65 @@ Every enhancement and decision asked for from 2026-12-30 to 2026-12-31, grouped 
 
 The page [schemes.html](schemes.html) draws how the data, the context for the models, the window and the names must work. Open it in a browser.
 
+## Next
+
+Tasks in the order to build them, added on 2026-12-31. Each one is a prompt for a session and ships with the quick-win skill. Done means `scripts/check.sh` passes.
+
+### 1. Context in matching, and dismiss as a signal
+
+Three decisions of 2026-12-31, in docs/03-sections.md and docs/05-windows.md; read them first and follow their wording.
+
+1. No main agent: the outline is the memory. When a phrase is embedded for tile matching, put the root section title and the open section title in front of it.
+2. Tiles tied to the open section get a signal multiplier. Propose the value as a named constant to tune later.
+3. Every tile shows an × at all times, not only on hover (web/page.ts, src/sufler/web/index.html). A dismissed subject counts as not useful and does not come back in the same call, from the keeper or from search.
+
+Add or extend scenario tests for each.
+
+### 2. Make the architecture ready for answers (no answer card yet)
+
+Answers to questions are not built and will not be built in this task. Prepare three things they need, so nothing has to be reworked later. Read docs/04-answers.md and src/sufler/provider.py first.
+
+1. Streaming: Gate gets a streaming chat call next to chat(); the details writer uses it, and the page appends text to a tile as it arrives. The event log stores the final text once, so a replay gives the same result.
+2. A model per stage: the config can name a provider and model per stage (keeper, details, compact, summary, later answer) inside a profile, with today's behaviour as the default when nothing is set. Private still uses local providers only.
+3. Cancelling: a running writer call can be stopped when its tile is removed or replaced, building on the fix for win-16.
+
+Measure and log the time to first words for details.
+
+### 3. Sources of decisions, and people files
+
+Two decisions of 2026-12-31, in docs/08-store.md; read it first.
+
+1. Each decision and each task in summary.md carries its source: who said it, when, and a relative link to its line in transcript.md. The compact form of a section already keeps phrase ids (src/sufler/keeper.py compact); use them.
+2. people/<name>.md: created when you name a voice after a call, and also when you write one by hand without a voice. A generated file lists what the person asked and decided, with links to the meetings. Your own lines in the file are never overwritten; say how generated and hand-written parts are kept apart before building it.
+
+Voice prints stay with the speech service and never enter the knowledge base. Add scenario tests.
+
+### 4. The knowledge base as its own module
+
+Read docs/08-store.md, docs/06-packs.md, docs/12-pieces.md and the sto-* and kb-* rows of docs/11-scenarios.md first. The docs decide; where the code disagrees, the code changes.
+
+Why: a personal assistant will later use the same knowledge base through a tool server, so the hub must not own this logic. The target is 10,000 Markdown files.
+
+Boundary:
+
+- A module, src/sufler/kb/ or one file if it stays small, with three operations: search, add, read. It imports nothing from the hub or the meeting code.
+- The hub and the CLI call only these operations. Move the knowledge base reads of writer.py behind them where they overlap; do not refactor anything else.
+- Scope (profile, pack, `index: false`) is enforced inside the module on every operation, whoever calls it.
+- Safe with two writers: files are written whole (temp file, then rename), and the index is keyed by content hash.
+
+Steps, each with tests:
+
+1. Index in SQLite: parts by heading with the title and heading path in front, full text search, one vector per part, a content hash per file, the model name stored with the vectors, the same results after a rebuild.
+2. Indexing outside a call, in batches; in a call only the phrase is embedded.
+3. Search: full text rank and vector rank merged by reciprocal rank fusion, scope before ranking, results with file and line; `sufler search "text"` (kb-05).
+4. `sufler add <path> --scope ... --pack ...` as docs/08-store.md describes it (kb-07 to kb-09).
+5. A bounded desk: agenda, series tiles and a capped number of subject tiles; a search hit becomes a tile when the talk reaches it; the keeper's prompt no longer grows with the number of notes.
+6. The `store-50` fixture with 20 lookups and a test that reports how many land in the top 5 (sto-01).
+
+Rules: no new dependency without your yes; the proposal step of `sufler add` never calls an outside provider; existing scenario tests keep passing. If the change is too large for one pull request, stop after step 3, open it, and say what is left.
+
+State on 2026-12-31: steps 1, 2, 3, 5 and 6 are built in src/sufler/index.py (pull requests #5 and #6, not merged yet). The stemmer was chosen over lemmas, and numpy is approved. Left: step 4, the module boundary (search, add and read as the only entry points; writer.brief() still reads `notes/` itself), whole-file writes for two writers, and checking that the keeper's prompt does not grow with the notes.
+
 ## 1. Capture: sound only
 
 - Meeting text comes only from OS sound. The microphone is me; the monitor source (speakers or headphones) is everyone else.
@@ -88,7 +147,7 @@ The page [schemes.html](schemes.html) draws how the data, the context for the mo
 - The folder lives on both machines and is kept in sync. The server is also the backup. Each machine builds its own index from the files.
 - The server does the GPU work, speech and embeddings, when the laptop is busy or on battery.
 - It must hold 10,000 Markdown files. Search is by words and by meaning together.
-- Not built yet: the index, the split between the desk and the store, and the rules on the Knowledge base page.
+- The index, the split between the desk and the store, and `store-50` are built (pull requests #5 and #6). Not built yet: `sufler add`, the module boundary for a tool server, and the rest of the rules on the Knowledge base page (Next, task 4).
 
 ## 10. Answers
 
@@ -104,6 +163,5 @@ The page [schemes.html](schemes.html) draws how the data, the context for the mo
 - Review TinyASR.
 - 5 real calls for milestone 1.
 - The coding view.
-- The index for 10,000 files, and how Russian word forms are matched.
 - Is the title of an interview the company name, so a second round finds the first?
 - Which tool keeps the folder in sync between the laptop and the server.

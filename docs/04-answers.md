@@ -74,7 +74,7 @@ The review method comes from `llm_coder`, where a reviewer model reads the coder
 
 ## Providers
 
-One config file lists providers. Each profile picks a fast model for the outline keeper and a strong model for the answer writer.
+One config file lists providers. Each profile picks a fast model for the outline keeper and a strong model for the answer writer. A profile can name a provider and model per stage: keeper, details, compact, summary and, later, answer. A stage with none set uses the first listed provider that answers, as today, and Private still uses local providers only. Not built yet (docs/15-requests.md, Next, task 2).
 
 | Provider | Use |
 |---|---|

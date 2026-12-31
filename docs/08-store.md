@@ -112,3 +112,21 @@ On both machines, kept in sync. The laptop works from its own copy, so a lookup 
 | GPU work | speech and embeddings go to the server when the laptop is busy or on battery |
 
 Which tool keeps the folder in sync (git or a sync tool) is an open question.
+
+## One module
+
+The knowledge base is one module with three operations: search, add and read. The hub and the CLI call only these, and later a personal assistant calls the same ones through a tool server. The module imports nothing from the hub or the meeting code. Scope (profile, pack, `index: false`) is checked inside it on every operation, whoever calls it. Two writers are safe: a file is written whole, to a temporary file that is then renamed, and the index is keyed by content hash. Not built yet.
+
+## Adding a folder
+
+`sufler add <path> --scope ... --pack ...` brings existing files into the knowledge base.
+
+| Step | What happens |
+|---|---|
+| Scan | lists the text, Markdown and PDF files under the path |
+| Propose | a local model proposes a title, tags and aliases per file; an outside provider is never called |
+| Review | a table of the proposals; nothing is copied until you confirm |
+| Copy | each file is copied under `notes/` with front matter: scope, pack, tags, aliases |
+| Report | how many files were added, changed, skipped, and why |
+
+A second run adds only new and changed files, and keeps the tags and aliases you edited. Not built yet.
