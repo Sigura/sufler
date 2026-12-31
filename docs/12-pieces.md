@@ -63,11 +63,12 @@ State on 2026-12-31, from the pieces above, the tasks on the Requests page and t
 | 3 | 3/4 | piece 9 | packs, signals | 🟡 | Data Scientist pack, type changed during the call, signals size the tiles, the Interview profile; no Personal profile |
 | 3 | 4/4 | piece 12 | preparation | 🟡 | brief, series by tag or title (#15); no likely questions, no rehearsal |
 | 4. Rest | 1/1 | pieces 6 part 2, 11 | two-language cards, Wayland | ⬜ | |
-| Next | 1–7/11 | tasks 1 to 7 | matching, answers, sources, kb module, lookup log, tiles, series | ✅ | #8 to #16 |
-| Next | 8/11 | task 8, step 1 | order of speech options | ✅ | server GPU, laptop GPU, laptop CPU on mains, move without stopping the call (#17) |
-| Next | 9/11 | task 8, step 2 | kept sound | ✅ | encrypted, transcribed later, calls that wait for their text (#17) |
-| Next | 10/11 | task 8, step 3 | no CPU work on battery | 🔨 | embeddings skip the laptop's CPU, the index waits for mains power (#18) |
-| Next | 11/11 | task 8, step 4 | one command per role | 🔨 | `sufler serve --role`, `devbox serve` with `--peer` (#18); checked in one container, not on the two machines yet |
+| Next | 1–7/12 | tasks 1 to 7 | matching, answers, sources, kb module, lookup log, tiles, series | ✅ | #8 to #16 |
+| Next | 8/12 | task 8, step 1 | order of speech options | ✅ | server GPU, laptop GPU, laptop CPU on mains, move without stopping the call (#17) |
+| Next | 9/12 | task 8, step 2 | kept sound | ✅ | encrypted, transcribed later, calls that wait for their text (#17) |
+| Next | 10/12 | task 8, step 3 | no CPU work on battery | ✅ | embeddings skip the laptop's CPU, the index waits for mains power (#18); your choice in `settings.json` (#19) |
+| Next | 11/12 | task 8, step 4 | one command per role | 🟡 | `sufler serve --role`, `devbox serve` with `--peer` (#18); checked in one container, not on the two machines yet |
+| Next | 12/12 | task 8, step 5 | the small model only on your OK | ✅ | Start, Dismiss and Always HQ in the top bar (#19) |
 
 | Milestone | ✅ | 🟡 | 🔨 | ⬜ | Tasks |
 |---|---|---|---|---|---|
@@ -75,8 +76,8 @@ State on 2026-12-31, from the pieces above, the tasks on the Requests page and t
 | 2. Meeting helper | 1 | 1 | | 1 | 3 |
 | 3. Interview helper | | 3 | | 1 | 4 |
 | 4. Rest | | | | 1 | 1 |
-| Next | 9 | | 2 | | 11 |
-| All | 12 | 6 | 2 | 4 | 24 |
+| Next | 11 | 1 | | | 12 |
+| All | 14 | 7 | | 4 | 25 |
 
 ## Open questions
 

@@ -121,7 +121,7 @@ li { margin-bottom: 6px; }
       <rect x="364" y="92" width="232" height="32" rx="3" class="g"/><text x="374" y="113" class="m">notes/</text><text x="470" y="113" class="s">your subjects</text>
       <rect x="364" y="130" width="232" height="32" rx="3" class="g"/><text x="374" y="151" class="m">packs/</text><text x="470" y="151" class="s">one per kind of call</text>
       <rect x="364" y="168" width="232" height="32" rx="3" class="g"/><text x="374" y="189" class="m">meetings/</text><text x="470" y="189" class="s">one folder per call</text>
-      <rect x="364" y="206" width="232" height="32" rx="3" class="g"/><text x="374" y="227" class="m">people/</text><text x="470" y="227" class="s">planned</text>
+      <rect x="364" y="206" width="232" height="32" rx="3" class="g"/><text x="374" y="227" class="m">people/</text><text x="470" y="227" class="s">one file per person</text>
 
       <rect x="350" y="310" width="260" height="60" rx="5" class="d"/>
       <text x="364" y="334" class="t">Search index</text>
@@ -147,7 +147,7 @@ li { margin-bottom: 6px; }
       <polyline points="610,340 830,340 830,178" class="l" marker-end="url(#ar1)"/><text x="626" y="333" class="s">match by key word and meaning</text>
       <line x1="720" y1="226" x2="612" y2="226" class="l" marker-end="url(#ar1)"/><text x="626" y="219" class="s">written back</text>
     </svg>
-    <figcaption>The record of one call becomes input for the next call with the same title. Sound is never kept.</figcaption>
+    <figcaption>The record of one call becomes input for the next call of its series. Sound is kept only until its text is written.</figcaption>
   </figure>
 
   <h3>Meeting and interview use the same store in different ways</h3>
@@ -155,10 +155,10 @@ li { margin-bottom: 6px; }
   <table>
     <tr><th></th><th>Meeting</th><th>Interview</th></tr>
     <tr><td>You prepare</td><td>an agenda, product words, notes on the subject</td><td>subject documents with tags, likely questions, your stories</td></tr>
-    <tr><td>What selects the data</td><td>the title: meetings with the same title are a series</td><td>the type, which is a pack; <code>Data Scientist</code> is the default</td></tr>
+    <tr><td>What selects the data</td><td>your tags in the title: meetings that share one are a series; with no tag, meetings with the same title</td><td>the type, which is a pack; <code>Data Scientist</code> is the default</td></tr>
     <tr><td>Desk before the call</td><td>agenda items, decisions and open tasks from the last meeting of the series, people of the series</td><td>the pack's subject documents; a first interview has no "last time"</td></tr>
     <tr><td>During the call</td><td>tiles from the agenda, notes and earlier meetings grow when the talk touches them</td><td>the same tiles and rules; you can switch the type, and the note tiles swap to the new pack</td></tr>
-    <tr><td>Who may see the text</td><td>the profile: Company or Private</td><td>the Interview profile (planned)</td></tr>
+    <tr><td>Who may see the text</td><td>the profile: Company or Private</td><td>the Interview profile</td></tr>
     <tr><td>Kept after</td><td colspan="2">a folder under <code>meetings/</code> with the transcript, outline and summary; a private call leaves no trace</td></tr>
   </table>
   </div>
@@ -383,7 +383,7 @@ li { margin-bottom: 6px; }
       <line x1="740" y1="256" x2="682" y2="256" class="l" stroke-dasharray="5 4" marker-end="url(#ar4)"/><text x="690" y="249" class="s">builds</text>
 
       <rect x="240" y="336" width="440" height="50" rx="5" class="b"/>
-      <text x="252" y="357" class="t">Next call with the same title</text>
+      <text x="252" y="357" class="t">Next call of the series</text>
       <text x="252" y="374" class="s">the brief shows People tiles; a known voice is offered as "Anna?"</text>
       <line x1="330" y1="292" x2="330" y2="334" class="l" marker-end="url(#ar4)"/><text x="340" y="318" class="s">a suggestion only</text>
       <line x1="580" y1="292" x2="580" y2="334" class="l" stroke-dasharray="5 4" marker-end="url(#ar4)"/><text x="590" y="318" class="s">People tiles</text>
@@ -397,7 +397,7 @@ li { margin-bottom: 6px; }
     <li>In the view after the call you name voices, fix sections, and mark which tiles were useful.</li>
     <li>Each name you give rewrites that meeting's files, so the stored transcript says "Anna" instead of "Person 2".</li>
     <li>The summary's prep list offers additions, such as a question you answered weakly or a misspelled product word. Only the ones you accept go into the pack.</li>
-    <li>The next call with the same title opens with this meeting's decisions, your open tasks and the people of the series on the desk.</li>
+    <li>The next call of the series opens with this meeting's decisions, your open tasks and the people of the series on the desk.</li>
   </ol>
 </section>
 
