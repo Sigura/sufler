@@ -704,6 +704,18 @@ def test_on_battery_with_no_gpu_the_laptop_does_not_embed_the_index(
     assert not index.path_of(config.kb).exists()
 
 
+async def test_a_replay_embeds_and_searches_a_phrase_the_flags_marked(meeting: Meeting) -> None:
+    kb = meeting.config.kb
+    store(kb)
+    index.update(kb, embed_counting([]), "e")
+    texts = embedded_in_call(meeting)
+    await say(meeting, 1, "Hello everyone.")
+    # A cue marks a boundary before this phrase; the replay must still embed it.
+    flagged = await say(meeting, 2, "Next topic: how fast can we revert a bad build?")
+    assert "Next topic: how fast can we revert a bad build?" in texts
+    assert flagged in {e["phrase"] for e in lookups(meeting)}
+
+
 async def test_a_note_without_a_scope_stays_out_of_company_calls_and_is_listed(
     meeting: Meeting, capsys: pytest.CaptureFixture[str]
 ) -> None:

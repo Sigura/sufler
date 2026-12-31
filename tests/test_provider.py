@@ -256,7 +256,12 @@ async def test_on_battery_with_no_gpu_no_embedding_runs_on_this_laptops_cpu() ->
     await gate.embed("two")
     assert asked == ["server", "server"]
     assert [c for c in calls if c.get("skipped")] == [
-        {"stage": "embed", "provider": "local", "skipped": "on battery"}  # logged once
+        {
+            "stage": "embed",
+            "provider": "local",
+            "model": "bge-m3",
+            "skipped": "on battery",
+        }  # logged once
     ]
     machine = config_module.Machine(gpu=False, mains=True)
     await gate.embed("three")

@@ -5,6 +5,7 @@ or file path."""
 from __future__ import annotations
 
 import statistics
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -50,11 +51,11 @@ def numbers(
     now = now or (events[-1]["t"] if events else start)
     length = max(_since(start, now), 1.0)
 
-    def rate(found: list[Event]) -> dict[str, Any]:
+    def rate(found: list[Event], count: Callable[[Event], int] = lambda e: 1) -> dict[str, Any]:
         recent = [e for e in found if length - MINUTE_S < _since(start, e["t"]) <= length]
         return {
-            "last_minute": len(recent),
-            "average": round(len(found) * MINUTE_S / length, 1),
+            "last_minute": sum(map(count, recent)),
+            "average": round(sum(map(count, found)) * MINUTE_S / length, 1),
         }
 
     calls = [e for e in events if e["type"] == "call"]
@@ -104,7 +105,7 @@ def numbers(
             "waiting": int(speech[-1].get("kept", 0)) if speech else 0,
         },
         "models": sorted(models.values(), key=lambda r: (r["stage"], r["provider"], r["model"])),
-        "embeddings": rate(embeds),
+        "embeddings": rate(embeds, lambda e: int(e.get("texts", 1))),
         "searches": rate(searches),
         "lookups": [_lookup(e, titles, full) for e in shown],
         "tiles": {

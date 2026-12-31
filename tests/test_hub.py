@@ -37,7 +37,7 @@ from sufler.config import (
 )
 from sufler.events import read_log
 from sufler.hub import Hub
-from sufler.kb import index
+from sufler.kb import KB, Scope, index
 from sufler.meeting import Meeting
 from sufler.provider import Gate, ProviderError
 from sufler.replay import replay, score
@@ -143,7 +143,7 @@ class Rig:
         await asyncio.gather(self.server, self.reader, return_exceptions=True)
         for task in self.hub.waiting:
             task.cancel()
-        await asyncio.gather(*self.hub.waiting, return_exceptions=True)
+        await asyncio.gather(*self.hub.waiting, *self.hub.indexing, return_exceptions=True)
         if self.hub.sound:
             await self.hub.sound.stop()
         if self.hub.last_sound:
@@ -213,6 +213,20 @@ async def test_cap_06_listens_only_between_start_and_stop(
         assert not list(folder.glob("*.wav")) and not list(folder.glob("*.ogg"))
         alerts = [m for m in rig.messages if m["type"] == "alert"]
         assert [a["text"] for a in alerts] == ["Artur, is the rollback ready?"]  # cap-05
+
+
+async def test_a_stored_call_is_searchable_once_you_built_the_index(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    index.update(config.kb)  # `sufler index` ran once, with no embedding model
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(title="Mobile sync")
+        await rig.say("We ship the rollback flag on Friday.")
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+        await asyncio.gather(*rig.hub.indexing)
+    found = KB(config.kb, Scope("company", "")).search("rollback flag")
+    assert any(h.path.startswith("meetings/") for h in found)
 
 
 async def test_your_own_name_in_your_own_speech_raises_no_alert(
@@ -503,6 +517,22 @@ async def test_the_speech_option_and_the_delay_of_each_phrase_are_logged(
     first, second = [e for e in events if e["type"] == "phrase"]
     assert 100 <= first["lag_ms"] < 5000
     assert "lag_ms" not in second  # a phrase with no end time, as a replay of phrases has
+
+
+async def test_ui_03_text_more_than_5_s_late_turns_the_top_bar_red(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start()
+        assert rig.last_state()["late"] is False
+        # The phrase ended 6 s before the session began, so it arrives about 6 s late.
+        await rig.speech.say("others", "v1", "We ship on Friday.", -6.1, end=-6)
+        await asyncio.sleep(0.05)
+        assert rig.last_state()["late"] is True
+        await asyncio.sleep(0.2)
+        await rig.speech.say("others", "v1", "On time again.", 0.1, end=0.15)
+        await asyncio.sleep(0.05)
+        assert rig.last_state()["late"] is False
 
 
 async def test_a_speech_event_follows_the_count_of_kept_spans(

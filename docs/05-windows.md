@@ -192,7 +192,7 @@ The debug panel shows how Sufler itself is doing during the call. It is hidden a
 | Delays | in ms, the last, the median and the worst: from the end of a phrase in the sound to its text, from the text to the outline update, from a click to the first words of the details |
 | Speech | the speech option in use, the phrases from speech per minute, and the kept spans that wait for a speech service |
 | Models | per stage: the provider, the model, the calls, the errors and the tokens |
-| Per minute | embeddings and searches, over the last minute and as the average of the call |
+| Per minute | texts embedded (one request can hold several) and searches, over the last minute and as the average of the call |
 | Lookups | the last 10 searches: the time, the query, each result as file, line and closeness, and the tile it made |
 | Tile under the pointer | its signals with their reasons and closeness, its sizes, its penalty and whether it is muted; the panel keeps the last tile when the pointer leaves the tiles |
 | Updates | the hub sends the numbers once a second, and only while a window has the panel open |

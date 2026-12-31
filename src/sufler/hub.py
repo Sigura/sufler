@@ -9,6 +9,8 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -25,11 +27,20 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from . import report, writer
-from .config import CONFIG_PATH, SETTINGS_NAME, Config, Machine, machine_for
+from .config import (
+    CONFIG_PATH,
+    SETTINGS_NAME,
+    Config,
+    Machine,
+    ProviderConfig,
+    machine_for,
+    on_battery_cpu,
+)
 from .events import Event, EventLog, clock, read_log
+from .kb import index as kb_index
 from .kb import write_whole
 from .meeting import Meeting
-from .provider import Chat, Embed, Gate, chat_once, embed_batch
+from .provider import Chat, Embed, Gate, ProviderError, chat_once, embed_batch
 from .sound import Kept, Sound, parec, started
 
 TICK_S = 0.5
@@ -38,6 +49,7 @@ VIEW_EVENTS = {"phrase", "outline", "compact"}
 WORD_EVENTS = {"tile", "signal"}
 # A wrong microphone or output device is costly to notice late.
 NO_SPEECH_S = 20
+LATE_MS = 5000  # ui-03: text this late turns the top bar red
 DEBUG_S = 1.0
 
 
@@ -74,6 +86,7 @@ class Hub:
         self.done: dict[str, Any] | None = None
         self.last_heard = 0.0
         self.no_speech = False
+        self.late = False
         self.sound: Sound | None = None
         self.recorder = parec
         self.machine: Callable[[], Machine] = lambda: machine_for(config)
@@ -84,6 +97,8 @@ class Hub:
         self.kept_key = CONFIG_PATH.parent / "kept.key"
         # Stopped calls that wait for the text of their kept sound before their files are written.
         self.waiting: set[asyncio.Task[None]] = set()
+        self.indexing: set[asyncio.Task[None]] = set()
+        self._index_lock = asyncio.Lock()
         self.kept_notice = ""  # kept sound deleted at start for its age, said until a call starts
         # The meeting that just ended, its files as written and its speech session: voices are
         # labelled in the view after the meeting.
@@ -146,6 +161,7 @@ class Hub:
         title = title.strip() or "Call"
         kind, pack = self._preset(kind, pack, title)
         self.kept_notice = ""
+        self.late = False
         now = datetime.now()
         if self.config.profile(profile).store:
             name = f"{now:%Y-%m-%d-%H%M}-{writer.slug(title)}"
@@ -190,8 +206,10 @@ class Hub:
         async def heard(msg: dict[str, Any], at: datetime) -> None:
             arrived = datetime.now()
             self.last_heard = time.monotonic()
-            if self.no_speech:
-                self.no_speech = False
+            lag = _lag_ms(msg, at, arrived)
+            late = self.late if lag is None else lag > LATE_MS
+            if self.no_speech or late != self.late:
+                self.no_speech, self.late = False, late
                 self._announce()
             await meeting.heard(
                 clock(at),
@@ -200,7 +218,7 @@ class Hub:
                 msg.get("suggest") if isinstance(msg.get("suggest"), str) else None,
                 str(msg.get("text", "")),
                 str(msg.get("lang", "en")),
-                _lag_ms(msg, at, arrived),
+                lag,
             )
 
         def trouble(text: str) -> None:
@@ -411,7 +429,38 @@ class Hub:
         if kind == "interview":
             chosen["pack"] = meeting.pack
         writer.remember(self.config.kb, str(meeting.header.get("title", "")), chosen)
+        self._reindex()
         return written
+
+    def _reindex(self) -> None:
+        """Once `sufler index` has built the index, the hub keeps it up to date: after each
+        stored call and at its start, so files you edited are found too. In a thread, and like
+        `sufler index`, never on the laptop's CPU on battery: the next update catches up."""
+        if not kb_index.path_of(self.config.kb).exists():
+            return
+        provider = kb_index.embedding_provider(self.config)
+        if provider and on_battery_cpu(provider.url, self.machine()):
+            return
+        task = asyncio.create_task(self._index_now(provider))
+        self.indexing.add(task)
+        task.add_done_callback(self.indexing.discard)
+
+    async def _index_now(self, provider: ProviderConfig | None) -> None:
+        embed: kb_index.Embed | None = None
+        model = ""
+        if provider:
+            batch, model = self.embed, provider.embed_model
+
+            def embed(texts: list[str]) -> list[list[float]]:
+                return batch(provider, texts)[0]
+
+        async with self._index_lock:
+            try:
+                await asyncio.to_thread(kb_index.update, self.config.kb, embed, model)
+            except (ProviderError, OSError, sqlite3.Error) as exc:
+                print(
+                    f"The index was not updated: {exc}. It catches up next time.", file=sys.stderr
+                )
 
     async def _report(self, ws: ServerConnection, full: bool) -> None:
         """The report of the call that just ended, into its folder. A private call has none."""
@@ -509,6 +558,7 @@ class Hub:
             "default_pack": writer.DEFAULT_PACK,
             "me": list(self.config.names),
             "no_speech": bool(m and not m.paused and self.no_speech),
+            "late": bool(m and not m.paused and self.late),
             "sound": self.config.speech is not None,
             "sound_trouble": self.sound_trouble,
             "speech": self.speech_option if m else "",
@@ -687,6 +737,7 @@ class Hub:
     async def serve(self, host: str, port: int, ready: asyncio.Event | None = None) -> None:
         self.recover()
         self._resume_waiting()
+        self._reindex()
         async with serve(self._handle, host, port, process_request=self._request):
             if ready:
                 ready.set()
