@@ -43,8 +43,9 @@ def title_tags(title: str) -> tuple[str, list[str]]:
 
 
 def _series_tags(title: str, tags: list[str]) -> set[str]:
-    """Your tags; with none, the words of the title act as tags."""
-    return set(tags) or set(re.findall(r"\w+", title.lower()))
+    """Your tags; with none, the whole title is the one tag, so only the same title joins."""
+    # The prefix keeps a one-word title `Acme` apart from the tag `acme`.
+    return set(tags) or {"title: " + " ".join(re.findall(r"\w+", title.lower()))}
 
 
 def _name(meeting: Meeting, p: Event) -> str:
@@ -306,8 +307,8 @@ def brief(kb: Path, title: str, profile: str, pack: str = "") -> list[dict[str, 
     """The tiles before the call: the agenda and the notes of the pack, the decisions of the
     last meeting in its series and your tasks from all of them. The pack of a meeting is named
     after the call. A series is the stored meetings of the same profile, so Company and Personal
-    never mix, that share one of your tags (`Second round #acme`); with no tag, the words of the
-    title act as tags."""
+    never mix, that share one of your tags (`Second round #acme`); with no tag, the calls of the
+    same title."""
     title, tags = title_tags(title)
     pack = pack if PACK_NAME.match(pack) else slug(title)
     mine = _series_tags(title, tags)

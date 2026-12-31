@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -24,6 +25,7 @@ from sufler import writer
 from sufler.config import Config, ConfigError, Profile, ProviderConfig, SpeechConfig
 from sufler.events import read_log
 from sufler.hub import Hub
+from sufler.kb import index
 from sufler.meeting import Meeting
 from sufler.provider import Gate, ProviderError
 from sufler.replay import replay, score
@@ -482,6 +484,7 @@ def test_a_second_round_finds_the_first_by_its_tag(tmp_path: Path) -> None:
     stored(kb, "2026-12-21-1000-kickoff", "Kickoff", ["Start in January"], ["Send the CV"])
     stored(kb, "2026-12-22-1000-second-round", "Second round", ["Not this company"], [])
     stored(kb, "2026-12-23-1000-budget", "Budget", ["Only auto tags"], [])
+    stored(kb, "2026-12-24-1000-round-table", "Round table", ["Only a shared word"], [])
     meetings = kb / "meetings" / "2026" / "12"
     tagged = {
         "2026-12-20-1000-first-interview": "- tags: acme\n",
@@ -499,7 +502,7 @@ def test_a_second_round_finds_the_first_by_its_tag(tmp_path: Path) -> None:
         ("tasks", "Send the CV"),
     ]
     assert writer.brief(kb, "Second round #acme", "private") == []
-    # With no tag, the words of the title act as tags.
+    # With no tag, only the same title counts, not a shared word.
     assert [t["title"] for t in writer.brief(kb, "Second round", "company")] == ["Not this company"]
 
 
@@ -511,6 +514,7 @@ async def test_a_call_you_did_not_name_is_named_from_its_talk(
         await rig.send(rig.page, type="brief", title="", profile="company")
         assert (await rig.wait("brief"))["tiles"] == []  # no series before it has a name
         await rig.start(title="")
+        assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d meeting", rig.last_state()["title"])
         await rig.say("We ship the release on Friday.", "v2", 1)
         await rig.send(rig.page, type="action", name="stop")
         done = await rig.wait("done")
@@ -527,6 +531,21 @@ async def test_a_call_you_did_not_name_is_named_from_its_talk(
         done = await rig.wait("done")
         assert (Path(done["folder"]) / "meeting.md").read_text().startswith("# Standup\n")
     assert [c for c in script.calls if c[1] == "title"] == [("local", "title")]
+    # The first tile you clicked names it, and no model is asked.
+    pack = config.kb / "packs" / "call"
+    pack.mkdir(parents=True)
+    (pack / "agenda.md").write_text("# Agenda\n- Hiring plan\n- Budget\n")
+    (tmp_path / "picked").mkdir()
+    async with Rig(tmp_path / "picked", config, script) as rig:
+        await rig.start(title="")
+        tiles = [m for m in rig.messages if m["type"] == "tile"]
+        await rig.send(rig.page, type="focus", tile=tiles[0]["id"])
+        await rig.send(rig.page, type="focus", tile=tiles[1]["id"])
+        await rig.say("We ship the release on Friday.", "v2", 1)
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+        assert (Path(done["folder"]) / "meeting.md").read_text().startswith("# Hiring plan\n")
+    assert len([c for c in script.calls if c[1] == "title"]) == 1
 
 
 def test_the_desk_holds_the_newest_notes_of_a_large_pack(tmp_path: Path) -> None:
@@ -1343,6 +1362,24 @@ async def test_pack_06_only_a_close_embedding_gives_a_sticker(meeting: Meeting) 
     assert sizes(meeting) == {"ab": "sticker"}
     meeting.focus("ab", "12:00:02.0")
     assert meeting.focused == "ab"
+
+
+async def test_a_note_is_matched_by_its_full_text_not_only_its_title(meeting: Meeting) -> None:
+    embedded = by_meaning(meeting)
+    meeting.emit("pack", pack="growth", skills=[])
+    note = meeting.config.kb / "notes" / "growth" / "experiments.md"
+    note.parent.mkdir(parents=True)
+    note.write_text("# Experiments\n\nHow we learn.\n\n## Method\n\nSplit the users at random.\n")
+
+    def vectors(texts: list[str]) -> list[list[float]]:
+        return [[1.0, 0.1] if "split" in t.lower() else [0.1, 1.0] for t in texts]
+
+    index.update(meeting.config.kb, vectors, "e")
+    add_tile(meeting, "experiments", ["experiments"], source="notes/growth/experiments.md")
+    await say(meeting, 1, "Do we split the users into two groups?")
+    assert sizes(meeting) == {"experiments": "sticker"}
+    # The note's vector comes from the index; only the phrases are embedded in the call.
+    assert not [t for t in embedded if "experiments" in t.lower()]
 
 
 async def test_pack_08_your_own_phrase_gives_one_weak_signal_by_meaning_too(
