@@ -57,11 +57,15 @@ One SQLite file with full text search and a multilingual embedding per section a
 | Rebuildable | deleting `.index/` loses nothing; a rebuild gives the same results |
 | Fast | a lookup takes under 0.2 seconds, because it sits inside the answer path |
 | Leaving out | `index: false` in `meeting.md` or at the top of a note hides it from lookups; the file stays |
-| Scopes | a note's `scope:` line, and the profile in `meeting.md` for a meeting's files; company and personal never mix. A file with no `scope:` line is private, described below |
+| Scopes | a note's `scope:` line, and the profile in `meeting.md` for a meeting's files; company and personal never mix. A file with no `scope:` line is private, described below. A note may list more than one scope, described below |
 
 ## A file with no scope
 
 A note with no `scope:` line is private. Only a private call sees it, and a private call uses local models only. A company call never shows it, so a personal note you drop in by hand cannot reach an outside provider. `sufler index` lists every such file, so you can add `scope: company` to the ones a company call may use. This costs one line of front matter per note you write by hand; `sufler add` writes the line for you.
+
+## A note in more than one scope
+
+One file can serve two kinds of call without a second copy: `scope: [company, interview]` puts your self reviews in company calls and interviews too. The first scope is the note's own. Every other listed profile may call only providers that the first one may call, so company text never reaches a provider the Company profile does not allow. A list that breaks this, or one that names a profile that stores no calls, such as private, makes the note private. `sufler index` lists such notes, and the check runs again on every update, so changing a profile's providers in config.toml takes effect at the next one. A cover letter is your own text, so `scope: interview` alone is enough for it.
 
 | File | Scope |
 |---|---|

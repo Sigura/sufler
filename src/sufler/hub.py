@@ -187,7 +187,8 @@ class Hub:
         for index, item in enumerate(agenda, 1):
             meeting.emit("outline", op="agenda", id=index, title=item)
         # The tiles of the brief go into the log, so replay and recovery keep their sizes.
-        for tile in writer.brief(self.config.kb, header["title"], profile, pack):
+        shared = kb_index.providers_of(self.config)
+        for tile in writer.brief(self.config.kb, header["title"], profile, pack, shared):
             meeting.emit("tile", op="add", **tile)
         self._start_sound()
         self._announce()
@@ -467,7 +468,13 @@ class Hub:
 
         async with self._index_lock:
             try:
-                await asyncio.to_thread(kb_index.update, self.config.kb, embed, model)
+                await asyncio.to_thread(
+                    kb_index.update,
+                    self.config.kb,
+                    embed,
+                    model,
+                    kb_index.providers_of(self.config),
+                )
             except (ProviderError, OSError, sqlite3.Error) as exc:
                 print(
                     f"The index was not updated: {exc}. It catches up next time.", file=sys.stderr
@@ -520,7 +527,8 @@ class Hub:
 
     def _brief(self, title: str, profile: str, pack: str) -> dict[str, Any]:
         known = profile in self.config.profiles
-        tiles = writer.brief(self.config.kb, title, profile, pack) if known else []
+        shared = kb_index.providers_of(self.config)
+        tiles = writer.brief(self.config.kb, title, profile, pack, shared) if known else []
         last = writer.preset(self.config.kb, title)
         if last and last.get("profile") not in self.config.profiles:
             last = None
@@ -540,7 +548,9 @@ class Hub:
             title = str(m.header.get("title", ""))
             tiles = [
                 t | {"id": f"{t['group']}-{pack}-{n}"}
-                for n, t in enumerate(writer.brief(kb, title, m.profile, pack), 1)
+                for n, t in enumerate(
+                    writer.brief(kb, title, m.profile, pack, kb_index.providers_of(self.config)), 1
+                )
                 if t["group"] in ("prep", "agenda")
             ]
             m.swap_notes(old, tiles)

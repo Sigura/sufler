@@ -481,6 +481,44 @@ def test_read_and_search_keep_to_the_scope_whoever_calls(tmp_path: Path) -> None
     personal.close()
 
 
+def test_a_note_that_lists_two_scopes_is_seen_in_both_while_its_providers_allow(
+    tmp_path: Path,
+) -> None:
+    # The self review is company text: interview calls only a provider company may call too.
+    # The cover letter's own scope is interview, and company may call a provider interview may
+    # not, so it is private.
+    review = "---\nscope: [company, interview]\n---\n# Self review\n\nThe rollback I led.\n"
+    letter = "---\nscope: [interview, company]\n---\n# Cover letter\n\nA rollback job.\n"
+    write(tmp_path, "notes/acme/review.md", review)
+    write(tmp_path, "notes/acme/letter.md", letter)
+    providers = {"company": frozenset({"local", "claude"}), "interview": frozenset({"local"})}
+    report = index.update(tmp_path, embed_counting([]), "m1", providers)
+    assert report.unshared == ["notes/acme/letter.md"] and report.unscoped == []
+    for profile in ("company", "interview"):
+        kb = KB(tmp_path, Scope(profile, "acme", providers))
+        assert [h.path for h in kb.search("rollback")] == ["notes/acme/review.md"]
+        assert [d.path for d in kb.read("notes/acme")] == ["notes/acme/review.md"]
+        kb.close()
+        meaning = found(tmp_path, "nothing", [1.0, 0.0, 0.0], scope=profile)
+        assert meaning == ["notes/acme/review.md:4"]
+    assert found(tmp_path, "rollback", scope="private") == ["notes/acme/letter.md:4"]
+    interview = KB(tmp_path, Scope("interview", "acme", providers))
+    interview.add("notes/acme/plan.md", "---\nscope: [company, interview]\n---\n# Plan\n")
+    with pytest.raises(OutOfScope):
+        interview.add("notes/acme/again.md", letter)
+
+    # Interview gets a provider company may not call: with no file changed, the next update
+    # makes the self review private.
+    providers["interview"] = frozenset({"local", "openai"})
+    report = index.update(tmp_path, embed_counting([]), "m1", providers)
+    assert report.unchanged == 2 and "notes/acme/review.md" in report.unshared
+    assert found(tmp_path, "rollback", scope="company") == []
+
+    # With no providers known, a list counts as its first scope only.
+    assert index.file_scope("[company, interview]", {}) == "company"
+    assert index.file_scope("[company, private]", providers) == ""
+
+
 def test_add_refuses_a_note_outside_its_scope(tmp_path: Path) -> None:
     store(tmp_path)
     acme = KB(tmp_path, Scope("company", "acme"))
