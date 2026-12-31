@@ -130,6 +130,95 @@ Step 4: built in src/sufler/cli.py (pull request #18, merged). `sufler serve --r
 
 Step 5: the small model on the CPU transcribes worse, so it starts only when you say so. Built in src/sufler/sound.py and hub.py (pull request #19, merged). While the laptop's CPU would be the best option left, the call stays on `keep` (`off` in a Private call) and the top bar says the small model transcribes worse, with a Start button. Start sends the kept spans and the live sound to the CPU for the rest of that call; the server still takes over when it comes back. After the call, and in a call the hub recovered after a restart, the CPU you did not confirm stays out: kept sound waits for the server, or for a Start in the recovered call. Beside Start, Dismiss keeps the CPU out for the rest of the call, and Always HQ does so for every call by writing `"always_hq": true` into `settings.json`.
 
+### 9. Subtitle strip
+
+To do, added on 2026-12-31. Read docs/12-pieces.md (piece 6, part 1), docs/05-windows.md, docs/09-architecture.md and this page first. Build the subtitle strip: live translation of what others say, shown in the window.
+
+Step 1, before any build: the docs leave the translator open (an outside model, or the local text2audio models), with a target of 1.5 seconds from the end of a phrase to its translation on screen. Write a script that sends the phrases of a test call one at a time to each translator a profile could use, and prints the median and worst time per phrase. Run it against what the session can reach, say what it could not reach, and give the command to run on the laptop. Stop and wait for the pick.
+
+Step 2, after the pick: build the strip as a stage that reads phrase events and writes its own event type, like the other stages in docs/09-architecture.md.
+
+- The translator goes through the Gate, so a Private call uses local models only and a profile's provider list is respected.
+- A translation never delays tiles or the outline: it runs beside them and may be dropped when it is late.
+- Each call logs its time, so the debug panel and the call report show the translation delay like the other delays.
+- Replay of a stored log gives the same strip.
+
+Add scenario tests in the style of tests/test_hub.py. No new dependencies without asking. No two-language cards and nothing for Wayland. Run scripts/check.sh, open one pull request and update the Progress table in docs/12-pieces.md.
+
+### 10. Coding tasks, without the browser extension
+
+To do, added on 2026-12-31. Read docs/12-pieces.md (pieces 5 and 5b), section 7 of this page (Coding section), docs/05-windows.md and docs/04-answers.md first. Build the coding section without the browser extension, which is not approved yet. One pull request each, in this order:
+
+1. Task is here: you mark the window or region that holds the task. The task text is read from a screenshot of it by a vision model, and from the primary selection when you select the text. Both go through the Gate, so a Private call uses local models only.
+2. The coding view in the window: the task, the plan and the solution as it grows, driven by the keeper's coding mark that exists already.
+3. Follow changes: a new screenshot is compared with the last one, and the task or your code is read again only when it changed.
+
+Before the build, answer three questions and wait:
+
+- Which vision model that the profiles can reach reads code from a screenshot well enough? Propose a small test set (the docs name it code-pages) and the command to run it on the laptop.
+- The docs plan a checker that runs the solution with Python in WebAssembly. That is a new dependency: say what it adds and what the coding section loses without it. Not added without a yes.
+- What exactly would the extension add over screenshots and the selection, for a later decision?
+
+The docs list several things as not checked on Plasma 5.27 with X11 (capturing a covered window, a screenshot every 2 seconds). Write a script for each to run on the laptop, and say what output to send back. Do not start the extension. Run scripts/check.sh before each pull request and update the Progress table in docs/12-pieces.md.
+
+### 11. Two-language cards, after task 9 is merged
+
+To do, added on 2026-12-31. Read docs/12-pieces.md (piece 6, part 2) and docs/04-answers.md first. Build two-language cards: a card's text in the language of the call and in yours, using the translator and the Gate rules of the subtitle strip. A translation never delays a tile's size or its first line. Add scenario tests, run scripts/check.sh, open one pull request and update the Progress table. Nothing for Wayland.
+
+### 12. Review the window for ease of use
+
+To do, added on 2026-12-31. Review the window (web/page.ts and the page it serves) to improve the experience of using it during a call.
+
+### 13. Browser extension
+
+To do, added on 2026-12-31. Read docs/12-pieces.md (piece 5b), section 7 of this page and docs/09-architecture.md first. The browser extension is approved as a new part. It reads the coding task page and nothing else.
+
+Step 1, before any build: write a test page with a Monaco editor and a minimal extension, and check the two unknowns from "Not checked yet": that the editor's full text can be read from the extension, and that the one-tab permission keeps it reading the bound tab while another window is active. Give the steps to load it in the browser and what to send back. Stop and wait for the result.
+
+Step 2, after the result: build the extension so it sends the task text and your code to the hub as events, the same events the screenshot path writes, so the coding view does not care which source they came from. It asks for one tab only, never reads another page, and sends to the local hub only. A Private call keeps its rules.
+
+List every new dependency and wait for a yes before adding it. Add scenario tests, run scripts/check.sh, open one pull request and update the Progress table.
+
+### 14. Diagrams on cards
+
+To do, added on 2026-12-31. Read docs/01-overview.md (cards that show a picture), docs/05-windows.md, docs/04-answers.md and docs/09-architecture.md (Untrusted text, Dependencies to approve) first. Mermaid in the page is approved as a dependency; mark it approved in the table.
+
+1. A card or a level-2 detail may carry a Mermaid diagram beside its text. The model that writes the details decides when a diagram reads faster than words: a flow, a sequence, a comparison of parts. Words stay the default.
+2. The page renders it. Mermaid ships with the page from the project's own build, never from a CDN: the window must work in a Private call with no internet.
+3. The diagram source comes from a model that read untrusted call text, so it is rendered in Mermaid's strict security mode, with no HTML labels and no links or click handlers.
+4. A diagram that fails to parse shows the card's text only, and the failure is logged as an event, so the debug panel and the call report count it. No retry during the call.
+5. A diagram never delays a tile's size or its first line, and it fits the card and large sizes without scrolling. A diagram too big for the card is shown only when the tile is gathered.
+6. Replay of a stored log shows the same diagrams.
+
+Add scenario tests in the style of tests/test_hub.py, including one for a source that does not parse. Run scripts/check.sh, open one pull request and update the Progress table in docs/12-pieces.md.
+
+### 15. PDF into Markdown
+
+To do, added on 2026-12-31. Read docs/08-store.md, the `sufler add` task in section 9 of this page and src/sufler/cli.py first. `sufler add` takes Markdown and text today; add PDF.
+
+Step 1, before any build: this needs a new dependency and none is chosen. Compare 2 or 3 candidates that run locally with no outside service. For each: size and its own dependencies, licence, how it handles headings, tables, two-column pages and Russian text, and whether it needs a GPU. Scanned PDFs with no text layer are out of scope unless a candidate handles them for free. Recommend one and wait for a yes.
+
+Step 2, after the yes:
+
+- `sufler add <path>` converts each PDF to Markdown and then treats it like any other file: the same review table, scope and pack, copies and not links, proposals by a local model only.
+- The index splits a file by headings, so the conversion keeps them. A PDF that gives no headings is added as one file, and the review table says so.
+- The copy's front matter names the source file and its content hash, so a second `sufler add` of the same PDF is skipped and a changed one is offered as changed.
+- A PDF that cannot be read is listed in the review table with the reason and is never added half.
+
+Add tests with 2 or 3 small PDFs made for the test: one with headings, one with a table, one in Russian. No real documents in the repository. Run scripts/check.sh, open one pull request, and update docs/08-store.md and the dependency table in docs/09-architecture.md.
+
+### 16. Record the decisions
+
+To do, added on 2026-12-31. Read docs/12-pieces.md (Open questions), docs/09-architecture.md (Dependencies to approve) and docs/08-store.md first. Docs only, except item 5.
+
+1. The Company profile may use Claude for meeting content. One hard limit: patient data never goes to an AI tool in any form: names, contact details, clinical notes or photos. Patient IDs alone are fine.
+2. Company transcripts may be kept on your own server.
+3. Approved: Mermaid in the page, and a WebAssembly Python runtime for the code checker, to be added when the coding section reaches the checker. Not approved: PySide6, until the browser window fails in a real call. The PDF tool is chosen in its own task.
+4. Remove the answered rows from Open questions and move the decisions to where the docs keep them.
+5. Do not build; give options and a recommendation. Item 1 has a gap: a company call is transcribed live, and someone may say a patient's name. That text would then go to the outside provider with the next keeper or details call. Give 2 or 3 ways to keep it from leaving your network, for example a local model that checks each phrase before an outside call, or a company call whose keeper is always local while only details go outside. For each: the delay it adds, what it misses, and what you see in the window when it holds something back. Say whether the pause button is enough on its own.
+
+Run scripts/check.sh and open one pull request.
+
 ## 1. Capture: sound only
 
 - Meeting text comes only from OS sound. The microphone is me; the monitor source (speakers or headphones) is everyone else.
