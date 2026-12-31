@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import shutil
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -201,3 +203,41 @@ async def test_a_search_hit_close_to_the_talk_becomes_a_sticker(meeting: Meeting
     assert "notes/acme/letter.md" not in sources
     signals = [e["tile"] for e in read_log(meeting.log.path) if e["type"] == "signal"]
     assert signals.count("store-1") >= 1
+
+
+STORE_50 = Path(__file__).parent / "fixtures" / "store-50"
+
+
+def store_50_ranks(kb: Path) -> list[tuple[str, int | None, float, list[str]]]:
+    """Each lookup of `store-50` with the rank of its right section, its time and what it found."""
+    lookups = json.loads((STORE_50 / "lookups.json").read_text(encoding="utf-8"))
+    ix = index.Index(kb)
+    scopes = dict(ix.db.execute("select path, scope from files").fetchall())
+    out = []
+    try:
+        for lookup in lookups:
+            start = time.perf_counter()
+            hits = ix.search(lookup["query"], scope=lookup["scope"], pack=lookup["pack"])
+            ms = (time.perf_counter() - start) * 1000
+            found = [f"{h.path}:{h.line}" for h in hits]
+            assert all(scopes[h.path] in (lookup["scope"], "") for h in hits), lookup
+            rank = found.index(lookup["answer"]) + 1 if lookup["answer"] in found else None
+            out.append((lookup["query"], rank, ms, found))
+    finally:
+        ix.close()
+    return out
+
+
+def test_sto_01_store_50_lookups_find_the_right_section_in_the_top_5(tmp_path: Path) -> None:
+    kb = tmp_path / "kb"
+    shutil.copytree(STORE_50 / "kb", kb)
+    index.update(kb)
+    ranks = store_50_ranks(kb)
+    for query, rank, ms, found in ranks:
+        print(f"{rank or '-':>2}  {ms:6.1f} ms  {query}  ->  {found[:5]}")
+    assert sum(1 for _, rank, _, _ in ranks if rank and rank <= 5) >= 16
+    assert all(ms < 200 for _, _, ms, _ in ranks)
+    # kb-03: the same results after `.index/` is deleted and built again.
+    shutil.rmtree(kb / ".index")
+    index.update(kb)
+    assert [(q, r, f) for q, r, _, f in store_50_ranks(kb)] == [(q, r, f) for q, r, _, f in ranks]

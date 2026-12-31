@@ -55,7 +55,7 @@ The desk and the store are two things.
 | Read by | the page and the outline keeper | the index only |
 | Becomes a tile | at the start | when a search result is close to the talk |
 
-Rules for the index. Built so far: parts, only what changed, words and meaning, Russian word forms, exact search and scope first. `sufler index` builds the index outside a call. The other rules come with the bounded desk.
+Rules for the index. Built so far: parts, only what changed, words and meaning, Russian word forms, exact search, scope first, and `store-50` as a test. `sufler index` builds the index outside a call. The desk holds the agenda, the series and the 30 newest notes of the pack. In a call, a note on the desk takes its vector from the index, and a search hit close to a phrase becomes a sticker, at most 8 at a time. The query puts the open section's title in front of the phrase. Still to come: its root theme in the query, the budget, and the lookup log.
 
 | Rule | Detail |
 |---|---|

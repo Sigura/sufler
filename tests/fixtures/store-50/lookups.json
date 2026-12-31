@@ -1,0 +1,122 @@
+[
+ {
+  "query": "how often do we ship releases",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/deploys.md:7"
+ },
+ {
+  "query": "how do we revert a broken deploy",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/deploys.md:11"
+ },
+ {
+  "query": "can we drop a column in a migration",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/database.md:7"
+ },
+ {
+  "query": "how long do we keep the backups",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/database.md:11"
+ },
+ {
+  "query": "the replica showed stale data right after the write",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/database.md:15"
+ },
+ {
+  "query": "who is on call and when does the pager escalate",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/incidents.md:7"
+ },
+ {
+  "query": "what counts as a sev1",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/incidents.md:11"
+ },
+ {
+  "query": "when is the postmortem due",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/incidents.md:15"
+ },
+ {
+  "query": "what went wrong with payments in november",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/incidents.md:23"
+ },
+ {
+  "query": "how many requests per minute before a 429",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/api.md:11"
+ },
+ {
+  "query": "how long is a service access token valid",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/api.md:19"
+ },
+ {
+  "query": "сколько длится ежедневная встреча",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/команда.md:7"
+ },
+ {
+  "query": "сколько одобрений нужно для ревью",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/команда.md:11"
+ },
+ {
+  "query": "training budget for conferences",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/команда.md:23"
+ },
+ {
+  "query": "how long are logs retained",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/observability.md:11"
+ },
+ {
+  "query": "what share of traces is sampled",
+  "scope": "company",
+  "pack": "",
+  "answer": "notes/backend/observability.md:15"
+ },
+ {
+  "query": "how long should an a/b test run",
+  "scope": "interview",
+  "pack": "data-scientist",
+  "answer": "notes/data-scientist/ml.md:6"
+ },
+ {
+  "query": "what does a p-value mean",
+  "scope": "interview",
+  "pack": "data-scientist",
+  "answer": "notes/data-scientist/статистика.md:6"
+ },
+ {
+  "query": "поправка при множественных сравнениях",
+  "scope": "interview",
+  "pack": "data-scientist",
+  "answer": "notes/data-scientist/статистика.md:14"
+ },
+ {
+  "query": "when do I renew the car insurance",
+  "scope": "personal",
+  "pack": "",
+  "answer": "notes/home/money.md:19"
+ }
+]
