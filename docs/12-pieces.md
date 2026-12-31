@@ -23,6 +23,8 @@ Order since 2026-12-30: 0, 1, 2, then 7 and 10, then 3 onward. Meeting text come
 
 Piece 12 needs pieces 8 and 9, and can come before piece 11.
 
+The index of piece 8 comes before pieces 5 and 9. Without it every note is a tile, which works for about a hundred notes and not for the 10,000 files the Knowledge base page asks for.
+
 Piece 6 is built in two parts. The subtitle strip (tr-01 to tr-04) needs only the phrases from sound and one call per phrase, so it comes in milestone 2. Two-language cards and `Say it in English` (tr-05, tr-06, tr-09) come in milestone 4.
 
 The profiles are split too. Piece 1 already sends meeting text to a provider for the summary, so the Company and Private profiles are built there, before the first real company call. The Interview and Personal profiles stay in piece 9.
@@ -50,7 +52,9 @@ Milestone 1 can be used in company calls only after the first two open questions
 | Which translator is fast enough: outside model or the local `text2audio` models? | the 1.5 second subtitle target |
 | Is faster-whisper on cut pieces fast enough, or is a streaming engine needed? | the delay target depends on it; needs a test on the laptop GPU |
 | Is a vision model's reading of a screenshot good enough for code? | coding tasks depend on it without the extension; needs a test on `code-pages` |
-| How does a notebook open the knowledge base for editing: git clone, mounted folder or sync tool? | decides how hand edits reach the index |
+| Which tool keeps the knowledge base in sync between the laptop and the server: git or a sync tool? | the folder lives on both; decides how hand edits and new meetings reach the other machine |
+| How are Russian word forms matched in full text search: a stemmer or lemmas? | sets the tokenizer of the index, so it is decided before the index is built |
+| Is the title of an interview the company name? | a series is the calls with the same title; decides whether a second round finds the first |
 | Who adds the `desktop` role to devbox, and when? | pieces 3 and 7 are built and tested in it, and devbox has no such role today |
 | Which findings of `llm_coder` and `burnish` carry over to the review and polish passes? | sets the reviewer's prompts, the round limit and the polish model |
 | New dependencies to approve, listed on the Architecture page | none is added without your yes |
@@ -73,6 +77,7 @@ Milestone 1 can be used in company calls only after the first two open questions
 - That the browser's one-tab permission keeps the extension reading the bound tab while another window is active.
 - That a screenshot of the bound source can be taken and compared every 2 seconds without a delay you notice.
 - That cutting a piece at the quietest point near 6 seconds keeps words whole and the speech text as good as on full phrases.
+- That search over 10,000 files stays under 0.2 seconds on the laptop, and that the first index of them is built in an acceptable time.
 - Real delays and costs of any step.
 
 Checked in a container on Ubuntu 24.04: KWin starts on a virtual display; `wmctrl`, `xdotool`, `xclip` and a screenshot work there; a file played into a virtual PulseAudio device is recorded from its monitor. PipeWire's own session manager did not start in the container, so tests there use PulseAudio.

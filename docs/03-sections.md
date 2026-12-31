@@ -43,6 +43,12 @@ It also returns the subjects of the new phrases that no tile covers, each with a
  "tiles":[{"phrase":412,"title":"Rollback of the payment release","keys":["rollback"]}]}
 ```
 
+## The outline is the memory
+
+No agent keeps the call in a growing conversation. Every model call starts fresh and reads what it needs from the event log: the keeper gets the titles of the root sections, the open section and the last 10 phrases. So the cost of a step does not grow with the length of the call.
+
+Tile matching uses the same context. Not built yet: the open section and its root theme go in front of a phrase before it is embedded, and tiles tied to the open section get a signal multiplier.
+
 ## Rules that keep the screen calm
 
 - Only the open section can change. Closed sections are frozen.

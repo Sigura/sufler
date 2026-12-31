@@ -1,6 +1,8 @@
 # Requests
 
-Every enhancement and decision asked for from 2026-12-30 to 2026-12-31, grouped by subject. Each group says what is not built yet.
+Every enhancement and decision asked for from 2026-12-30 to 2026-12-31, grouped by subject. Each group says what is not built yet. When a request and another page or the code disagree, the request wins.
+
+The page [schemes.html](schemes.html) draws how the data, the context for the models, the window and the names must work. Open it in a browser.
 
 ## 1. Capture: sound only
 
@@ -16,6 +18,8 @@ Every enhancement and decision asked for from 2026-12-30 to 2026-12-31, grouped 
 - Separate speakers by voice embeddings into groups: me, person 1, person 2, and so on. I add names, and the embeddings are kept for next time. Voice embeddings are not treated as biometric data here.
 - Embeddings are not exact, so saved names come back only as suggestions. Separate people without confirming who they are.
 - Voice labelling happens in the view after the meeting, not during the call.
+- A person file can also be written by hand, for someone with no voice label.
+- Enhancement: naming a voice during the call. Build it only if it is a quick win and naming works well.
 - Not built yet: splitting a piece when the voice changes (fast turns currently put both speakers in v1).
 
 ## 3. The window during a call
@@ -26,6 +30,9 @@ Every enhancement and decision asked for from 2026-12-30 to 2026-12-31, grouped 
 - Words sit beside the tiles instead of a separate word cloud. They help pick the right section by how they relate to the meeting or section subject, not by how often they are said.
 - Tile sizes: word, sticker, card, large. At most 2 large tiles and 5 cards (the oldest shrinks). A tile fades one size after 120 s; a gathered or pinned tile does not fade.
 - Pin, dismiss, and a counter for new tiles. Pointer over the tiles freezes changes driven by the talk.
+- Every tile shows its × at all times, not only under the pointer. Not built yet: the × shows on hover.
+- Dismiss is a signal: a dismissed subject counts as not useful and does not come back in that call.
+- A section change is never confirmed. `Undo section` takes a wrong one back with one key.
 - Tiles from the talk: the outline keeper builds tiles from the talk and groups it.
 - Layout A, history: earlier top-level sections move to a left column with short lines, while only the detailed subsections of the open section stay in the center. The left column is hidden until the first section closes.
 - Translated subtitles: translation only, never a transcript.
@@ -37,6 +44,8 @@ Every enhancement and decision asked for from 2026-12-30 to 2026-12-31, grouped 
 - Double click divides a tile into its parts, one tile per point, with words around them.
 - Match by meaning too, not only exact key words (embedding signal). A key word plus a close embedding gives a card; a close embedding alone gives a sticker. The 0.6 threshold is a first value to tune on subjects-30.
 - The last question of the open section stays large until the next question, or until the section closes; then it shrinks to a card (pack-09).
+- No main agent keeps the call in a growing memory. The outline is the memory: every model call reads the root sections and the open section from it.
+- Not built yet: the open section and its root theme go in front of the phrase before it is embedded, and tiles tied to the open section get a signal multiplier.
 
 ## 5. Level-2 details
 
@@ -72,6 +81,20 @@ Every enhancement and decision asked for from 2026-12-30 to 2026-12-31, grouped 
 - Docs style: short plain sentences, tables, no em or en dashes, no bold labels.
 - build-deb.sh aligned with the sibling projects (text2audio, media_viewer, llm_coder, burnis). The speech service is not packaged. Reuse their code where it fits.
 
+## 9. Knowledge base and search
+
+- The knowledge base with meeting support is part of the product. You fill, edit and search it outside calls too.
+- Facts, decisions and the summary matter more than who spoke. Each decision keeps its source: who said it, when, and a link to its line in the transcript.
+- The folder lives on both machines and is kept in sync. The server is also the backup. Each machine builds its own index from the files.
+- The server does the GPU work, speech and embeddings, when the laptop is busy or on battery.
+- It must hold 10,000 Markdown files. Search is by words and by meaning together.
+- Not built yet: the index, the split between the desk and the store, and the rules on the Knowledge base page.
+
+## 10. Answers
+
+- Answers without a click are skipped for now. The architecture is prepared for them.
+- Not built yet, as preparation: replies that stream, a model chosen per stage, and a writer call that can be cancelled.
+
 ## Still open
 
 - Tune the embedding threshold.
@@ -81,3 +104,6 @@ Every enhancement and decision asked for from 2026-12-30 to 2026-12-31, grouped 
 - Review TinyASR.
 - 5 real calls for milestone 1.
 - The coding view.
+- The index for 10,000 files, and how Russian word forms are matched.
+- Is the title of an interview the company name, so a second round finds the first?
+- Which tool keeps the folder in sync between the laptop and the server.

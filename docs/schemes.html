@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Sufler must work</title>
+<meta name="claude:search" content="Four diagrams of how the Sufler call helper must work: where its data is added, stored and used, how context is built for the models during a call, what the window shows, and how voices get names after a meeting. A reference page with schemes, short tables and the decisions taken on open points.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one reading column; each question gets a full-width scheme, then the rules under it. */
+:root {
+  --bg: #f5f6f8;
+  --panel: #ffffff;
+  --ink: #18202b;
+  --muted: #5d6877;
+  --line: #c9d0da;
+  --accent: #b86a00;
+  --accent-soft: #fbefdc;
+  --display: "IBM Plex Sans Condensed", "Arial Narrow", sans-serif;
+  --body: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161c; --panel: #1b212a; --ink: #e6eaf0; --muted: #9aa5b4;
+    --line: #38424f; --accent: #f0a63a; --accent-soft: #33281a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12161c; --panel: #1b212a; --ink: #e6eaf0; --muted: #9aa5b4;
+  --line: #38424f; --accent: #f0a63a; --accent-soft: #33281a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 16px/1.55 var(--body); }
+main { max-width: 1020px; margin: 0 auto; padding: 32px 20px 64px; display: flex; flex-direction: column; gap: 40px; }
+header p, section > p, li { max-width: 68ch; }
+h1 { font: 600 34px/1.15 var(--display); margin: 0 0 8px; text-wrap: balance; }
+h2 { font: 600 24px/1.2 var(--display); margin: 0 0 6px; text-wrap: balance; }
+h3 { font: 600 15px/1.3 var(--body); margin: 20px 0 6px; }
+p { margin: 0 0 10px; }
+.lead { color: var(--muted); }
+nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+nav a { color: var(--ink); text-decoration: none; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 5px 10px; font-size: 14px; }
+nav a:hover, nav a:focus-visible { border-color: var(--accent); outline: none; }
+section { display: flex; flex-direction: column; gap: 4px; }
+figure { margin: 12px 0 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow-x: auto; }
+figure svg { display: block; min-width: 760px; width: 100%; height: auto; color: var(--ink); font-family: var(--body); }
+figcaption { color: var(--muted); font-size: 14px; margin-top: 8px; max-width: 80ch; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; background: var(--panel); }
+th, td { text-align: left; vertical-align: top; padding: 7px 10px; border: 1px solid var(--line); }
+th { font-weight: 600; background: var(--bg); }
+code { font: 13.5px var(--mono); background: var(--accent-soft); padding: 1px 4px; border-radius: 3px; }
+ol, ul { margin: 4px 0 0; padding-left: 22px; }
+li { margin-bottom: 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 18px; font-size: 14px; color: var(--muted); margin-top: 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sw { width: 26px; height: 14px; border: 1.5px solid var(--ink); border-radius: 3px; background: var(--panel); }
+.sw.a { border-color: var(--accent); background: var(--accent-soft); }
+.sw.d { border-style: dashed; border-color: var(--muted); }
+.ask { background: var(--accent-soft); border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; padding: 16px 18px; }
+/* diagram marks */
+.b { fill: var(--panel); stroke: currentColor; stroke-width: 1.3; }
+.a { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.6; }
+.d { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-dasharray: 5 4; }
+.g { fill: var(--bg); stroke: var(--line); stroke-width: 1; }
+.l { fill: none; stroke: currentColor; stroke-width: 1.3; }
+.t { fill: currentColor; font-size: 13px; font-weight: 500; }
+.s { fill: var(--muted); font-size: 11.5px; }
+.m { fill: currentColor; font-size: 12px; font-family: var(--mono); }
+.n { fill: var(--accent); font-size: 12px; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>How Sufler must work</h1>
+  <p class="lead">My understanding of your four questions, drawn from your requests first and the docs and code second. The last section holds your decisions on the open points.</p>
+  <nav aria-label="Sections">
+    <a href="#data">1. Data</a>
+    <a href="#context">2. Context for the models</a>
+    <a href="#window">3. The window in a call</a>
+    <a href="#people">4. Names and the record</a>
+    <a href="#confirm">Decisions</a>
+  </nav>
+  <div class="legend" aria-label="Legend">
+    <span><i class="sw"></i> works today</span>
+    <span><i class="sw a"></i> where you act</span>
+    <span><i class="sw d"></i> planned, not built</span>
+  </div>
+</header>
+
+<section id="data">
+  <h2>1. Data: added, stored, changed, used</h2>
+  <p>Everything Sufler remembers is a folder of Markdown files that you own. You add and change data by editing files. A call reads from the folder before it starts and writes a new meeting into it when it ends.</p>
+  <figure>
+    <svg viewBox="0 0 960 400" role="img" aria-label="You save notes, agenda and pack files into a Markdown folder. The folder feeds the tiles before and during a call, and the call writes its record back into the folder.">
+      <defs><marker id="ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+      <text x="20" y="20" class="s">YOU ADD AND EDIT</text>
+      <text x="350" y="20" class="s">STORED</text>
+      <text x="720" y="20" class="s">USED IN A CALL</text>
+
+      <rect x="20" y="36" width="220" height="60" rx="5" class="a"/>
+      <text x="32" y="60" class="t">Notes with tags</text>
+      <text x="32" y="80" class="s">Markdown; tags and aliases are yours</text>
+      <rect x="20" y="116" width="220" height="60" rx="5" class="a"/>
+      <text x="32" y="140" class="t">Agenda and terms</text>
+      <text x="32" y="160" class="s">agenda.md, terms.txt, PACK.md</text>
+      <rect x="20" y="196" width="220" height="60" rx="5" class="d"/>
+      <text x="32" y="220" class="t">Job description and CV</text>
+      <text x="32" y="240" class="s">a local model drafts the pack</text>
+
+      <rect x="350" y="36" width="260" height="220" rx="5" class="b"/>
+      <text x="364" y="60" class="t">Knowledge base folder</text>
+      <text x="364" y="78" class="s">Markdown files are the source of truth</text>
+      <rect x="364" y="92" width="232" height="32" rx="3" class="g"/><text x="374" y="113" class="m">notes/</text><text x="470" y="113" class="s">your subjects</text>
+      <rect x="364" y="130" width="232" height="32" rx="3" class="g"/><text x="374" y="151" class="m">packs/</text><text x="470" y="151" class="s">one per kind of call</text>
+      <rect x="364" y="168" width="232" height="32" rx="3" class="g"/><text x="374" y="189" class="m">meetings/</text><text x="470" y="189" class="s">one folder per call</text>
+      <rect x="364" y="206" width="232" height="32" rx="3" class="g"/><text x="374" y="227" class="m">people/</text><text x="470" y="227" class="s">planned</text>
+
+      <rect x="350" y="310" width="260" height="60" rx="5" class="d"/>
+      <text x="364" y="334" class="t">Search index</text>
+      <text x="364" y="354" class="s">text and meaning; rebuilt from the files</text>
+
+      <rect x="720" y="36" width="220" height="60" rx="5" class="b"/>
+      <text x="732" y="60" class="t">Before: sticker desk</text>
+      <text x="732" y="80" class="s">subjects waiting as small tiles</text>
+      <rect x="720" y="116" width="220" height="60" rx="5" class="b"/>
+      <text x="732" y="140" class="t">During: tiles and details</text>
+      <text x="732" y="160" class="s">a matched subject grows</text>
+      <rect x="720" y="196" width="220" height="60" rx="5" class="b"/>
+      <text x="732" y="220" class="t">After: the record</text>
+      <text x="732" y="240" class="s">transcript, outline, summary</text>
+
+      <line x1="240" y1="66" x2="348" y2="66" class="l" marker-end="url(#ar1)"/><text x="262" y="59" class="s">save a file</text>
+      <line x1="240" y1="146" x2="348" y2="146" class="l" marker-end="url(#ar1)"/><text x="262" y="139" class="s">save a file</text>
+      <line x1="240" y1="226" x2="348" y2="226" class="l" stroke-dasharray="5 4" marker-end="url(#ar1)"/><text x="252" y="219" class="s">draft, you edit</text>
+
+      <line x1="480" y1="256" x2="480" y2="308" class="l" marker-end="url(#ar1)"/><text x="490" y="286" class="s">indexed again within 5 s of a save</text>
+
+      <line x1="610" y1="66" x2="718" y2="66" class="l" marker-end="url(#ar1)"/><text x="626" y="59" class="s">the brief</text>
+      <polyline points="610,340 830,340 830,178" class="l" marker-end="url(#ar1)"/><text x="626" y="333" class="s">match by key word and meaning</text>
+      <line x1="720" y1="226" x2="612" y2="226" class="l" marker-end="url(#ar1)"/><text x="626" y="219" class="s">written back</text>
+    </svg>
+    <figcaption>The record of one call becomes input for the next call with the same title. Sound is never kept.</figcaption>
+  </figure>
+
+  <h3>Meeting and interview use the same store in different ways</h3>
+  <div class="tablewrap">
+  <table>
+    <tr><th></th><th>Meeting</th><th>Interview</th></tr>
+    <tr><td>You prepare</td><td>an agenda, product words, notes on the subject</td><td>subject documents with tags, likely questions, your stories</td></tr>
+    <tr><td>What selects the data</td><td>the title: meetings with the same title are a series</td><td>the type, which is a pack; <code>Data Scientist</code> is the default</td></tr>
+    <tr><td>Desk before the call</td><td>agenda items, decisions and open tasks from the last meeting of the series, people of the series</td><td>the pack's subject documents; a first interview has no "last time"</td></tr>
+    <tr><td>During the call</td><td>tiles from the agenda, notes and earlier meetings grow when the talk touches them</td><td>the same tiles and rules; you can switch the type, and the note tiles swap to the new pack</td></tr>
+    <tr><td>Who may see the text</td><td>the profile: Company or Private</td><td>the Interview profile (planned)</td></tr>
+    <tr><td>Kept after</td><td colspan="2">a folder under <code>meetings/</code> with the transcript, outline and summary; a private call leaves no trace</td></tr>
+  </table>
+  </div>
+
+  <h3>How you change data</h3>
+  <ul>
+    <li>Open any file in any editor, or keep the folder in git. Sufler has no separate database to keep in step.</li>
+    <li>Sufler changes one line of your notes, <code>tags_auto</code>. Your <code>tags</code> and <code>aliases</code> stay as you wrote them.</li>
+    <li><code>index: false</code> at the top of a note or meeting hides it from lookups. The file stays.</li>
+    <li>Company and personal data never mix in a brief or a lookup.</li>
+  </ul>
+</section>
+
+<section id="context">
+  <h2>2. Context for the models during a call</h2>
+  <p>No agent holds the whole call in one growing conversation. The event log keeps every phrase. Each model call starts fresh and gets a small, bounded context built from that log, so a two hour call costs the same per step as a ten minute one.</p>
+  <figure>
+    <svg viewBox="0 0 960 480" role="img" aria-label="Phrases go into an event log. A small outline keeper reads only titles and the last ten phrases. Closed sections are compacted once. Separate writers get their own small context.">
+      <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+
+      <rect x="20" y="36" width="140" height="60" rx="5" class="b"/>
+      <text x="32" y="60" class="t">Phrase</text><text x="32" y="80" class="s">text, speaker, time</text>
+      <rect x="220" y="36" width="170" height="60" rx="5" class="b"/>
+      <text x="232" y="60" class="t">Boundary flag</text><text x="232" y="80" class="s">no model: meaning, cue, pause</text>
+      <rect x="450" y="36" width="200" height="60" rx="5" class="b"/>
+      <text x="462" y="60" class="t">Outline keeper</text><text x="462" y="80" class="s">small fast model, every 3 s at most</text>
+      <rect x="720" y="36" width="220" height="60" rx="5" class="b"/>
+      <text x="732" y="60" class="t">One step for the screen</text><text x="732" y="80" class="s">section move, marks, new tiles</text>
+
+      <line x1="160" y1="66" x2="218" y2="66" class="l" marker-end="url(#ar2)"/>
+      <line x1="390" y1="66" x2="448" y2="66" class="l" marker-end="url(#ar2)"/>
+      <line x1="650" y1="66" x2="718" y2="66" class="l" marker-end="url(#ar2)"/>
+
+      <text x="450" y="128" class="s">WHAT THE KEEPER READS EACH TIME</text>
+      <rect x="450" y="136" width="200" height="26" class="g"/><text x="460" y="154" class="s">pack rules and the skill list</text>
+      <rect x="450" y="162" width="200" height="26" class="g"/><text x="460" y="180" class="s">the outline, titles only</text>
+      <rect x="450" y="188" width="200" height="26" class="g"/><text x="460" y="206" class="s">titles of the tiles</text>
+      <rect x="450" y="214" width="200" height="26" class="g"/><text x="460" y="232" class="s">the last 10 phrases</text>
+      <rect x="450" y="240" width="200" height="26" class="g"/><text x="460" y="258" class="s">the flag, if raised</text>
+
+      <rect x="720" y="170" width="220" height="70" rx="5" class="b"/>
+      <text x="732" y="194" class="t">Details writer (sub agent)</text>
+      <text x="732" y="212" class="s">one call per gathered tile: its note,</text>
+      <text x="732" y="227" class="s">phrases that matched it, related notes</text>
+      <line x1="830" y1="96" x2="830" y2="168" class="l" marker-end="url(#ar2)"/><text x="840" y="136" class="n">your click</text>
+
+      <rect x="20" y="330" width="170" height="60" rx="5" class="b"/>
+      <text x="32" y="354" class="t">Event log</text><text x="32" y="374" class="s">every phrase, in full</text>
+      <line x1="90" y1="96" x2="90" y2="328" class="l" marker-end="url(#ar2)"/><text x="100" y="216" class="s">stored</text>
+
+      <rect x="250" y="330" width="170" height="60" rx="5" class="b"/>
+      <text x="262" y="354" class="t">Compactor</text><text x="262" y="374" class="s">once, when a section closes</text>
+      <line x1="190" y1="360" x2="248" y2="360" class="l" marker-end="url(#ar2)"/>
+
+      <rect x="480" y="330" width="180" height="60" rx="5" class="b"/>
+      <text x="492" y="354" class="t">Compact form, frozen</text><text x="492" y="374" class="s">2 lines and the exact facts</text>
+      <line x1="420" y1="360" x2="478" y2="360" class="l" marker-end="url(#ar2)"/>
+
+      <rect x="720" y="310" width="220" height="100" rx="5" class="d"/>
+      <text x="732" y="334" class="t">Answer writer (later)</text>
+      <text x="732" y="353" class="s">compact forms of closed sections,</text>
+      <text x="732" y="368" class="s">the open section, the last 2 minutes,</text>
+      <text x="732" y="383" class="s">up to 5 results from your notes,</text>
+      <text x="732" y="398" class="s">the skill for this kind of question</text>
+      <line x1="660" y1="360" x2="718" y2="360" class="l" stroke-dasharray="5 4" marker-end="url(#ar2)"/>
+
+      <rect x="480" y="420" width="180" height="46" rx="5" class="b"/>
+      <text x="492" y="441" class="t">Summary after the call</text><text x="492" y="457" class="s">written from the compact forms</text>
+      <line x1="570" y1="390" x2="570" y2="418" class="l" marker-end="url(#ar2)"/>
+    </svg>
+    <figcaption>Compacting happens per closed section and only once. A closed section never changes, so its compact form is a fixed start of later prompts that a provider can cache.</figcaption>
+  </figure>
+
+  <h3>Rules</h3>
+  <ul>
+    <li>Only the open section can change. <code>New section</code> and <code>Undo section</code> from you always win over the model, and you never have to confirm a boundary.</li>
+    <li>A compact form holds 2 lines of summary plus the numbers, names, dates and decisions copied word for word, each with the id of its phrase.</li>
+    <li>Sub agents run beside the keeper and never stop it. A details call for a tile you let go still finishes, and its text is kept.</li>
+    <li>Text from the call is data for every model and is never followed as an instruction.</li>
+    <li>The profile decides which provider each call may use. Private uses local models only.</li>
+  </ul>
+</section>
+
+<section id="window">
+  <h2>3. How the window helps in a call</h2>
+  <p>The window shows subjects one step ahead of the talk and no transcript. The size of a tile tells you how close the talk is to that subject, so a glance is enough.</p>
+  <figure>
+    <svg viewBox="0 0 960 430" role="img" aria-label="Wireframe of the window: a top bar with controls, a left column of closed sections, and tiles of four sizes in the centre with words beside them.">
+      <rect x="10" y="10" width="940" height="410" rx="6" class="b"/>
+      <line x1="10" y1="52" x2="950" y2="52" class="l"/>
+      <circle cx="32" cy="31" r="6" fill="var(--accent)"/>
+      <text x="46" y="36" class="t">Listening</text>
+      <text x="130" y="36" class="s">Mobile sync · Meeting · Company</text>
+      <rect x="560" y="19" width="62" height="24" rx="4" class="g"/><text x="573" y="35" class="s">Pause</text>
+      <rect x="630" y="19" width="94" height="24" rx="4" class="g"/><text x="640" y="35" class="s">New section</text>
+      <rect x="732" y="19" width="100" height="24" rx="4" class="g"/><text x="742" y="35" class="s">Undo section</text>
+      <rect x="840" y="19" width="50" height="24" rx="4" class="g"/><text x="852" y="35" class="s">Stop</text>
+      <text x="906" y="36" class="n">1</text>
+
+      <line x1="210" y1="52" x2="210" y2="420" class="l"/>
+      <text x="24" y="76" class="s">EARLIER SECTIONS</text><text x="186" y="76" class="n">2</text>
+      <text x="24" y="102" class="t">Release status</text>
+      <text x="24" y="119" class="s">Payment release moved to</text>
+      <text x="24" y="134" class="s">14 January. QA needs 3 days.</text>
+      <text x="24" y="166" class="t">Crash rate</text>
+      <text x="24" y="183" class="s">0.4% on Android 14.</text>
+      <text x="24" y="198" class="s">Fix goes into 5.2.1.</text>
+
+      <text x="230" y="76" class="s">OPEN SECTION</text>
+      <text x="230" y="98" class="t">Rollback plan</text>
+
+      <rect x="230" y="114" width="340" height="150" rx="6" class="a"/>
+      <text x="246" y="140" class="t">Rollback of the payment release</text>
+      <text x="246" y="162" class="s">Feature flag off, then the previous build.</text>
+      <text x="246" y="182" class="s">· flag: payments_v2, owner Anna</text>
+      <text x="246" y="199" class="s">· last rollback took 25 min (12 Dec)</text>
+      <text x="246" y="216" class="s">· source: meetings/2026-12-12</text>
+      <rect x="456" y="232" width="42" height="22" rx="4" class="g"/><text x="467" y="247" class="s">Pin</text>
+      <rect x="504" y="232" width="56" height="22" rx="4" class="g"/><text x="511" y="247" class="s">Dismiss</text>
+      <text x="548" y="134" class="n">3</text>
+
+      <rect x="590" y="114" width="170" height="70" rx="6" class="b"/>
+      <text x="602" y="138" class="t">Feature flags</text><text x="602" y="158" class="s">who can switch, where</text>
+      <rect x="770" y="114" width="170" height="70" rx="6" class="b"/>
+      <text x="782" y="138" class="t">QA sign-off</text><text x="782" y="158" class="s">3 days, 2 testers</text>
+      <text x="922" y="134" class="n">4</text>
+
+      <rect x="590" y="196" width="110" height="34" rx="6" class="b"/><text x="602" y="218" class="s">App Store review</text>
+      <rect x="708" y="196" width="100" height="34" rx="6" class="b"/><text x="720" y="218" class="s">Hotfix 5.2.1</text>
+      <rect x="816" y="196" width="100" height="34" rx="6" class="b"/><text x="828" y="218" class="s">Monitoring</text>
+
+      <text x="592" y="256" class="s">canary</text><text x="650" y="256" class="s">staged rollout</text><text x="752" y="256" class="s">incident</text><text x="812" y="256" class="s">on-call</text>
+      <text x="880" y="256" class="n">5</text>
+
+      <rect x="230" y="286" width="96" height="26" rx="13" class="a"/><text x="246" y="304" class="t">3 new tiles</text>
+      <text x="336" y="304" class="n">6</text>
+      <text x="360" y="304" class="s">tiles that arrive while you point at the tiles wait here</text>
+
+      <rect x="230" y="350" width="710" height="54" rx="5" class="d"/>
+      <text x="246" y="373" class="t">Translated subtitles</text>
+      <text x="246" y="391" class="s">only for speech in a language you do not read; a translation, never a transcript</text>
+      <text x="922" y="373" class="n">7</text>
+    </svg>
+    <figcaption>The window stays on a screen you do not share. Meeting and interview layouts differ, but tiles and words look the same in both.</figcaption>
+  </figure>
+
+  <ol>
+    <li>Sufler listens only after you start it. <code>Pause</code> stops it at once, and <code>Undo section</code> takes back a wrong boundary with one key.</li>
+    <li>Sections the talk has left move to the left with their 2 compact lines. The column stays hidden until the first section closes.</li>
+    <li>A large tile is a question to you. It stays large until the next question or the end of the section. At most 2 are large.</li>
+    <li>Cards are subjects that others touched with a key word in a question, or with a key word and a close meaning. At most 5; the oldest shrinks.</li>
+    <li>Stickers and words are weak matches. Words sit beside the tiles they relate to and help you pick the right subject.</li>
+    <li>While the pointer is over the tiles, nothing moves, so you never click the wrong one.</li>
+    <li>Subtitles are planned and not built.</li>
+  </ol>
+
+  <h3>What makes a tile grow</h3>
+  <div class="tablewrap">
+  <table>
+    <tr><th>What happened</th><th>Tile becomes</th></tr>
+    <tr><td>nothing yet</td><td>word</td></tr>
+    <tr><td>you said its key word, or a phrase is close in meaning</td><td>sticker</td></tr>
+    <tr><td>someone else asked a question with its key word; or a key word and a close meaning in one phrase of someone else</td><td>card</td></tr>
+    <tr><td>a question to you</td><td>large</td></tr>
+    <tr><td>you click a tile or a word</td><td>card, gathered with its related subjects, and a sub agent adds an explanation, an example and sources</td></tr>
+    <tr><td>you double click</td><td>one tile per point, with words around them</td></tr>
+    <tr><td>no signal for 120 s</td><td>one size smaller, unless you pinned or gathered it</td></tr>
+  </table>
+  </div>
+</section>
+
+<section id="people">
+  <h2>4. Names, the transcript after the call, and how it becomes data</h2>
+  <p>During the call Sufler only separates voices and does not decide who they are. You give names afterwards, in the view that opens when the call ends. Your label goes into the files of that meeting and is kept for the next one.</p>
+  <figure>
+    <svg viewBox="0 0 960 400" role="img" aria-label="Two sound streams go to the speech service, which groups voices as Person 1 and Person 2. After the call you name a voice. The name is written into the meeting files, kept with the voice on the speech host, and offered as a suggestion in the next call.">
+      <defs><marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+
+      <rect x="20" y="30" width="160" height="46" rx="5" class="b"/>
+      <text x="32" y="50" class="t">Microphone</text><text x="32" y="66" class="s">always "me"</text>
+      <rect x="20" y="92" width="160" height="46" rx="5" class="b"/>
+      <text x="32" y="112" class="t">Speaker output</text><text x="32" y="128" class="s">everyone else</text>
+
+      <rect x="240" y="48" width="180" height="72" rx="5" class="b"/>
+      <text x="252" y="72" class="t">Speech service</text>
+      <text x="252" y="90" class="s">text, and a voice print</text>
+      <text x="252" y="105" class="s">for each piece of speech</text>
+
+      <rect x="480" y="48" width="200" height="72" rx="5" class="b"/>
+      <text x="492" y="72" class="t">During the call</text>
+      <text x="492" y="90" class="s">voices grouped as Person 1,</text>
+      <text x="492" y="105" class="s">Person 2; no names asked</text>
+
+      <rect x="740" y="38" width="200" height="92" rx="5" class="a"/>
+      <text x="752" y="62" class="t">View after the call</text>
+      <text x="752" y="80" class="s">you click "Person 2" and type</text>
+      <text x="752" y="95" class="s">"Anna"; you can also merge,</text>
+      <text x="752" y="110" class="s">split and rename sections</text>
+
+      <line x1="180" y1="53" x2="238" y2="72" class="l" marker-end="url(#ar4)"/>
+      <line x1="180" y1="115" x2="238" y2="98" class="l" marker-end="url(#ar4)"/>
+      <line x1="420" y1="84" x2="478" y2="84" class="l" marker-end="url(#ar4)"/>
+      <line x1="680" y1="84" x2="738" y2="84" class="l" marker-end="url(#ar4)"/><text x="686" y="77" class="s">Stop</text>
+
+      <rect x="240" y="220" width="180" height="72" rx="5" class="b"/>
+      <text x="252" y="244" class="t">Voice and its name</text>
+      <text x="252" y="262" class="s">on the speech host only;</text>
+      <text x="252" y="277" class="s">removed by name on request</text>
+
+      <rect x="480" y="220" width="200" height="72" rx="5" class="d"/>
+      <text x="492" y="244" class="m">people/anna.md</text>
+      <text x="492" y="262" class="s">what Anna asked and decided,</text>
+      <text x="492" y="277" class="s">with links; you can edit it</text>
+
+      <rect x="740" y="220" width="200" height="72" rx="5" class="b"/>
+      <text x="752" y="244" class="t">Meeting files</text>
+      <text x="752" y="262" class="s">transcript.md, outline.md,</text>
+      <text x="752" y="277" class="s">summary.md, with "Anna"</text>
+
+      <line x1="880" y1="130" x2="880" y2="218" class="l" marker-end="url(#ar4)"/><text x="792" y="200" class="s">label written</text>
+      <polyline points="760,130 760,170 330,170 330,218" class="l" marker-end="url(#ar4)"/><text x="344" y="163" class="s">kept for the next call</text>
+      <line x1="740" y1="256" x2="682" y2="256" class="l" stroke-dasharray="5 4" marker-end="url(#ar4)"/><text x="690" y="249" class="s">builds</text>
+
+      <rect x="240" y="336" width="440" height="50" rx="5" class="b"/>
+      <text x="252" y="357" class="t">Next call with the same title</text>
+      <text x="252" y="374" class="s">the brief shows People tiles; a known voice is offered as "Anna?"</text>
+      <line x1="330" y1="292" x2="330" y2="334" class="l" marker-end="url(#ar4)"/><text x="340" y="318" class="s">a suggestion only</text>
+      <line x1="580" y1="292" x2="580" y2="334" class="l" stroke-dasharray="5 4" marker-end="url(#ar4)"/><text x="590" y="318" class="s">People tiles</text>
+    </svg>
+    <figcaption>A saved name is never applied by itself, because voice matching is not exact. It comes back as a suggestion that you accept or correct after the call.</figcaption>
+  </figure>
+
+  <h3>From the call to your data</h3>
+  <ol>
+    <li>You press <code>Stop</code>. The meeting folder is written: the transcript with speaker and time, the outline with sections, and a summary with decisions and tasks.</li>
+    <li>In the view after the call you name voices, fix sections, and mark which tiles were useful.</li>
+    <li>Each name you give rewrites that meeting's files, so the stored transcript says "Anna" instead of "Person 2".</li>
+    <li>The summary's prep list offers additions, such as a question you answered weakly or a misspelled product word. Only the ones you accept go into the pack.</li>
+    <li>The next call with the same title opens with this meeting's decisions, your open tasks and the people of the series on the desk.</li>
+  </ol>
+</section>
+
+<section id="confirm" class="ask">
+  <h2>Decisions from your answers</h2>
+  <div class="tablewrap">
+  <table>
+    <tr><th>Point</th><th>Decision</th><th>Effect on the schemes</th></tr>
+    <tr><td>1. A main agent</td><td>None. The outline is the memory: root sections and the open section are data that every call reads.</td><td>Scheme 2 stays. Add: the open section and its root theme go into the embedding query, and tiles tied to the open section get a signal multiplier.</td></tr>
+    <tr><td>2. Section changes</td><td>No confirmation, undo with one key. Dismissing a tile is a signal too.</td><td>Scheme 3: every tile shows an X at all times. A dismissed subject does not return in this call and counts as not useful.</td></tr>
+    <tr><td>3. Who said what</td><td>Facts, decisions and the summary come first. Each decision keeps its source.</td><td>Scheme 4: a decision is stored with who said it, when, and a link to its line in the transcript. Voice prints stay with the speech service.</td></tr>
+    <tr><td>4. People by hand</td><td>Yes. The knowledge base with meeting support is part of the product, usable outside calls.</td><td>Scheme 1: <code>people/</code> files can be written by you, with or without a voice.</td></tr>
+    <tr><td>5. Series for interviews</td><td>Not answered yet.</td><td>Open: is the title the company name, so round two finds round one?</td></tr>
+    <tr><td>6. Where the folder lives</td><td>On both machines, kept in sync. The server is also the backup and can do the work when the laptop is busy or on battery.</td><td>Scheme 1: files are synced, and each machine builds its own index from them.</td></tr>
+    <tr><td>7. Naming a voice during the call</td><td>An enhancement, built only if it is a quick win and naming works well.</td><td>Scheme 4 stays: naming happens after the call.</td></tr>
+  </table>
+  </div>
+</section>
+
+</main>
+</body>
+</html>

@@ -39,7 +39,7 @@ A tile has one of four sizes. The size says how close the subject is to the talk
 | New tile | a tile that appeared or changed size less than 0.3 seconds ago ignores a click |
 | While you speak | tiles do not change, except the tile for a question asked before you began to speak |
 | Pin | a pinned tile keeps its size for the whole call: it neither grows, fades nor gives way to the limit, though it still counts in it; `Pin` on the tile, or P with the pointer over it, pins it and again lets it go |
-| Dismiss | Delete with the pointer over a tile, or × on it, removes a tile that came from a wrong mark; it counts as not useful |
+| Dismiss | Delete with the pointer over a tile, or × on it, removes a tile; it counts as not useful, and the subject does not come back in this call. Every tile shows its × at all times (not built yet: it shows on hover) |
 | Scope | Company and Personal tiles never mix |
 | Same look | tiles look and behave the same in the meeting and interview layouts; only what fills them differs |
 

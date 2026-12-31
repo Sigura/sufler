@@ -1,6 +1,6 @@
 # Knowledge base
 
-Everything Sufler remembers is a folder of Markdown files. The files are the source of truth. You can read, edit, add and delete them with any editor, and keep them in git. A search index sits beside them and can be rebuilt from the files at any time.
+The knowledge base is a part of Sufler in its own right: you fill, edit and search it outside calls too. Everything Sufler remembers is a folder of Markdown files. The files are the source of truth. You can read, edit, add and delete them with any editor, and keep them in git. A search index sits beside them and can be rebuilt from the files at any time.
 
 ## Layout
 
@@ -42,6 +42,41 @@ One SQLite file with full text search and a multilingual embedding per section a
 | Leaving out | `index: false` in `meeting.md` or at the top of a note hides it from lookups; the file stays |
 | Scopes | set by folder and by the profile in `meeting.md`; company and personal never mix |
 
+## Ten thousand files
+
+The store must hold 10,000 Markdown files. The code of 2026-12-31 does not: it has no index, makes a tile of every note of the pack, and embeds each tile during the call. It works for about a hundred notes per pack.
+
+The desk and the store are two things.
+
+| | Desk | Store |
+|---|---|---|
+| Holds | the agenda, the series, and a few dozen subjects of the pack | every file |
+| Size | bounded, whatever the store holds | 10,000 files and more |
+| Read by | the page and the outline keeper | the index only |
+| Becomes a tile | at the start | when a search result is close to the talk |
+
+Rules for the index. None is built yet.
+
+| Rule | Detail |
+|---|---|
+| Parts, not files | a file is split by its headings into parts of a few hundred words; each part carries the title and the heading path, and a result points to the file and the line |
+| Only what changed | a file is indexed again only when its content hash changes; each vector is stored with the name of its model, and a new model means a rebuild |
+| Words and meaning | full text ranking and vectors are searched together, and the two result lists are merged by rank, not by adding scores |
+| Russian word forms | full text search must match "релиза" to "релиз", by stemming or lemmas; how is an open question, and it sets the tokenizer |
+| One model | the same multilingual embedding model for notes and for speech, with normalised vectors and the prefixes the model asks for |
+| Never in the call | the files are embedded in batches when they are indexed; in a call only the phrase is embedded |
+| Exact search | all vectors sit in one matrix in memory; at this size an exact search takes milliseconds |
+| Scope first | profile, pack and `index: false` filter the parts before ranking |
+| A query with context | the query is the phrase with the open section and its root theme in front, not one bare phrase |
+| A budget | a prompt gets the best parts up to a token limit, never a whole file cut at a fixed length |
+| Measured | `store-50` and `subjects-30` score every change, and each lookup is logged |
+
+A stronger model may reorder the top 20 to 50 results where there is time, for details and answers. Tile sizes never wait for it.
+
+## Decisions and their sources
+
+Facts, decisions and the summary matter more than who spoke. Each decision in `summary.md` keeps its source: who said it, when, and a link to its line in `transcript.md`. The compact form of a section already holds each fact with the id of its phrase.
+
 ## Filling and searching by hand
 
 | You do | How |
@@ -62,9 +97,18 @@ Not at the start. It is a context store for agents that also works in levels. If
 | Item | Kept |
 |---|---|
 | Speaker name (your label or Person N) | with the phrase in `transcript.md` |
-| Person file | built from stored meetings, editable by you |
+| Person file | built from stored meetings, editable by you; you can also write one by hand for someone with no voice label |
 | Voice labels | in the speech service's data folder (`~/.local/share/sufler-speech` on its host), not in the knowledge base, never searched, removed on request by name |
 
 ## Where it lives
 
-On the GPU server, so both notebooks see the same knowledge base. How a notebook opens the files for editing (a git clone, a mounted folder or a sync tool) is an open question.
+On both machines, kept in sync. The laptop works from its own copy, so a lookup needs no network and a call works offline. The server holds the same files and is the backup.
+
+| Rule | Detail |
+|---|---|
+| What is synced | the files only; `.index/` is not |
+| Index | each machine builds its own from the files |
+| Search | always local; over 10,000 files it takes milliseconds |
+| GPU work | speech and embeddings go to the server when the laptop is busy or on battery |
+
+Which tool keeps the folder in sync (git or a sync tool) is an open question.
