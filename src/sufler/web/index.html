@@ -51,6 +51,7 @@
   #offer .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   #offer .row .primary { margin-left: auto; }
   #offer:not(.interview) .for-interview { display: none; }
+  #offer.interview .for-meeting { display: none; }
   header select { font-size: 0.85em; padding: 4px 8px; }
   #done pre { white-space: pre-wrap; font: inherit; margin: 0; color: var(--text); }
   #talk-title { margin: 18px 0 4px; color: var(--faint); font-size: 0.75em; font-weight: 600;
@@ -178,8 +179,8 @@
     <select id="kind"><option value="meeting">Meeting</option><option value="interview">Interview</option></select>
     <label for="pack" class="for-interview">Type</label>
     <select id="pack" class="for-interview"></select>
-    <label for="profile">Profile</label>
-    <select id="profile"><option value="company">Company</option><option value="private">Private</option></select>
+    <label for="profile" class="for-meeting">Profile</label>
+    <select id="profile" class="for-meeting"><option value="company">Company</option><option value="private">Private</option></select>
     <button id="start" class="primary">Start (Enter)</button>
   </div>
 </section>

@@ -91,6 +91,7 @@ def make_config(tmp_path: Path, company: tuple[ProviderConfig, ...] = (LOCAL,)) 
         names=("Artur", "Артур"),
         profiles={
             "company": Profile("company", company, True),
+            "interview": Profile("interview", company, True),
             "private": Profile("private", (LOCAL,), False),
         },
     )
