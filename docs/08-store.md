@@ -28,8 +28,12 @@ sufler-kb/
 | `power_check_s` | `10` | seconds between power checks of the laptop's own speech service (`sufler serve --role laptop`) |
 | `cpu_whisper_model` | `"small"` | the whisper model a speech service with no GPU starts with, on the laptop or the server |
 | `always_hq` | `false` | `true` never offers the small model on the laptop's CPU: sound waits for the server or a GPU. The Always HQ button in the top bar writes it |
+| `kept_max_mb` | `2048` | kept sound of all calls together stops growing at this size; what is said then is not kept, and the top bar says so |
+| `kept_max_days` | `7` | kept sound older than this is deleted when the hub starts, and the top bar says so until the next call |
 
 Sound is kept only while no speech service can take it. It is encrypted on disk, and each part is deleted as soon as its text is written into the call's log. A Private call keeps no sound, and a call made Private deletes the sound it kept before. Kept sound is deleted too when its meeting is deleted (at the next start of the hub), and when it cannot be decrypted any more, for example after `kept.key` was replaced; the call's log then gets a `kept_lost` event with the reason.
+
+Kept sound has limits, both in `settings.json`. At `kept_max_mb` a call stops keeping sound and the top bar warns: what is said after that is not kept, and the sound kept before stays whole. You can then start the small model on the laptop's CPU, so nothing more is lost. Sound older than `kept_max_days` is deleted when the hub starts, with a `kept_lost` event in its call's log and a line in the top bar. The top bar shows how many MB of kept sound wait for their text, and says once when it is transcribed and deleted.
 
 ## Three levels per meeting
 
