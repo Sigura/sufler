@@ -58,6 +58,7 @@ class Meeting:
         self._shift_lock = asyncio.Lock()
         self.tiles: dict[str, Event] = {}  # id -> the tile, with its size, `last` and `since`
         self.matched: dict[int, list[str]] = {}  # phrase id -> tiles it gave a signal
+        self.dismissed: list[Event] = []  # tiles you dismissed, as they were: not useful
         self._tile_order = 0
         self._talk_count = 0
         self._store_count = 0
@@ -110,6 +111,9 @@ class Meeting:
             self._fold_tile(e)
         elif kind == "focus":
             self.focused = e["tile"]
+        elif kind == "dismiss":
+            if e["tile"] in self.tiles:
+                self.dismissed.append(self.tiles[e["tile"]])
         elif kind == "details":
             if e["tile"] in self.tiles:
                 self.tiles[e["tile"]]["details"] = {
@@ -461,9 +465,35 @@ class Meeting:
         vector, model = found
         recent = [v for i, v in sorted(self._vectors.items()) if i < event["id"]]
         self._vectors[event["id"]] = vector
+        shifted = "shift" if shift and keeper.shift(recent, vector) else None
+        # The shift compares bare phrases: the same titles in front of each would hide it.
+        context = self._context()
+        if context and (self.tiles or self._open_store()):
+            found = await self.gate.embed_with_model(f"{context} {event['text']}")
+            if found is None:
+                return shifted
+            vector, model = found
         await self._close_tiles(event, vector, model)
         self._store_tiles(event, vector, model)
-        return "shift" if shift and keeper.shift(recent, vector) else None
+        return shifted
+
+    def _context(self) -> str:
+        """The titles of the root section and of the open section: no agent remembers the call,
+        the outline does. A title the keeper has not given yet says nothing and is left out."""
+        section = self.outline.current
+        if not section:
+            return ""
+        chain = [section]
+        while chain[-1].parent is not None:
+            chain.append(self.outline.sections[chain[-1].parent])
+        ends = [chain[-1], section] if len(chain) > 1 else [section]
+        return " ".join(s.title for s in ends if not s.untitled)
+
+    def _tied(self, before: int) -> set[str]:
+        """Tiles tied to the open section: an earlier phrase of it gave them a signal."""
+        section = self.outline.current
+        phrases = section.phrases if section else []
+        return {i for p in phrases if p < before for i in self.matched.get(p, [])}
 
     def _open_store(self) -> index.Index | None:
         """The index, opened once per meeting if it was built; a call never builds it."""
@@ -480,11 +510,12 @@ class Meeting:
         store = self._open_store()
         if self.ended or not store or model != store.model:
             return
-        section = self.outline.current
-        query = " ".join(x for x in (section.title if section else "", event["text"]) if x)
+        query = " ".join(x for x in (self._context(), event["text"]) if x)
         shown = {tile.get("source") for tile in self.tiles.values()}
         hits = store.search(query, vector, scope=self.profile, pack=self.pack, limit=STORE_HITS)
-        hit = next((h for h in hits if h.close >= keeper.CLOSE_ABOVE), None)
+        # A file you dismissed stays away for the rest of the call; the next hit may come.
+        gone = {d.get("source") for d in self.dismissed if d.get("source")}
+        hit = next((h for h in hits if h.close >= keeper.CLOSE_ABOVE and h.path not in gone), None)
         if not hit or hit.path in shown:
             return
         t, tile_id = event["t"], f"store-{self._store_count + 1}"
@@ -537,9 +568,11 @@ class Meeting:
         if self.ended:
             return
         me = event["speaker"] == "me"
+        tied = self._tied(event["id"])
         for tile_id, tile_vector in list(self._tile_vectors.items()):
             close = keeper.cosine(tile_vector, vector)
-            if tile_id not in self.tiles or close < keeper.CLOSE_ABOVE:
+            boost = keeper.OPEN_SECTION_BOOST if tile_id in tied else 1.0
+            if tile_id not in self.tiles or close * boost < keeper.CLOSE_ABOVE:
                 continue
             keyed = (event["id"], tile_id) in self._keyed
             if me and keyed:
@@ -551,6 +584,7 @@ class Meeting:
                 phrase=event["id"],
                 why="embedding",
                 close=round(close, 3),
+                **({"boost": boost} if tile_id in tied else {}),
             )
             self._grow(event["t"], tile_id, CARD if keyed and not me else STICKER)
 
@@ -618,9 +652,10 @@ class Meeting:
             self._talk_tile(t, fields)
 
     def _talk_tile(self, t: str | None, fields: dict[str, Any]) -> None:
-        """A subject from the talk that no tile covers: same title or a shared key word."""
+        """A subject from the talk that no tile covers: same title or a shared key word. A
+        subject you dismissed counts as covered for the rest of the call."""
         keys = {k.lower() for k in fields["keys"]}
-        for tile in self.tiles.values():
+        for tile in [*self.tiles.values(), *self.dismissed]:
             theirs = {k.lower() for k in tile.get("keys") or []}
             if tile["title"].lower() == fields["title"].lower() or keys & theirs:
                 return

@@ -196,13 +196,30 @@ async def test_a_search_hit_close_to_the_talk_becomes_a_sticker(meeting: Meeting
     await say(meeting, 1, "How fast can we revert a bad build?")
     found = [(t["group"], t["source"], t.get("at"), t["title"]) for t in meeting.tiles.values()]
     assert ("store", "notes/backend/deploys.md", 9, "Rollback") in found
-    # The note on the desk took its vector from the index: only the phrase was embedded.
-    assert texts == ["How fast can we revert a bad build?"]
+    # The note on the desk took its vector from the index: only the phrase was embedded, bare
+    # and with its section in front.
+    assert texts == [
+        "How fast can we revert a bad build?",
+        "Opening How fast can we revert a bad build?",
+    ]
     await say(meeting, 3, "Релиз в пятницу, а потом откат?")
     sources = {t["source"] for t in meeting.tiles.values()}
     assert "notes/acme/letter.md" not in sources
     signals = [e["tile"] for e in read_log(meeting.log.path) if e["type"] == "signal"]
     assert signals.count("store-1") >= 1
+
+
+async def test_a_dismissed_search_hit_does_not_come_back(meeting: Meeting) -> None:
+    kb = meeting.config.kb
+    store(kb)
+    index.update(kb, embed_counting([]), "e")
+    embedded_in_call(meeting)
+    meeting.emit("pack", pack="backend", skills=[])
+    await say(meeting, 1, "How fast can we revert a bad build?")
+    [rollback] = [i for i, t in meeting.tiles.items() if t["source"] == "notes/backend/deploys.md"]
+    meeting.dismiss(rollback, "12:00:02.0")
+    await say(meeting, 3, "How fast can we revert a bad build?")
+    assert "notes/backend/deploys.md" not in {t["source"] for t in meeting.tiles.values()}
 
 
 STORE_50 = Path(__file__).parent / "fixtures" / "store-50"

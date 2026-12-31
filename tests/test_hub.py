@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, make_config, say
+from conftest import LOCAL, OUTSIDE, Script, make_config, say, stamp
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.asyncio.server import Server, serve
 from websockets.exceptions import InvalidStatus
@@ -720,6 +720,25 @@ async def test_dismiss_removes_the_tile_and_counts_it_as_not_useful(
     assert sizes(again) == sizes(meeting)
 
 
+async def test_a_dismissed_subject_does_not_come_back_from_the_keeper(
+    meeting: Meeting, script: Script
+) -> None:
+    script.keeper = [
+        {"op": "append", "tiles": [{"phrase": 1, "title": "Sample size", "keys": ["sample size"]}]},
+        {
+            "op": "append",
+            "tiles": [
+                {"phrase": 2, "title": "Picking the sample size", "keys": ["sample size"]},
+                {"phrase": 2, "title": "Seasonality", "keys": ["seasonality"]},
+            ],
+        },
+    ]
+    await say(meeting, 1, "What sample size do we need?")
+    meeting.dismiss("talk-1", stamp(2))
+    await say(meeting, 5, "The sample size depends on seasonality.")
+    assert [t["title"] for t in meeting.tiles.values()] == ["Seasonality"]
+
+
 async def test_win_15_words_sit_beside_the_tile_closest_to_them(meeting: Meeting) -> None:
     add_tile(meeting, "host", ["release"], size="sticker")
     add_tile(meeting, "card", ["budget"], size="card")
@@ -1006,9 +1025,9 @@ async def test_pack_05_a_key_word_and_a_close_embedding_make_a_card(meeting: Mee
     assert sizes(meeting) == {"ab": "card", "far": "word"}
     signals = [(e["tile"], e["why"]) for e in read_log(meeting.log.path) if e["type"] == "signal"]
     assert signals == [("ab", "others"), ("ab", "embedding")]
-    # Each tile is embedded once, then only the phrases.
+    # Each tile is embedded once, then only the phrases, bare and with their section in front.
     await say(meeting, 3, "Something else entirely.")
-    assert len(embedded) == 4
+    assert len(embedded) == 6
 
 
 async def test_pack_06_only_a_close_embedding_gives_a_sticker(meeting: Meeting) -> None:
@@ -1030,6 +1049,47 @@ async def test_pack_08_your_own_phrase_gives_one_weak_signal_by_meaning_too(
     assert sizes(meeting) == {"ab": "sticker", "split": "sticker"}
     signals = [(e["tile"], e["why"]) for e in read_log(meeting.log.path) if e["type"] == "signal"]
     assert signals == [("ab", "own"), ("split", "own")]
+
+
+async def test_a_phrase_is_matched_with_its_root_and_open_section_in_front(
+    meeting: Meeting,
+) -> None:
+    embedded = by_meaning(meeting)
+    add_tile(meeting, "ab", ["A/B test"])
+    await say(meeting, 1, "Hello all.")
+    meeting.emit("outline", t=stamp(2), op="new", id=2, title="Split testing", **{"from": 2})
+    meeting.emit("outline", t=stamp(2), op="sub", id=3, parent=2, title="Results", **{"from": 2})
+    await say(meeting, 3, "The second group converted better.")
+    # The bare phrase says nothing about the tile; under its section titles it is close.
+    assert sizes(meeting) == {"ab": "sticker"}
+    # The bare phrase is embedded too: the topic-shift flag compares bare phrases.
+    assert embedded[-2:] == [
+        "The second group converted better.",
+        "Split testing Results The second group converted better.",
+    ]
+
+
+async def test_a_tile_tied_to_the_open_section_gets_a_stronger_signal(meeting: Meeting) -> None:
+    def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
+        if "half" in text:
+            return [0.55, 0.835], 1  # 0.55 from the tile: below CLOSE_ABOVE on its own
+        return ([1.0, 0.0] if "a/b" in text.lower() else [0.0, 1.0]), 1
+
+    profile = Profile("company", (replace(LOCAL, embed_model="e"),), True)
+    assert meeting.gate
+    meeting.gate = Gate(profile, lambda **f: meeting.emit("call", **f), meeting.gate._chat, embed)
+    add_tile(meeting, "ab", ["A/B test"])
+    await say(meeting, 1, "We ran the A/B test.")
+    await say(meeting, 3, "A half related answer.")
+    meeting.action("new_section", stamp(4))
+    # In a new section no phrase has given the tile a signal yet.
+    await say(meeting, 5, "Another half related answer.")
+    signals = [
+        (e["phrase"], e["why"], e.get("boost"))
+        for e in read_log(meeting.log.path)
+        if e["type"] == "signal"
+    ]
+    assert signals == [(1, "others", None), (1, "embedding", None), (2, "embedding", 1.2)]
 
 
 async def test_win_11_the_last_preset_of_a_title_is_offered(
