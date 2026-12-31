@@ -373,6 +373,30 @@ async def test_arch_01_replay_gives_the_same_outline_and_marks(
     assert result["questions_found"] == 1 and result["questions_missed"] == []
 
 
+async def test_a_replay_at_speed_never_waits_for_a_step_back_in_time(
+    meeting: Meeting, config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await say(meeting, 0, "Hello")
+    meeting.action("new_section", stamp(4))
+    # A phrase is stamped with its start: here 2 s before the section event logged before it.
+    await say(meeting, 2, "Release is on Friday")
+    await say(meeting, 6, "Rollback plan")
+    await meeting.finish(stamp(8))
+    events = read_log(meeting.log.path)
+    # The header and the model calls have the time of the test run.
+    events = [events[0] | {"t": stamp(0)}] + [e for e in events if e["t"].startswith("12:00:")]
+    again = await replay(events, tmp_path / "fast.jsonl", config, phrases_only=True)
+    assert again.ended and read_log(tmp_path / "fast.jsonl")[-1]["t"] == stamp(8)
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr("sufler.replay.asyncio.sleep", sleep)
+    await replay(events, tmp_path / "replayed.jsonl", config, speed=1)
+    assert waits and max(waits) < 10
+
+
 async def test_win_08_company_calls_only_its_listed_providers(
     meeting: Meeting, script: Script
 ) -> None:
