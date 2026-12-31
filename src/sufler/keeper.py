@@ -26,6 +26,9 @@ SHIFT_BELOW = 0.5
 # A phrase this close to a tile is about its subject. A starting value: to be tuned on the
 # touched subjects of `subjects-30` (pack-04).
 CLOSE_ABOVE = 0.6
+# The closeness of a tile tied to the open section is multiplied by this before it is compared
+# with CLOSE_ABOVE. A starting value: to be tuned with CLOSE_ABOVE on `subjects-30`.
+OPEN_SECTION_BOOST = 1.2
 CUES = re.compile(
     r"\b(next topic|another question|let'?s move on|moving on|next (item|point|question)"
     r"|следующ(ий|ая|ее|ему|ей) (вопрос|тем|пункт)\w*|идём дальше|идем дальше|двигаемся дальше"

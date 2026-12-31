@@ -47,7 +47,7 @@ It also returns the subjects of the new phrases that no tile covers, each with a
 
 No agent keeps the call in a growing conversation. Every model call starts fresh and reads what it needs from the event log: the keeper gets the titles of the root sections, the open section and the last 10 phrases. So the cost of a step does not grow with the length of the call.
 
-Tile matching uses the same context. Not built yet: the open section and its root theme go in front of a phrase before it is embedded, and tiles tied to the open section get a signal multiplier.
+Tile matching uses the same context: the open section and its root theme go in front of a phrase before it is embedded, and tiles tied to the open section get a signal multiplier. A tile is tied to the open section when an earlier phrase of it gave the tile a signal; its closeness is multiplied by `OPEN_SECTION_BOOST` (1.2 to start) before the threshold. The topic-shift flag still compares the bare phrases.
 
 ## Rules that keep the screen calm
 

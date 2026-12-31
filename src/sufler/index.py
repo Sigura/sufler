@@ -74,6 +74,7 @@ class Hit:
     heading: str
     snippet: str
     score: float
+    close: float = 0.0  # cosine of the part and the query vector; 0 without a vector
 
 
 @dataclass(frozen=True)
@@ -409,11 +410,38 @@ class Index:
             return []
         marks = ",".join("?" * len(fused))
         rows = self.db.execute(
-            f"select id, path, line, title, heading, text from parts where id in ({marks})",
+            f"select id, path, line, title, heading, text, vector from parts where id in ({marks})",
             list(fused),
         ).fetchall()
+        query_unit = _unit([vector])[0] if vector is not None else None
         hits = [
-            Hit(path, line, title, heading, " ".join(text.split())[:SNIPPET], fused[i])
-            for i, path, line, title, heading, text in rows
+            Hit(
+                path,
+                line,
+                title,
+                heading,
+                " ".join(text.split())[:SNIPPET],
+                fused[i],
+                _close(query_unit, blob),
+            )
+            for i, path, line, title, heading, text, blob in rows
         ]
         return sorted(hits, key=lambda h: (-h.score, h.path, h.line))[:limit]
+
+    def vector_of(self, path: str) -> list[float] | None:
+        """A file's vector from the index, so a tile made of it is not embedded in a call: the
+        mean of its parts, normalised."""
+        rows = self.db.execute(
+            "select vector from parts where path = ? and vector is not null", (path,)
+        ).fetchall()
+        if not rows:
+            return None
+        mean = np.vstack([np.frombuffer(r[0], dtype=np.float32) for r in rows]).mean(axis=0)
+        return [float(x) for x in _unit([mean.tolist()])[0]]
+
+
+def _close(query: np.ndarray | None, blob: bytes | None) -> float:
+    if query is None or blob is None:
+        return 0.0
+    part = np.frombuffer(blob, dtype=np.float32)
+    return float(part @ query) if part.shape == query.shape else 0.0
