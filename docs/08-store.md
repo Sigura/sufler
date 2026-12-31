@@ -31,6 +31,7 @@ sufler-kb/
 | `kept_max_mb` | `2048` | kept sound of all calls together stops growing at this size; what is said then is not kept, and the top bar says so |
 | `kept_max_days` | `7` | kept sound older than this is deleted when the hub starts, and the top bar says so until the next call |
 | `search_every_s` | `15` | in a call, the store is searched on a question to you, on a change of topic, and otherwise at most once in this many seconds of talk |
+| `broad_key` | `3` | a key word on more tiles than this (dismissed ones count) names no subject, such as a broad tag like "python", so it makes no siblings |
 
 Sound is kept only while no speech service can take it. It is encrypted on disk, and each part is deleted as soon as its text is written into the call's log. A Private call keeps no sound, and a call made Private deletes the sound it kept before. Kept sound is deleted too when its meeting is deleted (at the next start of the hub), and when it cannot be decrypted any more, for example after `kept.key` was replaced; the call's log then gets a `kept_lost` event with the reason.
 

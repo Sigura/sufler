@@ -1655,6 +1655,24 @@ async def test_a_broad_key_word_makes_no_siblings_and_two_dismisses_mute_nothing
     assert third["siblings"] == ["threads"]
 
 
+async def test_broad_key_in_settings_json_says_when_a_key_word_is_broad(
+    meeting: Meeting,
+) -> None:
+    meeting.config.kb.mkdir(parents=True, exist_ok=True)
+    (meeting.config.kb / "settings.json").write_text('{"broad_key": 1}')
+    settings = config_module.load_settings(meeting.config.kb)
+    meeting.config = replace(meeting.config, settings=settings)
+    for tile_id, keys in PYTHON_DESK.items():
+        add_tile(meeting, tile_id, keys, size="sticker")
+    # `threads` on two tiles is broad now: the dismiss of one does not spread to the other.
+    meeting.dismiss("gil", stamp(1))
+    dismissed = [e for e in read_log(meeting.log.path) if e["type"] == "dismiss"][-1]
+    assert dismissed["siblings"] == []
+    (meeting.config.kb / "settings.json").write_text('{"broad_key": 1.5}')
+    with pytest.raises(ConfigError, match="'broad_key' must be a int"):
+        config_module.load_settings(meeting.config.kb)
+
+
 async def test_pin_or_gather_clears_the_penalty_of_a_sibling(meeting: Meeting) -> None:
     add_tile(meeting, "p", ["p-value"], source="notes/stats.md")
     add_tile(meeting, "ab", ["A/B test", "p-value"])
