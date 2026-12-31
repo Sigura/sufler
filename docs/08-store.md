@@ -29,7 +29,7 @@ sufler-kb/
 | `cpu_whisper_model` | `"small"` | the whisper model a speech service with no GPU starts with, on the laptop or the server |
 | `always_hq` | `false` | `true` never offers the small model on the laptop's CPU: sound waits for the server or a GPU. The Always HQ button in the top bar writes it |
 
-Sound is not kept.
+Sound is kept only while no speech service can take it. It is encrypted on disk, and each part is deleted as soon as its text is written into the call's log. A Private call keeps no sound, and a call made Private deletes the sound it kept before. Kept sound is deleted too when its meeting is deleted (at the next start of the hub), and when it cannot be decrypted any more, for example after `kept.key` was replaced; the call's log then gets a `kept_lost` event with the reason.
 
 ## Three levels per meeting
 

@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import socket
 import sys
 import threading
@@ -728,6 +729,57 @@ async def test_a_hub_restarted_while_a_call_waits_for_its_kept_sound_goes_on_wai
             await asyncio.sleep(0.05)
         assert "Said before the restart." in (folder / "transcript.md").read_text()
         assert not rig.hub.meeting  # it does not start listening again
+
+
+async def test_a_call_made_private_later_deletes_the_sound_kept_before(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=False)) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        assert len(await kept_spans(rig)) == 1
+        await rig.send(rig.page, type="action", name="private")
+        assert await kept_spans(rig) == []
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+    assert not list((tmp_path / "kept").iterdir())
+
+
+async def stopped_with_kept_sound(tmp_path: Path, config: Config, script: Script) -> Path:
+    """A call stopped on battery with sound kept, and the hub stopped while it waits."""
+    async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=False)) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        assert len(await kept_spans(rig)) == 1
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+    return next((config.kb / "meetings").glob("*/*/*"))
+
+
+async def test_kept_sound_of_a_deleted_meeting_is_deleted_at_the_next_start(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    config = replace(config, settings=Settings(speech_check_s=0.1))
+    shutil.rmtree(await stopped_with_kept_sound(tmp_path, config, script))
+    async with Rig(tmp_path, config, script) as rig:
+        await asyncio.sleep(0.1)
+        assert not rig.hub.waiting
+    assert not list((tmp_path / "kept").iterdir())
+
+
+async def test_kept_sound_that_cannot_be_decrypted_is_deleted_and_logged(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    config = replace(config, settings=Settings(speech_check_s=0.1))
+    folder = await stopped_with_kept_sound(tmp_path, config, script)
+    (tmp_path / "kept.key").unlink()  # a new key is made: the old sound cannot be read
+    async with Rig(tmp_path, config, script) as rig:
+        for _ in range(60):
+            if (folder / "summary.md").exists() and not rig.hub.waiting:
+                break
+            await asyncio.sleep(0.05)
+    assert (folder / "summary.md").exists()
+    assert not list((tmp_path / "kept").iterdir())
+    lost = [e for e in read_log(folder / "events.jsonl") if e["type"] == "kept_lost"]
+    assert [e["reason"] for e in lost] == ["it could not be decrypted with the current key"]
 
 
 def stored(kb: Path, name: str, title: str, decisions: list[str], tasks: list[str]) -> None:

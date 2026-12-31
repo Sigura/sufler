@@ -218,6 +218,7 @@ class Hub:
             self.config.settings.speech_check_s,
             ask,
             self.config.settings.always_hq,
+            functools.partial(self._kept_lost, meeting),
         )
         self.sound.start()
 
@@ -225,6 +226,9 @@ class Hub:
         path = str(meeting.log.path)
         folder = self.kept_root / hashlib.sha256(path.encode()).hexdigest()[:16]
         return Kept(folder, self.kept_key, path)
+
+    def _kept_lost(self, meeting: Meeting, start: datetime, why: str) -> None:
+        meeting.emit("kept_lost", start=clock(start), reason=why)
 
     def _kept_text(
         self, meeting: Meeting, start: datetime, phrases: list[tuple[dict[str, Any], datetime]]
@@ -302,11 +306,15 @@ class Hub:
                 await sound.transcribe_kept()
             finally:
                 await sound.close()
-            await meeting.finish(t)
-            meeting.log.close()
-            await self._store(meeting, meeting.gate)
-            if sound.kept:
-                sound.kept.forget()
+            # Every span has its text in the log now: nothing kept is needed, even when writing
+            # the files fails.
+            try:
+                await meeting.finish(t)
+                meeting.log.close()
+                await self._store(meeting, meeting.gate)
+            finally:
+                if sound.kept:
+                    sound.kept.forget()
 
         def written(task: asyncio.Task[None]) -> None:
             self.waiting.discard(task)
@@ -342,6 +350,7 @@ class Hub:
                 kept=self._kept(meeting),
                 on_kept=functools.partial(self._kept_text, meeting),
                 check_s=self.config.settings.speech_check_s,
+                on_lost=functools.partial(self._kept_lost, meeting),
             )
             self._wait_for_text(meeting, sound, None)
 

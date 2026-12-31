@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
@@ -155,8 +156,9 @@ class Sound:
         check_s: float = Settings.speech_check_s,
         on_ask: Callable[[bool], None] = lambda ask: None,
         always_hq: bool = False,
+        on_lost: Callable[[datetime, str], None] = lambda start, why: None,
     ) -> None:
-        self.check_s, self.on_ask = check_s, on_ask
+        self.check_s, self.on_ask, self.on_lost = check_s, on_ask, on_lost
         self.cpu_ok = self.cpu_ask = False
         self.cpu_declined = always_hq
         self.wake = asyncio.Event()
@@ -317,7 +319,9 @@ class Sound:
 
     async def _send_kept(self, url: str) -> bool:
         """Sends each kept span to the service at `url` in a session of its own and hands its
-        text to `on_kept`; a span is deleted once its text is there. True when none is left."""
+        text to `on_kept`; a span is deleted once its text is there. A span that cannot be
+        decrypted (the key was replaced) can never have text: it is deleted and passed to
+        `on_lost`. True when none is left."""
         assert self.kept
         for path in self.kept.spans():
             opened = await self._open([(KEEP, url)], quiet=True)
@@ -341,6 +345,10 @@ class Sound:
                     return False
             except (OSError, ConnectionClosed):
                 return False
+            except InvalidTag:
+                self.on_lost(start, "it could not be decrypted with the current key")
+                path.unlink()
+                continue
             finally:
                 await ws.close()
             self.on_kept(start, phrases)
