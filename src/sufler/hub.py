@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -25,11 +26,20 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from . import report, writer
-from .config import CONFIG_PATH, SETTINGS_NAME, Config, Machine, machine_for
+from .config import (
+    CONFIG_PATH,
+    SETTINGS_NAME,
+    Config,
+    Machine,
+    ProviderConfig,
+    machine_for,
+    on_battery_cpu,
+)
 from .events import Event, EventLog, clock, read_log
+from .kb import index as kb_index
 from .kb import write_whole
 from .meeting import Meeting
-from .provider import Chat, Embed, Gate, chat_once, embed_batch
+from .provider import Chat, Embed, Gate, ProviderError, chat_once, embed_batch
 from .sound import Kept, Sound, parec, started
 
 TICK_S = 0.5
@@ -84,6 +94,8 @@ class Hub:
         self.kept_key = CONFIG_PATH.parent / "kept.key"
         # Stopped calls that wait for the text of their kept sound before their files are written.
         self.waiting: set[asyncio.Task[None]] = set()
+        self.indexing: set[asyncio.Task[None]] = set()
+        self._index_lock = asyncio.Lock()
         self.kept_notice = ""  # kept sound deleted at start for its age, said until a call starts
         # The meeting that just ended, its files as written and its speech session: voices are
         # labelled in the view after the meeting.
@@ -411,7 +423,38 @@ class Hub:
         if kind == "interview":
             chosen["pack"] = meeting.pack
         writer.remember(self.config.kb, str(meeting.header.get("title", "")), chosen)
+        self._reindex()
         return written
+
+    def _reindex(self) -> None:
+        """Once `sufler index` has built the index, the hub keeps it up to date: after each
+        stored call and at its start, so files you edited are found too. In a thread, and like
+        `sufler index`, never on the laptop's CPU on battery: the next update catches up."""
+        if not kb_index.path_of(self.config.kb).exists():
+            return
+        provider = kb_index.embedding_provider(self.config)
+        if provider and on_battery_cpu(provider.url, self.machine()):
+            return
+        task = asyncio.create_task(self._index_now(provider))
+        self.indexing.add(task)
+        task.add_done_callback(self.indexing.discard)
+
+    async def _index_now(self, provider: ProviderConfig | None) -> None:
+        embed: kb_index.Embed | None = None
+        model = ""
+        if provider:
+            batch, model = self.embed, provider.embed_model
+
+            def embed(texts: list[str]) -> list[list[float]]:
+                return batch(provider, texts)[0]
+
+        async with self._index_lock:
+            try:
+                await asyncio.to_thread(kb_index.update, self.config.kb, embed, model)
+            except ProviderError as exc:
+                print(
+                    f"The index was not updated: {exc}. It catches up next time.", file=sys.stderr
+                )
 
     async def _report(self, ws: ServerConnection, full: bool) -> None:
         """The report of the call that just ended, into its folder. A private call has none."""
@@ -687,6 +730,7 @@ class Hub:
     async def serve(self, host: str, port: int, ready: asyncio.Event | None = None) -> None:
         self.recover()
         self._resume_waiting()
+        self._reindex()
         async with serve(self._handle, host, port, process_request=self._request):
             if ready:
                 ready.set()

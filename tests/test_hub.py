@@ -37,7 +37,7 @@ from sufler.config import (
 )
 from sufler.events import read_log
 from sufler.hub import Hub
-from sufler.kb import index
+from sufler.kb import KB, Scope, index
 from sufler.meeting import Meeting
 from sufler.provider import Gate, ProviderError
 from sufler.replay import replay, score
@@ -143,7 +143,7 @@ class Rig:
         await asyncio.gather(self.server, self.reader, return_exceptions=True)
         for task in self.hub.waiting:
             task.cancel()
-        await asyncio.gather(*self.hub.waiting, return_exceptions=True)
+        await asyncio.gather(*self.hub.waiting, *self.hub.indexing, return_exceptions=True)
         if self.hub.sound:
             await self.hub.sound.stop()
         if self.hub.last_sound:
@@ -213,6 +213,20 @@ async def test_cap_06_listens_only_between_start_and_stop(
         assert not list(folder.glob("*.wav")) and not list(folder.glob("*.ogg"))
         alerts = [m for m in rig.messages if m["type"] == "alert"]
         assert [a["text"] for a in alerts] == ["Artur, is the rollback ready?"]  # cap-05
+
+
+async def test_a_stored_call_is_searchable_once_you_built_the_index(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    index.update(config.kb)  # `sufler index` ran once, with no embedding model
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(title="Mobile sync")
+        await rig.say("We ship the rollback flag on Friday.")
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+        await asyncio.gather(*rig.hub.indexing)
+    found = KB(config.kb, Scope("company", "")).search("rollback flag")
+    assert any(h.path.startswith("meetings/") for h in found)
 
 
 async def test_your_own_name_in_your_own_speech_raises_no_alert(
