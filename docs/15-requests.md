@@ -214,5 +214,4 @@ State on 2026-12-31: built in src/sufler/writer.py, not merged yet. `meeting.md`
 - Split a piece when the voice changes.
 - Review TinyASR.
 - The coding view.
-- Which tool keeps the folder in sync between the laptop and the server.
 - 5 real calls for milestone 1.

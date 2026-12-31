@@ -167,7 +167,7 @@ Prefers mail.                     <- yours
 
 ## Where it lives
 
-On both machines, kept in sync. The laptop works from its own copy, so a lookup needs no network and a call works offline. The server holds the same files and is the backup.
+On both machines, kept in sync by Syncthing. The laptop works from its own copy, so a lookup needs no network and a call works offline. The server holds the same files and is the backup.
 
 | Rule | Detail |
 |---|---|
@@ -175,8 +175,12 @@ On both machines, kept in sync. The laptop works from its own copy, so a lookup 
 | Index | each machine builds its own from the files |
 | Search | always local; over 10,000 files it takes milliseconds |
 | GPU work | speech and embeddings go to the server when the laptop is busy or on battery |
+| Same file changed on both machines | Syncthing keeps both; the other copy is renamed `<name>.sync-conflict-<date>-<time>-<device>.<ext>` |
+| Backup | "Staggered" file versioning on the server, because a deletion syncs too |
 
-Which tool keeps the folder in sync (git or a sync tool) is an open question.
+Syncthing was chosen on 2026-12-31. It runs on both machines and syncs both ways a few seconds after a change, so no job has to be scheduled, and the laptop catches up after working offline. `.index/` is listed in `.stignore`.
+
+Not chosen: rclone bisync runs only on a schedule and can stop for a manual `--resync`; git would commit `events.jsonl` all through a call; Unison needs the same version on both machines and a schedule.
 
 ## One module
 
