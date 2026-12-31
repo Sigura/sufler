@@ -57,6 +57,12 @@ const DOUBLE_CLICK_MS = 250;
 let clickTimer = 0;
 let dividing: string | null = null;
 let dismissing: string | null = null;
+// One undo for the last dismiss: the tile comes back where it was.
+let canUndo = false;
+let undoAt: { id: string; index: number } | null = null;
+// A gather waits up to ORDER_WAIT_MS for the hub to order the related tiles; sizes never wait.
+const ORDER_WAIT_MS = 300;
+let orderTimer = 0;
 const pinned = new Set<string>();
 // Tiles that came while one is gathered wait behind a counter, so the frame keeps its place.
 let waiting: string[] = [];
@@ -95,6 +101,7 @@ function showState(m: Message): void {
   callPack.hidden = !inMeeting || m.kind !== "interview";
   for (const id of ACTIONS) el(id).hidden = !inMeeting;
   el("private").hidden = !inMeeting || m.profile === "private";
+  showUndo();
   el("pause").textContent = paused ? "Resume" : "Pause";
   el("launch").hidden = inMeeting || m.sound !== true;
   el("warn").textContent = warning(m);
@@ -171,7 +178,7 @@ function layout(force = false): void {
     return;
   }
   layoutWaiting = false;
-  if (!gathered) {
+  if (!gathered || orderTimer) {
     tiles.replaceChildren(...order.flatMap(withWords));
     return;
   }
@@ -240,8 +247,10 @@ function showTile(m: Message): void {
     const after = typeof m.after === "string" ? order.indexOf(m.after) : -1;
     // A part of a divided tile takes the place of the tile it came from.
     if (after >= 0) order.splice(after + 1, 0, id);
+    else if (m.why === "undo" && undoAt?.id === id) order.splice(undoAt.index, 0, id);
     else order.push(id);
   } else if (m.op === "remove") {
+    if (dismissing === id) undoAt = { id, index: order.indexOf(id) };
     tileNodes.delete(id);
     order = order.filter((o) => o !== id);
     waiting = waiting.filter((o) => o !== id);
@@ -296,7 +305,23 @@ function showPin(m: Message): void {
 function showFocus(m: Message): void {
   gathered = typeof m.tile === "string" ? { tile: m.tile, related: m.related as string[] } : null;
   if (!gathered) waiting = [];
+  window.clearTimeout(orderTimer);
+  orderTimer = 0;
+  if (gathered && gathered.related.length > 1) orderTimer = window.setTimeout(orderCame, ORDER_WAIT_MS);
   layout(true); // your own click never waits for the pointer to leave
+}
+
+// The frame shows once, in the order that came in time: nothing moves under your eyes later.
+function orderCame(m?: Message): void {
+  if (m && (!orderTimer || gathered?.tile !== m.tile)) return;
+  if (m && gathered && Array.isArray(m.related)) gathered.related = m.related as string[];
+  window.clearTimeout(orderTimer);
+  orderTimer = 0;
+  layout(true);
+}
+
+function showUndo(): void {
+  el("undo_dismiss").hidden = !inMeeting || !canUndo;
 }
 
 function clickedTile(event: MouseEvent): string | null {
@@ -455,6 +480,10 @@ function receive(m: Message): void {
       order = [];
       talkSize.clear();
       gathered = null;
+      window.clearTimeout(orderTimer);
+      orderTimer = 0;
+      canUndo = false;
+      undoAt = null;
       pinned.clear();
       waiting = [];
       near = {};
@@ -466,6 +495,7 @@ function receive(m: Message): void {
     case "brief": showBrief(m); break;
     case "tile": showTile(m); break;
     case "focus": showFocus(m); break;
+    case "order": orderCame(m); break;
     case "details": showDetails(m); break;
     case "details_text": streamDetails(m); break;
     case "divide": dividing = String(m.tile); break;
@@ -474,7 +504,17 @@ function receive(m: Message): void {
       near = m.near as typeof near;
       layout();
       break;
-    case "dismiss": dismissing = String(m.tile); break;
+    case "dismiss":
+      dismissing = String(m.tile);
+      canUndo = true;
+      showUndo();
+      break;
+    case "action":
+      if (m.name === "undo_dismiss") {
+        canUndo = false;
+        showUndo();
+      }
+      break;
     case "voice": showVoice(m); break;
     case "alert": showAlert(m); break;
     case "outline_view": showOutline(m.sections as Section[]); break;
@@ -499,6 +539,7 @@ function start(): void {
 }
 
 for (const id of ACTIONS) el(id).addEventListener("click", () => send({ type: "action", name: id }));
+el("undo_dismiss").addEventListener("click", () => send({ type: "action", name: "undo_dismiss" }));
 el("start").addEventListener("click", start);
 el("sound").addEventListener("click", () => {
   offer = el<HTMLInputElement>("title").value.trim() || "Call";
@@ -540,6 +581,9 @@ document.addEventListener("keydown", (event) => {
   const typing = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement;
   if (event.key === "Enter" && offer !== null && !typing) start();
   if (event.key === "Escape" && gathered) send({ type: "focus", tile: null });
+  if (canUndo && inMeeting && !typing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+    send({ type: "action", name: "undo_dismiss" });
+  }
   if (hovered && inMeeting && !typing && tileNodes.has(hovered)) {
     if (event.key === "p" || event.key === "P") send({ type: "pin", tile: hovered });
     if (event.key === "Delete") send({ type: "dismiss", tile: hovered });

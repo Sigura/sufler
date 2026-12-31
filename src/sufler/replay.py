@@ -14,7 +14,7 @@ from .provider import Gate
 
 FOUND_WITHIN_S = 15
 BOUNDARY_OPS = {"new", "sub", "back"}
-REPLAYED_ACTIONS = {"new_section", "undo_section"}
+REPLAYED_ACTIONS = {"new_section", "undo_section", "undo_dismiss"}
 
 
 def _fields(event: Event, *drop: str) -> dict[str, Any]:
@@ -59,11 +59,13 @@ async def replay(
             # The tiles of the old type go when the type changes.
             or (kind == "tile" and event["op"] == "remove" and event.get("why") == "pack")
             or (
-                # Parts of a divided tile and tiles from the talk come again from the stages.
+                # Parts of a divided tile, tiles from the talk and a dismissed tile brought back
+                # come again from the stages and from your actions.
                 kind == "tile"
                 and event["op"] == "add"
                 and "after" not in event
                 and "phrase" not in event
+                and event.get("why") != "undo"
             )
         ):
             meeting.emit(kind, t=t, **_fields(event))
