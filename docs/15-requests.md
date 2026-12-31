@@ -189,7 +189,7 @@ Step 5: the small model on the CPU transcribes worse, so it starts only when you
 - A series is the calls that share one of your own tags, not the calls with the same title. A tag is typed inside the title (`Second round #acme`) or edited later in `meeting.md`. With no tag, the series is the calls of the same title. `tags_auto` never defines a series; it only helps search. No entity forms: no company field, no person form.
 - The people in the brief are those labelled in earlier meetings of the series.
 - Series by tags are built (Next, task 7).
-- Not built yet: the Interview profile.
+- The Interview profile is built: the Interview preset always runs in it, with the providers of `[profiles.interview]` in config.toml, and stores the call. Its series, remembered preset and scoped notes are those of the interview profile, so interviews stored before under Company do not join a series with new ones. Internet search, the profile's other difference, waits for the answers (docs/04-answers.md).
 
 ## 7. Coding section
 
@@ -235,7 +235,6 @@ Step 5: the small model on the CPU transcribes worse, so it starts only when you
 ## Still open
 
 - Tune the embedding threshold.
-- Build the Interview profile.
 - Review TinyASR.
 - Run the two roles on the laptop and the server, and check the folder sync and the move to the server's speech (task 8).
 - The coding view.

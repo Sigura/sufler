@@ -167,6 +167,10 @@ class Hub:
         self._start_sound()
         self._announce()
 
+    def _profile(self, kind: str, profile: str) -> str:
+        """An interview runs in the Interview profile, whatever profile the page sends."""
+        return "interview" if kind == "interview" else profile
+
     def _preset(self, kind: str, pack: str, title: str) -> tuple[str, str]:
         if kind != "interview":
             return "meeting", writer.slug(writer.title_tags(title)[0])
@@ -503,10 +507,11 @@ class Hub:
             _, pack = self._preset(
                 str(msg.get("kind")), str(msg.get("pack") or ""), title or "Call"
             )
-            brief = self._brief(title, str(msg.get("profile") or "company"), pack)
+            profile = self._profile(str(msg.get("kind")), str(msg.get("profile") or "company"))
+            brief = self._brief(title, profile, pack)
             await ws.send(json.dumps(brief, ensure_ascii=False))
         elif kind == "start" and not m and self.config.speech:
-            profile = str(msg.get("profile") or "company")
+            profile = self._profile(str(msg.get("kind")), str(msg.get("profile") or "company"))
             agenda = [line.strip("-*• \t") for line in str(msg.get("agenda", "")).splitlines()]
             agenda = [line for line in agenda if line]
             if profile in self.config.profiles:

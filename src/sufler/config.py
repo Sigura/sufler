@@ -47,6 +47,10 @@ providers = []
 # keeper = { provider = "local" }
 # details = { provider = "deepseek", model = "deepseek-pro" }
 
+# The Interview preset always loads this profile: any provider may be listed.
+[profiles.interview]
+providers = []
+
 [profiles.private]
 providers = []
 
@@ -106,6 +110,7 @@ class Config:
     profiles: dict[str, Profile] = field(
         default_factory=lambda: {
             "company": Profile("company", (), True),
+            "interview": Profile("interview", (), True),
             "private": Profile("private", (), False),
         }
     )
@@ -279,7 +284,7 @@ def load(path: Path = CONFIG_PATH) -> Config:
             )
         providers[name] = provider
     profiles: dict[str, Profile] = {}
-    for name in ("company", "private"):
+    for name in ("company", "interview", "private"):
         listed = raw.get("profiles", {}).get(name, {}).get("providers", [])
         unknown = [p for p in listed if p not in providers]
         if unknown:

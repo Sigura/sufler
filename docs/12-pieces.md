@@ -60,7 +60,7 @@ State on 2026-12-31, from the pieces above, the tasks on the Requests page and t
 | 2 | 3/3 | piece 6, part 1 | subtitle strip | ⬜ | live translation |
 | 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | ⬜ | `Task is here`, screenshot, tabs, checker |
 | 3 | 2/4 | piece 8 | knowledge base | 🟡 | index, search, `sufler add`, lookup log (#5, #6, #12, #13); no Telegram |
-| 3 | 3/4 | piece 9 | packs, signals | 🟡 | Data Scientist pack, type changed during the call, signals size the tiles; no Interview or Personal profile |
+| 3 | 3/4 | piece 9 | packs, signals | 🟡 | Data Scientist pack, type changed during the call, signals size the tiles, the Interview profile; no Personal profile |
 | 3 | 4/4 | piece 12 | preparation | 🟡 | brief, series by tag or title (#15); no likely questions, no rehearsal |
 | 4. Rest | 1/1 | pieces 6 part 2, 11 | two-language cards, Wayland | ⬜ | |
 | Next | 1–7/11 | tasks 1 to 7 | matching, answers, sources, kb module, lookup log, tiles, series | ✅ | #8 to #16 |

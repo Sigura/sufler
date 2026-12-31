@@ -374,6 +374,40 @@ def test_private_profile_cannot_list_an_outside_provider(tmp_path: Path) -> None
         config_module.load(path)
 
 
+def test_the_interview_profile_lists_its_own_providers(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    base = '[providers.out]\nurl = "https://api.example.com"\nmodel = "m"\n'
+    path.write_text(base + '[profiles.interview]\nproviders = ["out"]\n')
+    loaded = config_module.load(path)
+    assert [p.name for p in loaded.profile("interview").providers] == ["out"]
+    assert loaded.profile("interview").store and not loaded.profile("company").providers
+    path.write_text(base + '[profiles.interview]\nproviders = ["gone"]\n')
+    with pytest.raises(ConfigError, match="unknown providers"):
+        config_module.load(path)
+
+
+async def test_an_interview_runs_in_the_interview_profile(tmp_path: Path, script: Script) -> None:
+    config = make_config(tmp_path)
+    config = replace(
+        config, profiles=config.profiles | {"interview": Profile("interview", (OUTSIDE,), True)}
+    )
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.send(rig.page, type="brief", title="Acme", profile="company", kind="interview")
+        assert (await rig.wait("brief"))["profile"] == "interview"
+        await rig.start(title="Acme", profile="company", kind="interview")
+        assert rig.last_state()["profile"] == "interview"
+        await rig.say("Tell us about your last project.")
+        await rig.send(rig.page, type="action", name="stop")
+        done = await rig.wait("done")
+    assert done["profile"] == "interview"
+    assert {name for name, _ in script.calls} == {"outside"}  # none of the Company providers
+    assert writer.preset(config.kb, "Acme") == {
+        "kind": "interview",
+        "profile": "interview",
+        "pack": "data-scientist",
+    }
+
+
 async def test_no_speech_warning_comes_and_goes(
     tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1704,10 +1738,10 @@ async def test_win_07_14_an_interview_loads_its_type_and_can_change_it(
     )
     notes = config.kb / "notes" / "data-scientist"
     notes.mkdir(parents=True)
-    (notes / "ab.md").write_text("---\nscope: company\ntags: [A/B test]\n---\n# A/B tests\n")
+    (notes / "ab.md").write_text("---\nscope: interview\ntags: [A/B test]\n---\n# A/B tests\n")
     (config.kb / "notes" / "backend").mkdir()
     (config.kb / "notes" / "backend" / "queues.md").write_text(
-        "---\nscope: company\ntags: [Kafka]\n---\n# Queues\n"
+        "---\nscope: interview\ntags: [Kafka]\n---\n# Queues\n"
     )
     seen: list[list[dict[str, str]]] = []
 
@@ -1897,7 +1931,7 @@ async def test_win_11_the_last_preset_of_a_title_is_offered(
         await rig.send(rig.page, type="brief", title="Acme", profile="company")
         assert (await rig.wait("brief"))["preset"] == {
             "kind": "interview",
-            "profile": "company",
+            "profile": "interview",
             "pack": "data-scientist",
         }
         rig.messages.clear()
