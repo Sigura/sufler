@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import struct
 from collections.abc import Callable
@@ -11,7 +12,7 @@ from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from sufler_speech.engine import RATE
+from sufler_speech.engine import FRAME, RATE
 from sufler_speech.server import Cutter, Service
 from sufler_speech.voices import Groups, Labels
 
@@ -52,9 +53,25 @@ def test_pieces_are_cut_at_pauses_with_their_times() -> None:
     assert cutter.feed(tone(0.1, LOUD) + tone(1.0, QUIET)) == []  # too short to be speech
 
 
-def test_a_long_monologue_is_cut_every_15_seconds() -> None:
-    pieces = Cutter("others", Fake().new_vad()).feed(tone(31, LOUD))
-    assert [round(p.end - p.start) for p in pieces] == [15, 15]
+def test_a_long_monologue_is_cut_every_6_seconds() -> None:
+    # Every sample differs from its neighbours, so a lost or doubled one shows.
+    sound = b"".join(struct.pack("<h", n % 1000 + 1) for n in range(31 * RATE))
+    cutter = Cutter("others", Fake().new_vad())
+    pieces = cutter.feed(sound)
+    assert [round(p.end - p.start) for p in pieces] == [6, 6, 6, 6, 6]
+    assert all(a.end == b.start for a, b in itertools.pairwise(pieces))
+    assert b"".join(p.pcm for p in pieces) + bytes(cutter.piece + cutter.buffer) == sound
+
+
+def test_a_long_piece_is_cut_at_the_quietest_frame_near_6_seconds() -> None:
+    # Unbroken speech whose weakest frame ends at 6.59 s, after the 6 s mark.
+    weak = 205
+    frames = [tone(FRAME / RATE, 600 if n == weak else LOUD) for n in range(250)]
+    cutter = Cutter("others", lambda frame: struct.unpack_from("<h", frame)[0] / 1000)
+    (piece,) = cutter.feed(b"".join(frames))
+    assert piece.pcm == b"".join(frames[: weak + 1])
+    assert (piece.start, piece.end) == (0.0, 6.59)
+    assert bytes(cutter.piece) == b"".join(frames[weak + 1 :])  # the rest goes on
 
 
 def test_voices_are_grouped_and_a_label_comes_back_as_a_suggestion(tmp_path: Path) -> None:

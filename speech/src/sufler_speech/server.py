@@ -34,7 +34,10 @@ SPEECH_ABOVE = 0.5
 END_SILENCE_S = 0.6
 PRE_ROLL_S = 0.3
 MIN_PIECE_S = 0.3
-MAX_PIECE_S = 15.0
+# Unbroken speech is cut near this mark, so the text does not wait for a long phrase.
+LONG_PIECE_S = 6.0
+# The cut looks this far to either side of the mark for the frame least likely to be speech.
+CUT_WINDOW_S = 1.0
 # Shorter pieces give unreliable voice embeddings: they keep the voice heard last.
 EMBED_MIN_S = 1.0
 STREAMS = {0: "me", 1: "others"}
@@ -63,6 +66,8 @@ class Cutter:
     start: float = 0.0
     silence: int = 0
     voiced: int = 0
+    # Per frame of the piece: where it ends in the piece, in bytes, and its chance of speech.
+    frames: list[tuple[int, float]] = field(default_factory=list)
 
     def feed(self, data: bytes) -> list[Piece]:
         self.buffer += data
@@ -71,7 +76,8 @@ class Cutter:
             frame = bytes(self.buffer[:FRAME_BYTES])
             del self.buffer[:FRAME_BYTES]
             self.samples += FRAME
-            speech = self.chance(frame) > SPEECH_ABOVE
+            chance = self.chance(frame)
+            speech = chance > SPEECH_ABOVE
             if not self.piece:
                 self.pre += frame
                 del self.pre[: max(0, len(self.pre) - int(PRE_ROLL_S * RATE) * 2)]
@@ -79,24 +85,42 @@ class Cutter:
                     self.piece, self.pre = bytearray(self.pre), bytearray()
                     self.start = self.samples / RATE - len(self.piece) / 2 / RATE
                     self.silence, self.voiced = 0, FRAME
+                    self.frames = [(len(self.piece), chance)]
                 continue
             self.piece += frame
+            self.frames.append((len(self.piece), chance))
             self.silence = 0 if speech else self.silence + FRAME
             self.voiced += FRAME if speech else 0
-            too_long = len(self.piece) / 2 / RATE >= MAX_PIECE_S
-            if self.silence / RATE >= END_SILENCE_S or too_long:
+            if self.silence / RATE >= END_SILENCE_S:
                 piece = self.cut()
-                if piece:
-                    out.append(piece)
+            elif len(self.piece) / 2 / RATE >= LONG_PIECE_S + CUT_WINDOW_S:
+                piece = self.cut(self.quietest())
+            else:
+                continue
+            if piece:
+                out.append(piece)
         return out
 
-    def cut(self) -> Piece | None:
-        pcm, self.piece = bytes(self.piece), bytearray()
-        voiced, self.voiced = self.voiced, 0
+    def quietest(self) -> int:
+        """Where the frame least likely to be speech ends, among those around the mark; of equally
+        quiet frames, the nearest to the mark."""
+        mark, window = int(LONG_PIECE_S * RATE) * 2, int(CUT_WINDOW_S * RATE) * 2
+        near = [(c, abs(end - mark), end) for end, c in self.frames if abs(end - mark) <= window]
+        return min(near)[2]
+
+    def cut(self, at: int | None = None) -> Piece | None:
+        """The piece up to byte `at`, or all of it; what is after `at` starts the next piece."""
+        at = len(self.piece) if at is None else at
+        pcm, self.piece = bytes(self.piece[:at]), self.piece[at:]
+        self.frames = [(end - at, c) for end, c in self.frames if end > at]
+        rest = sum(FRAME for _, c in self.frames if c > SPEECH_ABOVE)
+        voiced, self.voiced = self.voiced - rest, rest
+        start, end = self.start, (self.samples - len(self.piece) // 2) / RATE
+        self.start = end
         # Pre-roll and the closing pause do not count: a cough is not a phrase.
         if voiced / RATE < MIN_PIECE_S:
             return None
-        return Piece(self.stream, pcm, round(self.start, 2), round(self.samples / RATE, 2))
+        return Piece(self.stream, pcm, round(start, 2), round(end, 2))
 
 
 class Session:
