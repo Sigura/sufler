@@ -180,7 +180,7 @@ Which tool keeps the folder in sync (git or a sync tool) is an open question.
 
 ## One module
 
-The knowledge base is one module with three operations: search, add and read. The hub and the CLI call only these, and later a personal assistant calls the same ones through a tool server. The module imports nothing from the hub or the meeting code. Scope (profile, pack, `index: false`) is checked inside it on every operation, whoever calls it. The hub holds no knowledge base logic of its own. The command line uses the module now; the personal assistant gets a tool server on the same module later. Two writers are safe: a file is written whole, to a temporary file that is then renamed, and the index is keyed by content hash. Not built yet.
+The knowledge base is one module with three operations: search, add and read. The hub and the CLI call only these, and later a personal assistant calls the same ones through a tool server. The module imports nothing from the hub or the meeting code. Scope (profile, pack, `index: false`) is checked inside it on every operation, whoever calls it. The hub holds no knowledge base logic of its own. The command line uses the module now; the personal assistant gets a tool server on the same module later. Two writers are safe: a file is written whole, to a temporary file that is then renamed, and the index is keyed by content hash. Built in `src/sufler/kb/`: `KB(root, Scope(profile, pack))` with `search`, `read` and `add`; `add` writes notes under `notes/<pack>/` only. `sufler index` still calls the index update beside them, and the meeting files and person files are written by the meeting writer, whole, with the same temporary file and rename. The series summaries and person files are still read by the writer itself.
 
 ## Adding a folder
 
@@ -194,4 +194,4 @@ The knowledge base is one module with three operations: search, add and read. Th
 | Copy | each file is copied under `notes/` with front matter: scope, pack, tags, aliases |
 | Report | how many files were added, changed, skipped, and why |
 
-A second run adds only new and changed files, and keeps the tags and aliases you edited. Not built yet.
+A second run adds only new and changed files, and keeps the tags and aliases you edited. Built, with two gaps: a PDF is listed and skipped, since reading its text needs a new dependency (an open question in docs/12-pieces.md); and the copy goes to `notes/<pack>/` under its path inside the folder you gave, so the model proposes no target folder. The review is a prompt in the terminal: `y`, `drop N`, `hide N`, `tags N a, b`, `scope NAME`; `--yes` skips it.

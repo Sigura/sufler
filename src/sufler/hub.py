@@ -23,6 +23,7 @@ from websockets.http11 import Request, Response
 from . import writer
 from .config import Config
 from .events import Event, EventLog, clock, read_log
+from .kb import write_whole
 from .meeting import Meeting
 from .provider import Chat, Embed, Gate, chat_once, embed_once
 from .sound import Sound, parec
@@ -254,7 +255,7 @@ class Hub:
             path = folder / name
             # kb-02: a file you changed since the meeting is yours and is not written again.
             if path.is_file() and path.read_text(encoding="utf-8") == self.written[name]:
-                path.write_text(text, encoding="utf-8")
+                write_whole(path, text)
                 self.written[name] = text
         writer.people(self.config.kb, [label])
         if self.last_sound:

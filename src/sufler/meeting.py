@@ -8,9 +8,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import index, keeper
+from . import keeper
 from .config import Config
 from .events import Event, EventLog, elapsed, read_log
+from .kb import KB, Hit, Scope
 from .names import NameAlert
 from .outline import Outline
 from .provider import Gate
@@ -63,7 +64,7 @@ class Meeting:
         self._tile_order = 0
         self._talk_count = 0
         self._store_count = 0
-        self.store: index.Index | None = None
+        self.store: KB | None = None
         self._store_opened = False
         self.focused: str | None = None  # the gathered tile
         self._details: set[asyncio.Task[None]] = set()
@@ -303,12 +304,9 @@ class Meeting:
         task.add_done_callback(self._details.discard)
 
     def _note(self, source: str) -> str:
-        """The text of a document of the knowledge base; nothing outside it is read."""
-        kb = self.config.kb.resolve()
-        path = (kb / source).resolve()
-        if not source or not path.is_relative_to(kb) or not path.is_file():
-            return ""
-        return path.read_text(encoding="utf-8", errors="replace")[: keeper.NOTE_CHARS]
+        """The text of a document of the knowledge base in the meeting's scope."""
+        docs = KB(self.config.kb, Scope(self.profile, self.pack)).read(source) if source else []
+        return next((d.text for d in docs if d.path == source), "")[: keeper.NOTE_CHARS]
 
     async def _details_for(self, tile_id: str) -> None:
         assert self.gate
@@ -516,12 +514,17 @@ class Meeting:
         phrases = section.phrases if section else []
         return {i for p in phrases if p < before for i in self.matched.get(p, [])}
 
-    def _open_store(self) -> index.Index | None:
-        """The index, opened once per meeting if it was built; a call never builds it."""
-        if not self._store_opened:
-            self._store_opened = True
-            if index.path_of(self.config.kb).is_file():
-                self.store = index.Index(self.config.kb)
+    def _open_store(self) -> KB | None:
+        """The index in the meeting's scope, opened once if it was built and again when the pack
+        changes; a call never builds it."""
+        scope = Scope(self.profile, self.pack)
+        if self._store_opened and (self.store is None or self.store.scope == scope):
+            return self.store
+        if self.store:
+            self.store.close()
+        self._store_opened = True
+        found = KB(self.config.kb, scope)
+        self.store = found if found.indexed else None
         return self.store
 
     def _store_tiles(self, event: Event, vector: list[float], model: str) -> None:
@@ -533,7 +536,7 @@ class Meeting:
             return
         query = " ".join(x for x in (self._context(), event["text"]) if x)
         shown = {tile.get("source") for tile in self.tiles.values()}
-        hits = store.search(query, vector, scope=self.profile, pack=self.pack, limit=STORE_HITS)
+        hits = store.search(query, vector, limit=STORE_HITS)
         # A file you dismissed stays away for the rest of the call; the next hit may come.
         gone = {d.get("source") for d in self.dismissed if d.get("source")}
         hit = next((h for h in hits if h.close >= keeper.CLOSE_ABOVE and h.path not in gone), None)
@@ -555,7 +558,7 @@ class Meeting:
             at=hit.line,
             phrase=event["id"],
         )
-        self._tile_vectors[tile_id] = store.vector_of(hit.path) or vector
+        self._tile_vectors[tile_id] = _vector(store, hit.path) or vector
         self.emit(
             "signal", t=t, tile=tile_id, phrase=event["id"], why="store", close=round(hit.close, 3)
         )
@@ -574,7 +577,7 @@ class Meeting:
             tile = self.tiles[tile_id]
             # A note is embedded when it is indexed, never in the call.
             stored = (
-                store.vector_of(tile["source"])
+                _vector(store, tile["source"])
                 if store and store.model == model and tile.get("group") == "prep"
                 else None
             )
@@ -768,6 +771,11 @@ class Meeting:
         self.emit("end", t=t)
 
 
-def _store_title(hit: index.Hit) -> str:
+def _vector(store: KB, path: str) -> list[float] | None:
+    """A file's vector from the index, so a tile made of it is not embedded in a call."""
+    return next((d.vector for d in store.read(path) if d.path == path), None)
+
+
+def _store_title(hit: Hit) -> str:
     """The deepest heading of the part, or the file's title for a part above every heading."""
     return hit.heading.rpartition(" > ")[2] or hit.title

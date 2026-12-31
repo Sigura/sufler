@@ -67,7 +67,7 @@ Steps, each with tests:
 
 Rules: no new dependency without your yes; the proposal step of `sufler add` never calls an outside provider; existing scenario tests keep passing. If the change is too large for one pull request, stop after step 3, open it, and say what is left.
 
-State on 2026-12-31: steps 1, 2, 3, 5 and 6 are built in src/sufler/index.py (pull requests #5 and #6, merged). The stemmer was chosen over lemmas, and numpy is approved. Left: step 4, the module boundary (search, add and read as the only entry points; writer.brief() still reads `notes/` itself), whole-file writes for two writers, and checking that the keeper's prompt does not grow with the notes.
+State on 2026-12-31: steps 1, 2, 3, 5 and 6 are built (pull requests #5 and #6, merged). The stemmer was chosen over lemmas, and numpy is approved. The rest is built in src/sufler/kb/: step 4 (`sufler add`, without PDF), the module boundary, whole-file writes and a test that the keeper's prompt does not grow with the notes. Not merged yet.
 
 ### 5. The search query and the lookup log
 

@@ -154,7 +154,7 @@ The 2 seconds in code-16 is a first value to measure.
 | kb-05 | `sufler search "rollback"` | results with file and line | results from a file marked `index: false` |
 | kb-06 | a meeting ends, with no index and no GPU server, the speech service on the laptop | `transcript.md` and `summary.md` are written to a local folder from the event log | sound saved |
 | kb-07 | `sufler add` on a folder of 5 Markdown files with `--scope personal --pack acme`, review accepted | 5 copies under `notes/acme/` with front matter, found by search within 5 seconds; the originals unchanged | a file written before the review; a call to an outside provider |
-| kb-08 | the same command run again after 1 file changed and 1 was added | 2 files written, 3 skipped; your tags on the changed file are kept | a second copy of an unchanged file |
+| kb-08 | the same command run again after 1 file changed and 1 was added | 2 files written, 4 skipped; your tags on the changed file are kept | a second copy of an unchanged file |
 | kb-09 | `sufler add` with no `--scope`, review closed without a scope | no file is added, and the report says a scope is needed | a scope picked by a model |
 | kb-10 | `sufler add` on a folder, Company profile with an outside provider | proposals come from a local model only | a request to an outside provider |
 | ppl-01 | a call with 2 speakers on the others stream | Person 1 and Person 2 on the right phrases; a label you give stays on that voice for the rest of the meeting | a saved label shown as a confirmed name |
