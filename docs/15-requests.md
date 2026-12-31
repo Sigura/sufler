@@ -90,7 +90,7 @@ Decisions of 2026-12-31, in docs/05-windows.md (Dismiss, Near duplicates, Gather
 
 Add scenario tests for each.
 
-State on 2026-12-31: built in src/sufler/meeting.py, not merged yet. Siblings share a key word, have tile vectors at least `SIBLING_CLOSE` (0.8) apart, or come from the same note or search file. `DISMISS_PENALTY` is 1 and `MUTE_AFTER` is 2. Tiles at least `DUPLICATE_CLOSE` (0.92) apart merge, and the one from your preparation stays. The order comes from a new `order` stage within `ORDER_WAIT_S` (0.3 s). A late reply is logged as `late` and not used. `Undo dismiss` (Ctrl+Z) brings the last dismissed tile back.
+State on 2026-12-31: built in src/sufler/meeting.py, not merged yet. Siblings share a key word, have tile vectors with a cosine of at least `SIBLING_CLOSE` (0.8), or come from the same note or search file. `DISMISS_PENALTY` is 1 and `MUTE_AFTER` is 2. Tiles with a cosine of at least `DUPLICATE_CLOSE` (0.92) merge, and the one from your preparation stays. The order comes from a new `order` stage within `ORDER_WAIT_S` (0.3 s). A late reply is logged as `late` and not used. `Undo dismiss` (Ctrl+Z) brings the last dismissed tile back.
 
 ### 7. A series is the calls that share a tag
 
