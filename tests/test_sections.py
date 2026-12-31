@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from conftest import LOCAL, OUTSIDE, Script, say
+from conftest import LOCAL, OUTSIDE, Script, batched, say
 
 from sufler import keeper
 from sufler.config import Profile, ProviderConfig
@@ -173,6 +173,7 @@ async def test_sec_01_a_change_of_topic_raises_a_shift_flag(
     profile = Profile("company", (OUTSIDE, embedder), True)
     asked: list[str] = []
 
+    @batched
     def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
         asked.append(provider.name)
         return ([1.0, 0.1] if "budget" in text else [0.1, 1.0]), 1

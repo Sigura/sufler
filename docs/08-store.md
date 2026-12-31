@@ -30,6 +30,7 @@ sufler-kb/
 | `always_hq` | `false` | `true` never offers the small model on the laptop's CPU: sound waits for the server or a GPU. The Always HQ button in the top bar writes it |
 | `kept_max_mb` | `2048` | kept sound of all calls together stops growing at this size; what is said then is not kept, and the top bar says so |
 | `kept_max_days` | `7` | kept sound older than this is deleted when the hub starts, and the top bar says so until the next call |
+| `search_every_s` | `15` | in a call, the store is searched on a question to you, on a change of topic, and otherwise at most once in this many seconds of talk |
 
 Sound is kept only while no speech service can take it. It is encrypted on disk, and each part is deleted as soon as its text is written into the call's log. A Private call keeps no sound, and a call made Private deletes the sound it kept before. Kept sound is deleted too when its meeting is deleted (at the next start of the hub), and when it cannot be decrypted any more, for example after `kept.key` was replaced; the call's log then gets a `kept_lost` event with the reason.
 
@@ -94,7 +95,8 @@ Rules for the index. Built so far: parts, only what changed, words and meaning, 
 | Russian word forms | full text search matches "релиза" to "релиз": the Snowball stemmer cuts each word to its stem, when a file is indexed and when you search. A stemmer, not lemmas, so no new dependency; aliases cover the words it gets wrong |
 | One model | the same multilingual embedding model for notes and for speech, with normalised vectors and the prefixes the model asks for |
 | The index's model for queries | a lookup's query is embedded with the model the index was built with, a local provider of the private profile, whatever the meeting's profile embeds phrases with; so the query stays in your network. When that model is not in reach (no provider has it, the index was built with another one, or it does not answer), the call logs one `store_off` event with the reason and the page shows it once |
-| Never in the call | the files are embedded in batches when they are indexed; in a call only the phrase is embedded |
+| Never in the call | the files are embedded in batches when they are indexed; in a call only the phrase is embedded, with its section titles in front and the search query when one is due, all in one request |
+| Search load | a search on a question to you, on a change of topic, and otherwise at most once in `search_every_s`; each call ends with a `load` event: embedding requests, texts, characters and milliseconds, and searches, per phrase and per minute. On a scripted five minute call, 63 requests and 22 searches instead of 179 and 60, with the same tile sizes |
 | Exact search | all vectors sit in one matrix in memory; at this size an exact search takes milliseconds |
 | Scope first | profile, pack and `index: false` filter the parts before ranking; a file with no scope is in the private scope only |
 | A query with context | never one raw phrase: the last two or three phrases with the titles of the root section and the open section in front, or the title of a question the keeper marked |

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, make_config, say, stamp
+from conftest import LOCAL, OUTSIDE, Script, batched, make_config, say, stamp
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.asyncio.server import Server, serve
 from websockets.exceptions import InvalidStatus
@@ -396,6 +396,7 @@ async def test_sec_01_live_shift_flag_does_not_hold_up_the_phrases(
     config = make_config(tmp_path, company=(replace(LOCAL, embed_model="e"),))
     async with Rig(tmp_path, config, script) as rig:
 
+        @batched
         def slow_embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
             time.sleep(0.2)
             return ([1.0, 0.1] if "budget" in text else [0.1, 1.0]), 1
@@ -1374,6 +1375,7 @@ async def test_a_dismiss_makes_its_siblings_need_one_more_signal(
 def close_by_meaning(meeting: Meeting) -> None:
     """A stand-in embedding model: rollout and canary texts are close, and not the same."""
 
+    @batched
     def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
         lower = text.lower()
         if "rollout" in lower:
@@ -1779,6 +1781,7 @@ def by_meaning(meeting: Meeting) -> list[str]:
     """A stand-in embedding model: text about splitting users is close to the A/B test note."""
     embedded: list[str] = []
 
+    @batched
     def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
         embedded.append(text)
         about = any(w in text.lower() for w in ("split", "сплит", "a/b"))
@@ -1864,6 +1867,7 @@ async def test_a_phrase_is_matched_with_its_root_and_open_section_in_front(
 
 
 async def test_a_tile_tied_to_the_open_section_gets_a_stronger_signal(meeting: Meeting) -> None:
+    @batched
     def embed(provider: ProviderConfig, text: str) -> tuple[list[float], int]:
         if "half" in text:
             return [0.55, 0.835], 1  # 0.55 from the tile: below CLOSE_ABOVE on its own
