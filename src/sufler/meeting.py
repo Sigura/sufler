@@ -60,7 +60,7 @@ class Meeting:
         self._talk_count = 0
         self.focused: str | None = None  # the gathered tile
         self._details: set[asyncio.Task[None]] = set()
-        self._detailing: set[str] = set()
+        self._detailing: dict[str, asyncio.Task[None]] = {}
 
     @classmethod
     def resume(cls, path: Path, config: Config) -> Meeting:
@@ -283,8 +283,8 @@ class Meeting:
         agent still writing for a tile you let go finishes, and its text is kept."""
         if not self.gate or "details" in self.tiles[tile_id] or tile_id in self._detailing:
             return
-        self._detailing.add(tile_id)
         task = asyncio.create_task(self._details_for(tile_id))
+        self._detailing[tile_id] = task
         self._details.add(task)
         task.add_done_callback(self._details.discard)
 
@@ -317,7 +317,16 @@ class Meeting:
             if found and tile_id in self.tiles and not self.ended:
                 self.emit("details", tile=tile_id, **found)
         finally:
-            self._detailing.discard(tile_id)
+            if self._detailing.get(tile_id) is asyncio.current_task():
+                del self._detailing[tile_id]
+
+    def _remove(self, tile_id: str, t: str | None, **why: Any) -> None:
+        """A removed tile takes its details call with it: nobody is left to read the answer."""
+        task = self._detailing.pop(tile_id, None)
+        if task:
+            task.cancel()
+            self._details.discard(task)
+        self.emit("tile", t=t, op="remove", id=tile_id, **why)
 
     def pin(self, tile_id: str, t: str | None = None) -> None:
         """A pinned tile keeps its size for the whole call; pinning it again lets it go."""
@@ -332,7 +341,7 @@ class Meeting:
             if tile["group"] in ("prep", "agenda") and tile.get("source", "").startswith(mine):
                 if self.focused == tile_id:
                     self.focus(None, t)
-                self.emit("tile", t=t, op="remove", id=tile_id, why="pack")
+                self._remove(tile_id, t, why="pack")
         for tile in tiles:
             self.emit("tile", t=t, op="add", **tile)
 
@@ -344,7 +353,7 @@ class Meeting:
         if self.focused == tile_id:
             self.focus(None, t)
         self.emit("dismiss", t=t, tile=tile_id, title=tile["title"], useful=False)
-        self.emit("tile", t=t, op="remove", id=tile_id)
+        self._remove(tile_id, t)
 
     def divide(self, tile_id: str, t: str | None = None) -> None:
         """A tile with points becomes one tile of the same kind per point, in its place."""
@@ -372,7 +381,7 @@ class Meeting:
             after = part
         if self.focused == tile_id:
             self.focus(None, t)
-        self.emit("tile", t=t, op="remove", id=tile_id)
+        self._remove(tile_id, t)
 
     def _open(self, t: str | None, start: int, **fields: Any) -> None:
         fields |= {"op": "new", "id": self.outline.next_id(), "from": start}
@@ -624,8 +633,10 @@ class Meeting:
             await self._keeper_task
         if self.gate and self._pending:
             await self._keep(t)
-        if self._details:
-            await asyncio.gather(*self._details)
+        # A tile removed while this waits cancels its call: that one is skipped, an error is not.
+        for result in await asyncio.gather(*self._details, return_exceptions=True):
+            if isinstance(result, Exception):
+                raise result
         self._compact_closed(include_open=True)
         while self._compacts:
             await asyncio.gather(*self._compacts)

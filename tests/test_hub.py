@@ -4,6 +4,7 @@ import asyncio
 import json
 import socket
 import sys
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -833,6 +834,50 @@ async def test_win_02_03_details_are_written_once_from_your_note(
     assert [stage for _, stage in script.calls].count("details") == 2
     again = await replay(read_log(meeting.log.path), tmp_path / "again.jsonl", config)
     assert again.tiles["ab"]["details"] == meeting.tiles["ab"]["details"]
+
+
+async def test_a_removed_tile_cancels_its_details_call(meeting: Meeting, script: Script) -> None:
+    add_tile(meeting, "gone", ["budget"])
+    add_tile(meeting, "pack", ["hiring"], source="notes/sync/hiring.md")
+    add_tile(meeting, "whole", ["release"])
+    meeting.tiles["whole"]["points"] = ["date", "rollback"]
+    removals = {
+        "gone": lambda: meeting.dismiss("gone", "12:00:02.0"),
+        "pack": lambda: meeting.swap_notes("sync", [], "12:00:02.0"),
+        "whole": lambda: meeting.divide("whole", "12:00:02.0"),
+    }
+    for tile_id, remove in removals.items():
+        meeting.focus(tile_id, "12:00:01.0")
+        (task,) = meeting._details
+        remove()
+        assert tile_id not in meeting.tiles and not meeting._details
+        await asyncio.sleep(0)
+        assert task.cancelled()
+    await meeting.finish()
+    assert "details" not in [stage for _, stage in script.calls]
+
+
+async def test_a_tile_removed_while_the_meeting_finishes_does_not_break_the_finish(
+    meeting: Meeting, script: Script
+) -> None:
+    add_tile(meeting, "gone", ["budget"])
+    started, release = threading.Event(), threading.Event()
+
+    def slow(material: dict[str, Any]) -> dict[str, Any]:
+        started.set()
+        release.wait(5)
+        return {"explain": "Late."}
+
+    script.details = [slow]
+    meeting.focus("gone", "12:00:01.0")
+    finishing = asyncio.create_task(meeting.finish())
+    await asyncio.to_thread(started.wait, 5)
+    meeting.dismiss("gone", "12:00:02.0")
+    try:
+        await finishing
+    finally:
+        release.set()
+    assert meeting.ended
 
 
 async def until(check: Any) -> None:
