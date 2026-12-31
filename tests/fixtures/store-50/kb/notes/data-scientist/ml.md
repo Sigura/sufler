@@ -1,4 +1,5 @@
 ---
+scope: interview
 tags: [ml, interview]
 ---
 # Machine learning

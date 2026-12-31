@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .events import Event, elapsed
-from .kb import KB, Doc, Scope, write_whole
+from .kb import KB, Doc, Scope, index, write_whole
 from .meeting import Meeting
 from .provider import Gate
 
@@ -365,12 +365,16 @@ def brief(kb: Path, title: str, profile: str, pack: str = "") -> list[dict[str, 
     return [t | {"id": f"{t['group']}-{n}"} for n, t in enumerate(tiles, 1)]
 
 
-def _person_part(kb: Path, stem: str) -> list[str]:
+def _person_part(kb: Path, stem: str, scope: str) -> list[str]:
     """What the person of `people/<stem>.md` asked and decided in the stored meetings, newest
-    meeting first, each with links to the meeting and to the line in its transcript."""
+    meeting first, each with links to the meeting and to the line in its transcript. A file of
+    a scope takes only the meetings of that profile, so another profile's talk never reaches
+    the calls that see the file; a file with no scope is private and takes them all."""
     out: list[str] = []
     folders = sorted((f.parent for f in (kb / "meetings").glob("*/*/*/summary.md")), reverse=True)
     for folder in folders:
+        if scope and not ((folder / "meeting.md").is_file() and _header(folder)[1] == scope):
+            continue
         where = Path("..") / folder.relative_to(kb)
         rows: list[str] = []
         for part, verb in ASKED:
@@ -386,19 +390,21 @@ def _person_part(kb: Path, stem: str) -> list[str]:
     return out
 
 
-def people(kb: Path, names: list[str]) -> None:
+def people(kb: Path, names: list[str], scope: str) -> None:
     """Writes the generated part of `people/<name>.md`: a file is made for each name given, and
     every file already there, written by you or by Sufler, gets its part brought up to date.
     Only the lines between the two markers are Sufler's; everything outside them is yours and
-    is never written."""
+    is never written. A new file takes the scope of the meeting it came from: with none, only a
+    private call would see it."""
     folder = kb / "people"
     stems = {slug(n): n for n in names if n.strip()}
     if folder.is_dir():
         stems |= {p.stem: p.stem for p in folder.glob("*.md") if p.stem not in stems}
     for stem, name in sorted(stems.items()):
         path = folder / f"{stem}.md"
-        found = _person_part(kb, stem)
-        old = path.read_text(encoding="utf-8") if path.is_file() else f"# {name}\n\n"
+        new = f"---\nscope: {scope}\n---\n# {name}\n\n"
+        old = path.read_text(encoding="utf-8") if path.is_file() else new
+        found = _person_part(kb, stem, index._front(old.splitlines())[0].get("scope", ""))
         if not found and path.is_file() and GENERATED not in old:
             continue
         body = found or ["", "Nothing asked or decided in the stored meetings yet."]

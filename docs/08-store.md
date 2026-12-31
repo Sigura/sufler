@@ -51,7 +51,21 @@ One SQLite file with full text search and a multilingual embedding per section a
 | Rebuildable | deleting `.index/` loses nothing; a rebuild gives the same results |
 | Fast | a lookup takes under 0.2 seconds, because it sits inside the answer path |
 | Leaving out | `index: false` in `meeting.md` or at the top of a note hides it from lookups; the file stays |
-| Scopes | set by folder and by the profile in `meeting.md`; company and personal never mix |
+| Scopes | a note's `scope:` line, and the profile in `meeting.md` for a meeting's files; company and personal never mix. A file with no `scope:` line is private, described below |
+
+## A file with no scope
+
+A note with no `scope:` line is private. Only a private call sees it, and a private call uses local models only. A company call never shows it, so a personal note you drop in by hand cannot reach an outside provider. `sufler index` lists every such file, so you can add `scope: company` to the ones a company call may use. This costs one line of front matter per note you write by hand; `sufler add` writes the line for you.
+
+| File | Scope |
+|---|---|
+| A note with `scope: company` | company calls |
+| A note with no `scope:` line | private calls only |
+| A meeting's files | the profile in its `meeting.md` |
+| A person file Sufler makes | the profile of the meeting it was made after, written as `scope:` in its front matter; a person file you wrote without the line is private |
+| A pack's agenda in `packs/` | not indexed; read for the call whose pack you picked |
+
+A file with no pack is still in every pack: the pack sorts notes, the scope keeps them apart.
 
 ## Ten thousand files
 
@@ -78,7 +92,7 @@ Rules for the index. Built so far: parts, only what changed, words and meaning, 
 | The index's model for queries | a lookup's query is embedded with the model the index was built with, a local provider of the private profile, whatever the meeting's profile embeds phrases with; so the query stays in your network. When that model is not in reach (no provider has it, the index was built with another one, or it does not answer), the call logs one `store_off` event with the reason and the page shows it once |
 | Never in the call | the files are embedded in batches when they are indexed; in a call only the phrase is embedded |
 | Exact search | all vectors sit in one matrix in memory; at this size an exact search takes milliseconds |
-| Scope first | profile, pack and `index: false` filter the parts before ranking |
+| Scope first | profile, pack and `index: false` filter the parts before ranking; a file with no scope is in the private scope only |
 | A query with context | never one raw phrase: the last two or three phrases with the titles of the root section and the open section in front, or the title of a question the keeper marked |
 | A budget | a prompt gets the best parts up to a token limit, never a whole file cut at a fixed length |
 | Lookup log | every lookup is logged from the start: the query, the results, and what you clicked, pinned or dismissed |
@@ -175,6 +189,7 @@ Prefers mail.                     <- yours
 | Built from | the Decisions, Tasks for me and Questions to me of each stored `summary.md`; asked is a question or a task the person gave you, decided is a decision they made |
 | Written again | after each stored meeting and after each voice you name, for every person file; the newest meeting comes first |
 | Your lines | everything outside the markers; a file without markers gets the part added at its end |
+| Scope | a new file starts with `scope:` and the profile of its meeting; Sufler never changes the line afterwards |
 | Not in it | voice prints; they stay with the speech service |
 
 ## Where it lives
