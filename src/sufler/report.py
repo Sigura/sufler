@@ -97,6 +97,9 @@ def numbers(
                     if c.get("stage") == "details" and c.get("first_ms") is not None
                 ]
             ),
+            "translation": _delay(
+                [int(e["ms"]) for e in events if e["type"] == "translation" and "ms" in e]
+            ),
         },
         "speech": {
             "option": options[-1] if options else "",
@@ -210,6 +213,7 @@ def markdown(found: dict[str, Any], full: bool) -> str:
         "speech": "Phrase end to text",
         "outline": "Text to outline update",
         "details": "Click to first words of details",
+        "translation": "Text to translation",
     }
     for key, name in names.items():
         d = found["delays"][key]

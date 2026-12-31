@@ -1,0 +1,159 @@
+"""Translation for the subtitle strip: the prompt for a chat model, and the text2audio models run
+on this machine, each kept loaded in a process of text2audio's own environment."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import threading
+from collections import deque
+from typing import IO
+
+from . import provider as _provider
+from .config import ProviderConfig
+
+LANGUAGES = {"en": "English", "ru": "Russian"}
+
+# Run by text2audio's Python: one translator stays loaded and answers one JSON line per line.
+# Its own output goes to stderr, so stdout carries the answers only.
+BRIDGE = """
+import json, sys
+out, sys.stdout = sys.stdout, sys.stderr
+from text2audio.core.translate import open_translator, runnable_translators
+from text2audio.models.store import ModelStore
+name, source, target = sys.argv[1:4]
+store = ModelStore()
+ready, skipped = runnable_translators(source, target, store)
+pick = next(((t, s) for t, s in ready if t.name == name), None)
+if pick is None:
+    why = [w for w in skipped if w.startswith(name + ":")] or [f"no {source} to {target}"]
+    out.write(json.dumps({"error": why[0]}) + "\\n")
+    sys.exit(1)
+with open_translator(pick[0], store, source, target, pick[1]) as engine:
+    out.write(json.dumps({"ready": True}) + "\\n")
+    out.flush()
+    for line in sys.stdin:
+        out.write(json.dumps({"texts": engine.run(json.loads(line)["texts"])}) + "\\n")
+        out.flush()
+"""
+
+
+def prompt(target: str) -> str:
+    language = LANGUAGES.get(target, target)
+    return (
+        f"Translate the speech in the material into {language}. Keep terms, names, numbers and "
+        "code unchanged. Reply with the translation only."
+    )
+
+
+class _Worker:
+    def __init__(self, provider: ProviderConfig, source: str, target: str) -> None:
+        self.provider = provider
+        self.source = source
+        self.target = target
+        self.lock = threading.Lock()
+        self.process: subprocess.Popen[str] | None = None
+        self.errors: deque[str] = deque(maxlen=5)  # the last lines text2audio wrote to stderr
+
+    def _fail(self, what: str) -> _provider.ProviderError:
+        self.close()
+        tail = " | ".join(line.strip() for line in self.errors)[-300:]
+        return _provider.ProviderError(f"{self.provider.name}: {what} {tail}".strip())
+
+    def _read_errors(self, stream: IO[str]) -> None:
+        for line in stream:
+            self.errors.append(line)
+
+    def _start(self) -> subprocess.Popen[str]:
+        self.errors.clear()
+        try:
+            process = subprocess.Popen(
+                [
+                    "uv",
+                    "run",
+                    "--no-sync",
+                    "python",
+                    "-c",
+                    BRIDGE,
+                    self.provider.model,
+                    self.source,
+                    self.target,
+                ],
+                cwd=self.provider.dir,
+                # Run from sufler's own environment, uv would warn about it on every start.
+                env={k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"},
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+        except OSError as exc:
+            raise self._fail(f"cannot start text2audio in {self.provider.dir}: {exc}") from exc
+        assert process.stdout and process.stderr
+        threading.Thread(target=self._read_errors, args=(process.stderr,), daemon=True).start()
+        first = process.stdout.readline()
+        self.process = process
+        try:
+            answer = json.loads(first) if first else {}
+        except ValueError:
+            answer = {}
+        if not answer.get("ready"):
+            raise self._fail(str(answer.get("error", "text2audio stopped while loading")))
+        return process
+
+    def run(self, text: str) -> str:
+        """Loads the model on the first call, which takes as long as the load."""
+        with self.lock:
+            process = self.process or self._start()
+            assert process.stdin and process.stdout
+            try:
+                process.stdin.write(json.dumps({"texts": [text]}) + "\n")
+                process.stdin.flush()
+                line = process.stdout.readline()
+                return str(json.loads(line)["texts"][0])
+            except (OSError, ValueError, KeyError, IndexError) as exc:
+                raise self._fail("text2audio stopped") from exc
+
+    def close(self) -> None:
+        if self.process:
+            self.process.kill()
+            self.process.wait()
+            self.process = None
+
+
+_workers: dict[tuple[str, str, str], _Worker] = {}
+_workers_lock = threading.Lock()
+
+
+def _worker(provider: ProviderConfig, source: str, target: str) -> _Worker:
+    with _workers_lock:
+        key = (provider.name, source, target)
+        if key not in _workers:
+            _workers[key] = _Worker(provider, source, target)
+        return _workers[key]
+
+
+def local(provider: ProviderConfig, text: str, source: str, target: str) -> tuple[str, int]:
+    """A text2audio provider's translation and the tokens it cost, none."""
+    return _worker(provider, source, target).run(text), 0
+
+
+def warm(provider: ProviderConfig, source: str, target: str) -> None:
+    """Loads the model now, so the first phrase does not wait for it."""
+    worker = _worker(provider, source, target)
+    with worker.lock:
+        if worker.process is None:
+            worker._start()
+
+
+def close_all() -> None:
+    """Kills every loaded model. Not under the worker's lock: a translation that was dropped as
+    late may still hold it, waiting on the process; the kill ends that wait too."""
+    with _workers_lock:
+        for worker in _workers.values():
+            process = worker.process
+            if process:
+                process.kill()
+                process.wait()
+        _workers.clear()

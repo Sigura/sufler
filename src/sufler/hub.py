@@ -26,7 +26,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
-from . import report, writer
+from . import report, translate, writer
 from .config import (
     CONFIG_PATH,
     SETTINGS_NAME,
@@ -752,10 +752,14 @@ class Hub:
         self.recover()
         self._resume_waiting()
         self._reindex()
-        async with serve(self._handle, host, port, process_request=self._request):
-            if ready:
-                ready.set()
-            await self._tick()
+        try:
+            async with serve(self._handle, host, port, process_request=self._request):
+                if ready:
+                    ready.set()
+                await self._tick()
+        finally:
+            # A loaded text2audio translator is a process of its own: it goes with the hub.
+            translate.close_all()
 
 
 def _lag_ms(msg: dict[str, Any], at: datetime, arrived: datetime) -> int | None:

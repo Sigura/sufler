@@ -42,6 +42,7 @@ function node(tag: string, className: string, text = ""): HTMLElement {
 const tiles = el<HTMLDivElement>("tiles");
 const outline = el<HTMLElement>("outline");
 const strip = el<HTMLDivElement>("strip");
+const subtitles = el<HTMLDivElement>("subtitles");
 const expanded = new Set<number>();
 const talk = el<HTMLDivElement>("talk");
 const alertBar = el<HTMLDivElement>("alert");
@@ -541,6 +542,7 @@ function showDebug(m: Message): void {
     delay("Phrase end to text", d.speech),
     delay("Text to outline", d.outline),
     delay("Click to details", d.details),
+    delay("Text to translation", d.translation),
   ]));
   section("Speech", table(["Option", "Pieces per minute", "Pieces waiting"], [[s.option || "none", s.pieces.last_minute, s.waiting]]));
   section("Models", table(
@@ -563,6 +565,15 @@ function showDebug(m: Message): void {
   debug.replaceChildren(...parts);
 }
 
+// The subtitle strip: the last two translated phrases of others. A late one never shows.
+function showTranslation(m: Message): void {
+  if (m.late || !m.text) return;
+  const line = node("div", "line");
+  line.append(node("span", "who", String(m.name ?? "")), node("span", "", String(m.text)));
+  subtitles.append(line);
+  while (subtitles.childElementCount > 2) subtitles.firstElementChild?.remove();
+}
+
 function showDone(m: Message): void {
   el("done").classList.add("show");
   el("done-title").textContent = m.waiting
@@ -578,6 +589,7 @@ function showDone(m: Message): void {
   el("talk-title").hidden = !talk.childElementCount;
   tiles.replaceChildren();
   outline.replaceChildren();
+  subtitles.replaceChildren();
 }
 
 function receive(m: Message): void {
@@ -586,6 +598,7 @@ function receive(m: Message): void {
     case "reset":
       tiles.replaceChildren();
       strip.replaceChildren();
+      subtitles.replaceChildren();
       expanded.clear();
       tileNodes.clear();
       order = [];
@@ -609,6 +622,7 @@ function receive(m: Message): void {
     case "tile": showTile(m); break;
     case "focus": showFocus(m); break;
     case "order": orderCame(m); break;
+    case "translation": showTranslation(m); break;
     case "details": showDetails(m); break;
     case "details_text": streamDetails(m); break;
     case "divide": dividing = String(m.tile); break;

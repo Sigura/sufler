@@ -35,17 +35,33 @@ read = "en"
 # model = "deepseek-flash"
 # key_env = "DEEPSEEK_API_KEY"
 
+# GigaChat: key_env names its authorization key; ca_file is the Russian Trusted Root CA, which
+# GigaChat's certificates need and the usual bundles lack.
+# [providers.gigachat]
+# kind = "gigachat"
+# model = "GigaChat"
+# key_env = "GIGA_TOKEN"
+# ca_file = "~/.config/sufler/russian_trusted_root_ca.cer"
+
+# A translation model of text2audio, run on this machine from its checkout: always local.
+# Models: nllb-3.3b, seedx-7b, towerplus-9b (en and ru, on a GPU), opus-mt-ru-en.
+# [providers.nllb]
+# kind = "text2audio"
+# dir = "~/text2audio"
+# model = "nllb-3.3b"
+
 # local_hosts = ["gpu.lan"]
 
 # A profile calls only the providers it lists, in this order. Private always uses local ones only.
 [profiles.company]
 providers = []
 # A stage can name one of the profile's providers, and a model of it; that stage then calls only
-# it. Stages: keeper, details, compact, summary, answer, order (of gathered tiles). A stage not
-# named here calls the list.
+# it. Stages: keeper, details, compact, summary, answer, order (of gathered tiles), translation
+# (the subtitle strip). A stage not named here calls the list.
 # [profiles.company.stages]
 # keeper = { provider = "local" }
 # details = { provider = "deepseek", model = "deepseek-pro" }
+# translation = { provider = "nllb" }
 
 # The Interview preset always loads this profile: any provider may be listed.
 [profiles.interview]
@@ -79,6 +95,18 @@ class ProviderConfig:
     key_env: str = ""
     local: bool = False
     embed_model: str = ""  # for the topic-shift flag; none means no such flag
+    kind: str = "openai"  # one of KINDS
+    ca_file: str = ""  # a CA certificate the provider's TLS needs, beside the system ones
+    dir: str = ""  # the text2audio checkout of a text2audio provider
+
+    @property
+    def can_chat(self) -> bool:
+        """A text2audio model only translates."""
+        return self.kind != "text2audio"
+
+
+KINDS = ("openai", "gigachat", "text2audio")
+GIGACHAT_URL = "https://gigachat.devices.sberbank.ru/api/v1"
 
 
 @dataclass(frozen=True)
@@ -91,7 +119,7 @@ class SpeechConfig:
     server: str = ""  # the GPU server's speech service
 
 
-STAGES = ("keeper", "details", "compact", "summary", "answer", "order")
+STAGES = ("keeper", "details", "compact", "summary", "answer", "order", "translation")
 
 
 @dataclass(frozen=True)
@@ -151,6 +179,8 @@ class Settings:
     # A key word on more tiles than this names no subject (a broad tag such as "python"), so it
     # makes no siblings.
     broad_key: int = 3
+    # A translation for the subtitle strip that takes longer than this is dropped.
+    translation_wait_s: float = 3.0
 
 
 @dataclass(frozen=True)
@@ -260,6 +290,11 @@ def _stages(
                 f'{listed} as {{ provider = "..." }}'
             )
         provider = providers[pick["provider"]]
+        if not provider.can_chat and stage != "translation":
+            raise ConfigError(
+                f"{path}: stage '{stage}' of profile '{profile}' names '{provider.name}', a "
+                "text2audio model, which only translates"
+            )
         stages[stage] = replace(provider, model=str(pick.get("model", provider.model)))
     return stages
 
@@ -272,18 +307,32 @@ def load(path: Path = CONFIG_PATH) -> Config:
     local_hosts = tuple(raw.get("local_hosts", ()))
     providers: dict[str, ProviderConfig] = {}
     for name, p in raw.get("providers", {}).items():
-        try:
-            provider = ProviderConfig(
-                name,
-                p["url"].rstrip("/"),
-                p["model"],
-                p.get("key_env", ""),
-                p.get("local", False),
-                p.get("embed_model", ""),
+        kind = p.get("kind", "openai")
+        if kind not in KINDS:
+            raise ConfigError(
+                f"{path}: provider '{name}' has unknown kind '{kind}'; known: {', '.join(KINDS)}"
             )
+        try:
+            if kind == "text2audio":
+                # It runs on this machine, so it is local whatever the profile.
+                folder = str(Path(p["dir"]).expanduser())
+                provider = ProviderConfig(name, "", p["model"], local=True, kind=kind, dir=folder)
+            else:
+                url = p["url"] if kind == "openai" else p.get("url", GIGACHAT_URL)
+                provider = ProviderConfig(
+                    name,
+                    url.rstrip("/"),
+                    p["model"],
+                    p.get("key_env", ""),
+                    p.get("local", False),
+                    p.get("embed_model", ""),
+                    kind,
+                    str(Path(p["ca_file"]).expanduser()) if p.get("ca_file") else "",
+                )
         except KeyError as exc:
             raise ConfigError(f"{path}: provider '{name}' has no {exc}") from exc
-        if provider.local and not is_local_url(provider.url, local_hosts):
+        remote = provider.kind != "text2audio" and not is_local_url(provider.url, local_hosts)
+        if provider.local and remote:
             raise ConfigError(
                 f"{path}: provider '{name}' is marked local, but {provider.url} is not a loopback "
                 "or private address and its host is not in local_hosts"
