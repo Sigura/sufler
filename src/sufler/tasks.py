@@ -45,6 +45,10 @@ def blocked(url: str) -> bool:
     return any(host == b or host.endswith("." + b) for b in BLOCKED_HOSTS)
 
 
+def _readable(url: str) -> bool:
+    return url.startswith(("http://", "https://")) and not blocked(url)
+
+
 def _text(msg: dict[str, Any], key: str, limit: int) -> str:
     value = msg.get(key)
     return value[:limit] if isinstance(value, str) else ""
@@ -58,7 +62,7 @@ def task_fields(msg: dict[str, Any]) -> dict[str, Any] | None:
     """The fields of a `task` event from the extension's message; None for a page it must not
     read or a message with nothing in it."""
     url = _text(msg, "url", 2000)
-    if not url.startswith(("http://", "https://")) or blocked(url):
+    if not _readable(url):
         return None
     fields: dict[str, Any] = {
         "source": "extension",
@@ -90,7 +94,7 @@ def screenshot_png(msg: dict[str, Any]) -> str | None:
     url = _text(msg, "url", 2000)
     image = msg.get("image")
     prefix = "data:image/png;base64,"
-    if not url.startswith(("http://", "https://")) or blocked(url):
+    if not _readable(url):
         return None
     if not isinstance(image, str) or not image.startswith(prefix) or len(image) > MAX_IMAGE:
         return None

@@ -9,19 +9,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .events import Event, clock, elapsed, read_log
+from .events import Event, clock, read_log, since
 from .kb import write_whole
-from .meeting import DISMISS_PENALTY
+from .meeting import Penalties
 
 LAST_LOOKUPS = 10
 HISTORY = 20  # signals and size changes shown for the tile under the pointer
 MINUTE_S = 60
-
-
-def _since(start: str, t: str) -> float:
-    """Seconds from `start` to `t`; a little negative for a phrase timed just before it."""
-    s = elapsed(start, t)
-    return s - 86400 if s > 43200 else s
 
 
 def _delay(values: list[int]) -> dict[str, Any]:
@@ -49,10 +43,10 @@ def numbers(
     header = next((e for e in events if e["type"] == "meeting"), events[0] if events else None)
     start = header["t"] if header else clock()
     now = now or (events[-1]["t"] if events else start)
-    length = max(_since(start, now), 1.0)
+    length = max(since(start, now), 1.0)
 
     def rate(found: list[Event], count: Callable[[Event], int] = lambda e: 1) -> dict[str, Any]:
-        recent = [e for e in found if length - MINUTE_S < _since(start, e["t"]) <= length]
+        recent = [e for e in found if length - MINUTE_S < since(start, e["t"]) <= length]
         return {
             "last_minute": sum(map(count, recent)),
             "average": round(sum(map(count, found)) * MINUTE_S / length, 1),
@@ -148,47 +142,30 @@ def _tile(events: list[Event], tile_id: str, full: bool) -> dict[str, Any]:
     )
     sizes: list[dict[str, Any]] = []
     signals: list[dict[str, Any]] = []
-    penalty: dict[str, int] = {}
+    penalties = Penalties()
     matched: dict[int, list[str]] = {}
-    dismisses: list[Event] = []
     pinned = False
     for e in events:
+        penalties.fold(e, matched)
         kind = e["type"]
         if kind == "tile" and e["id"] == tile_id and e["op"] != "remove":
             sizes.append({"t": e["t"], "size": e.get("size"), "why": e.get("why", e["op"])})
         elif kind == "signal":
             if e.get("phrase") is not None:
                 matched.setdefault(e["phrase"], []).append(e["tile"])
-            if e.get("penalty"):
-                penalty[e["tile"]] = penalty.get(e["tile"], 1) - 1
             if e["tile"] == tile_id:
                 signal = {"t": e["t"], "why": e["why"]}
                 signal |= {k: e[k] for k in ("close", "boost", "penalty") if k in e}
                 signals.append(signal)
-        elif kind == "dismiss":
-            dismisses.append(e)
-            for sibling in e.get("siblings", []):
-                penalty[sibling] = DISMISS_PENALTY
-        elif kind == "focus" and e.get("tile"):
-            for i in [e["tile"], *e.get("related", [])]:
-                penalty.pop(i, None)
         elif kind == "pin" and e["tile"] == tile_id:
             pinned = bool(e["on"])
-            if pinned:
-                penalty.pop(tile_id, None)
-        elif kind == "mark" and e.get("mark") == "question_to_me":
-            for i in matched.get(e["phrase"], []):
-                penalty.pop(i, None)
-        elif kind == "action" and e.get("name") == "undo_dismiss" and dismisses:
-            for sibling in dismisses.pop().get("siblings", []):
-                penalty.pop(sibling, None)
     found: dict[str, Any] = {
         "id": tile_id,
         "group": added.get("group", "") if added else "",
         "size": sizes[-1]["size"] if sizes else None,
         "signals": signals[-HISTORY:],
         "sizes": sizes[-HISTORY:],
-        "penalty": max(penalty.get(tile_id, 0), 0),
+        "penalty": max(penalties.left.get(tile_id, 0), 0),
         "muted": bool(sizes) and sizes[-1]["why"] == "muted",
         "pinned": pinned,
     }

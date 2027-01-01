@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Config, machine_for
-from .events import Event, EventLog, elapsed
+from .events import Event, EventLog, since
 from .meeting import Meeting
 from .provider import Gate
 
@@ -46,7 +46,7 @@ async def replay(
     previous = header["t"]
     for event in events:
         # A phrase is stamped with its start, so it can come after events with a later `t`.
-        if (step := _after(previous, event["t"])) > 0:
+        if (step := since(previous, event["t"])) > 0:
             if speed > 0:
                 await asyncio.sleep(step / speed)
             previous = event["t"]
@@ -90,12 +90,6 @@ async def replay(
     return meeting
 
 
-def _after(start: str, end: str) -> float:
-    """Seconds from `start` to `end`; negative when `end` is the earlier one."""
-    seconds = elapsed(start, end)
-    return seconds - 86400 if seconds > 43200 else seconds
-
-
 def score(events: list[Event], marks: dict[str, Any]) -> dict[str, Any]:
     """Boundaries and questions of a run against the ones marked by hand.
 
@@ -114,16 +108,16 @@ def score(events: list[Event], marks: dict[str, Any]) -> dict[str, Any]:
     for want in marks.get("boundaries", []):
         at = phrases[want]["t"]
         near = [
-            (abs(_after(at, phrases[e["from"]]["t"])), index)
+            (abs(since(at, phrases[e["from"]]["t"])), index)
             for index, e in enumerate(opened)
-            if index not in used and _after(at, e["t"]) <= FOUND_WITHIN_S
+            if index not in used and since(at, e["t"]) <= FOUND_WITHIN_S
         ]
         distance, match = min(near, default=(0.0, None))
         if distance > FOUND_WITHIN_S:
             match = None
         if match is not None:
             used.add(match)
-        delay = round(_after(at, opened[match]["t"]), 1) if match is not None else None
+        delay = round(since(at, opened[match]["t"]), 1) if match is not None else None
         found.append({"phrase": want, "found": match is not None, "seconds": delay})
     questions = {
         e["phrase"] for e in events if e["type"] == "mark" and e["mark"] == "question_to_me"

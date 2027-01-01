@@ -16,7 +16,7 @@ from pathlib import Path
 from . import config as config_module
 from . import kb, keeper, report, writer
 from .events import read_log
-from .hub import Hub
+from .hub import Hub, embeds_on_battery
 from .kb import folder
 from .meeting import Meeting
 from .provider import Gate, ProviderError, chat_once
@@ -148,10 +148,7 @@ def _score(args: argparse.Namespace, config: config_module.Config) -> int:
 
 
 def _on_battery_cpu(config: config_module.Config) -> bool:
-    provider = kb.embedding_provider(config)
-    return bool(
-        provider and config_module.on_battery_cpu(provider.url, config_module.machine_for(config))
-    )
+    return embeds_on_battery(kb.embedding_provider(config), config_module.machine_for(config))
 
 
 def _index(args: argparse.Namespace, config: config_module.Config) -> int:

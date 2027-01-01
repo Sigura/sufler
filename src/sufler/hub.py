@@ -36,7 +36,7 @@ from .config import (
     machine_for,
     on_battery_cpu,
 )
-from .events import Event, EventLog, clock, read_log
+from .events import Event, EventLog, clock, read_log, spawn
 from .kb import index as kb_index
 from .kb import write_whole
 from .meeting import Meeting
@@ -200,8 +200,7 @@ class Hub:
         for index, item in enumerate(agenda, 1):
             meeting.emit("outline", op="agenda", id=index, title=item)
         # The tiles of the brief go into the log, so replay and recovery keep their sizes.
-        shared = kb_index.providers_of(self.config)
-        for tile in writer.brief(self.config.kb, header["title"], profile, pack, shared):
+        for tile in self._tiles(header["title"], profile, pack):
             meeting.emit("tile", op="add", **tile)
         self._start_sound()
         self._announce()
@@ -464,11 +463,9 @@ class Hub:
         if not kb_index.path_of(self.config.kb).exists():
             return
         provider = kb_index.embedding_provider(self.config)
-        if provider and on_battery_cpu(provider.url, self.machine()):
+        if embeds_on_battery(provider, self.machine()):
             return
-        task = asyncio.create_task(self._index_now(provider))
-        self.indexing.add(task)
-        task.add_done_callback(self.indexing.discard)
+        spawn(self._index_now(provider), self.indexing)
 
     async def _index_now(self, provider: ProviderConfig | None) -> None:
         embed: kb_index.Embed | None = None
@@ -538,10 +535,13 @@ class Hub:
         self._done_view()
         self._broadcast({"type": "voice", "voice": voice, "name": label})
 
+    def _tiles(self, title: str, profile: str, pack: str) -> list[dict[str, Any]]:
+        return writer.brief(
+            self.config.kb, title, profile, pack, kb_index.providers_of(self.config)
+        )
+
     def _brief(self, title: str, profile: str, pack: str) -> dict[str, Any]:
-        known = profile in self.config.profiles
-        shared = kb_index.providers_of(self.config)
-        tiles = writer.brief(self.config.kb, title, profile, pack, shared) if known else []
+        tiles = self._tiles(title, profile, pack) if profile in self.config.profiles else []
         last = writer.preset(self.config.kb, title)
         if last and last.get("profile") not in self.config.profiles:
             last = None
@@ -561,9 +561,7 @@ class Hub:
             title = str(m.header.get("title", ""))
             tiles = [
                 t | {"id": f"{t['group']}-{pack}-{n}"}
-                for n, t in enumerate(
-                    writer.brief(kb, title, m.profile, pack, kb_index.providers_of(self.config)), 1
-                )
+                for n, t in enumerate(self._tiles(title, m.profile, pack), 1)
                 if t["group"] in ("prep", "agenda")
             ]
             m.swap_notes(old, tiles)
@@ -624,25 +622,23 @@ class Hub:
         if meeting is not self.meeting:
             return
         if outline:
-            self._broadcast({"type": "outline_view", "sections": meeting.outline.view()})
+            self._broadcast(_outline_view(meeting))
         if words:
-            self._broadcast({"type": "words_view", "near": meeting.words()})
+            self._broadcast(_words_view(meeting))
 
     async def _from_page(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         kind, m = msg.get("type"), self.meeting
         if self.stopping:
             return
+        call_kind = str(msg.get("kind"))
+        profile = self._profile(call_kind, str(msg.get("profile") or "company"))
         if kind == "brief" and not m:
             # An untitled call has no series yet: its title comes from the talk.
             title = str(msg.get("title") or "")[:200]
-            _, pack = self._preset(
-                str(msg.get("kind")), str(msg.get("pack") or ""), title or "Call"
-            )
-            profile = self._profile(str(msg.get("kind")), str(msg.get("profile") or "company"))
+            _, pack = self._preset(call_kind, str(msg.get("pack") or ""), title or "Call")
             brief = self._brief(title, profile, pack)
             await ws.send(json.dumps(brief, ensure_ascii=False))
         elif kind == "start" and not m and self.config.speech:
-            profile = self._profile(str(msg.get("kind")), str(msg.get("profile") or "company"))
             agenda = [line.strip("-*• \t") for line in str(msg.get("agenda", "")).splitlines()]
             agenda = [line for line in agenda if line]
             if profile in self.config.profiles:
@@ -748,9 +744,7 @@ class Hub:
     async def _from_extension(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         m, kind = self.meeting, msg.get("type")
         if kind == "read_image":
-            task = asyncio.create_task(self._copy_text(ws, msg))
-            self.reading.add(task)
-            task.add_done_callback(self.reading.discard)
+            spawn(self._copy_text(ws, msg), self.reading)
         elif not m or self.stopping:
             await self._status(ws, "no call running")
         elif kind == "task":
@@ -767,9 +761,7 @@ class Hub:
                 return
             url, title = str(msg["url"])[:2000], str(msg.get("title") or "")[:300]
             font = tasks.screenshot_font(msg)
-            task = asyncio.create_task(self._read_screenshot(m, png, font, url, title))
-            self.reading.add(task)
-            task.add_done_callback(self.reading.discard)
+            spawn(self._read_screenshot(m, png, font, url, title), self.reading)
             await self._status(ws)
 
     async def _read_screenshot(
@@ -813,10 +805,8 @@ class Hub:
         if self.meeting:
             for event in read_log(self.meeting.log.path):
                 await ws.send(json.dumps(event, ensure_ascii=False))
-            view = {"type": "outline_view", "sections": self.meeting.outline.view()}
-            await ws.send(json.dumps(view, ensure_ascii=False))
-            words = {"type": "words_view", "near": self.meeting.words()}
-            await ws.send(json.dumps(words, ensure_ascii=False))
+            await ws.send(json.dumps(_outline_view(self.meeting), ensure_ascii=False))
+            await ws.send(json.dumps(_words_view(self.meeting), ensure_ascii=False))
         elif self.done:
             await ws.send(json.dumps(self.done, ensure_ascii=False))
         self.pages.add(ws)
@@ -872,6 +862,20 @@ class Hub:
         finally:
             # A loaded text2audio translator is a process of its own: it goes with the hub.
             translate.close_all()
+
+
+def embeds_on_battery(provider: ProviderConfig | None, machine: Machine) -> bool:
+    """Whether the index would be embedded on the laptop's CPU on battery: `sufler index` and the
+    hub never do that."""
+    return bool(provider and on_battery_cpu(provider.url, machine))
+
+
+def _outline_view(meeting: Meeting) -> dict[str, Any]:
+    return {"type": "outline_view", "sections": meeting.outline.view()}
+
+
+def _words_view(meeting: Meeting) -> dict[str, Any]:
+    return {"type": "words_view", "near": meeting.words()}
 
 
 def _lag_ms(msg: dict[str, Any], at: datetime, arrived: datetime) -> int | None:

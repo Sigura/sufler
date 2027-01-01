@@ -9,7 +9,7 @@ import math
 import re
 from typing import Any
 
-from .events import Event, elapsed
+from .events import Event, since
 from .outline import MAX_LEVEL, Outline, Section
 
 MARKS = {"question_to_me", "task_for_me", "decision", "coding", "design"}
@@ -114,7 +114,7 @@ def flag(previous: Event | None, phrase: Event) -> str | None:
     if CUES.search(phrase["text"]):
         return "cue"
     # The two streams' phrases can arrive a little out of order: a step back is not a silence.
-    if previous and SILENCE_S < elapsed(previous["t"], phrase["t"]) < 43200:
+    if previous and since(previous["t"], phrase["t"]) > SILENCE_S:
         return "silence"
     return None
 
@@ -260,7 +260,9 @@ def talk_tiles(
         keys = [
             k.strip()
             for k in (raw if isinstance(raw, list) else [])
-            if isinstance(k, str) and k.strip() and _said(k.strip().lower(), phrase["text"].lower())
+            if isinstance(k, str)
+            and k.strip()
+            and said_in(k.strip().lower(), phrase["text"].lower())
         ]
         if not keys:
             continue
@@ -379,7 +381,7 @@ def compact_material(phrases: list[Event]) -> str:
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 
-def _said(part: str, text: str) -> bool:
+def said_in(part: str, text: str) -> bool:
     """Whether `part` is in `text` as whole words: "41" is not in "41,500", nor "500"."""
     return re.search(rf"(?<!\w)(?<!\d[.,]){re.escape(part)}(?!\w)(?![.,]\d)", text) is not None
 
@@ -391,7 +393,7 @@ def compact(reply: dict[str, Any], phrases: dict[int, Event]) -> tuple[list[str]
     raw_lines = reply.get("lines")
     said = "\n".join(p["text"] for p in phrases.values())
     lines = [str(x).strip() for x in (raw_lines if isinstance(raw_lines, list) else [])][:2]
-    lines = [x for x in lines if all(_said(n, said) for n in NUMBER.findall(x))]
+    lines = [x for x in lines if all(said_in(n, said) for n in NUMBER.findall(x))]
     facts: list[Any] = []
     raw_facts = reply.get("facts")
     for item in raw_facts if isinstance(raw_facts, list) else []:
@@ -402,7 +404,7 @@ def compact(reply: dict[str, Any], phrases: dict[int, Event]) -> tuple[list[str]
             phrase
             and isinstance(text, str)
             and text.strip()
-            and _said(text.strip(), phrase["text"])
+            and said_in(text.strip(), phrase["text"])
         ):
             facts.append({"phrase": phrase["id"], "text": text.strip()})
     return [line for line in lines if line], facts

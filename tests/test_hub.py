@@ -1383,6 +1383,14 @@ async def test_pack_08_your_own_key_word_gives_a_sticker_at_most(meeting: Meetin
     assert sizes(meeting) == {"p": "sticker"}
 
 
+async def test_a_number_key_word_is_not_a_part_of_a_longer_number(meeting: Meeting) -> None:
+    add_tile(meeting, "n", ["41"])
+    await say(meeting, 1, "The budget is 41,500 this year.")
+    people = await say(meeting, 3, "And 41 people signed up.")
+    signals = [e["phrase"] for e in read_log(meeting.log.path) if e["type"] == "signal"]
+    assert signals == [people]
+
+
 async def test_pack_09_the_last_question_makes_its_tile_large_until_the_next_one(
     meeting: Meeting, script: Script
 ) -> None:

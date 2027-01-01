@@ -35,7 +35,7 @@ def events(m: Meeting, kind: str) -> list[dict[str, Any]]:
 
 async def settle(m: Meeting) -> None:
     for _ in range(50):
-        if not m._solving:
+        if not m.coding_space._solving:
             return
         await asyncio.sleep(0.02)
 

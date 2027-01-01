@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -12,7 +11,7 @@ from typing import Any
 
 from . import coding, keeper
 from .config import Config
-from .events import Event, EventLog, elapsed, read_log
+from .events import Event, EventLog, elapsed, end_stream, read_log, since, spawn
 from .kb import KB, Hit, embedding_provider, query_provider, scope_for
 from .names import NameAlert
 from .outline import Outline
@@ -43,6 +42,35 @@ MADE_IN_CALL = ("talk", "store")
 # Tiles that are a part of a document: the same source makes them siblings. An agenda or a
 # summary is one file of many subjects.
 DOCUMENT_GROUPS = ("prep", "store")
+
+
+class Penalties:
+    """Signals each tile still needs before it grows, from the dismiss of a sibling. A click, a
+    pin or a question to you that names the tile takes it away, and so does the undo."""
+
+    def __init__(self) -> None:
+        self.left: dict[str, int] = {}
+        self._dismissed: list[list[str]] = []  # the siblings of each dismiss, for its undo
+
+    def fold(self, e: Event, matched: dict[int, list[str]]) -> None:
+        kind = e["type"]
+        freed: list[str] = []
+        if kind == "signal" and e.get("penalty"):
+            self.left[e["tile"]] = self.left.get(e["tile"], 1) - 1
+        elif kind == "dismiss":
+            self._dismissed.append(e.get("siblings", []))
+            for tile_id in e.get("siblings", []):
+                self.left[tile_id] = DISMISS_PENALTY
+        elif kind == "action" and e.get("name") == "undo_dismiss" and self._dismissed:
+            freed = self._dismissed.pop()
+        elif kind == "focus" and e.get("tile"):
+            freed = [e["tile"], *e.get("related", [])]
+        elif kind == "pin" and e["on"]:
+            freed = [e["tile"]]
+        elif kind == "mark" and e.get("mark") == "question_to_me":
+            freed = matched.get(e["phrase"], [])
+        for tile_id in freed:
+            self.left.pop(tile_id, None)
 
 
 class Meeting:
@@ -81,7 +109,7 @@ class Meeting:
         self.dismissed: list[Event] = []  # tiles you dismissed, as they were: not useful
         self._dismisses: list[Event] = []  # the dismiss events, one per tile in `dismissed`
         self._can_undo = False
-        self._penalty: dict[str, int] = {}  # tile -> signals it still needs before it grows
+        self._penalties = Penalties()
         self._mutes: list[list[str]] = []  # each muted group, as the dismissed tiles that make it
         self._freed: set[str] = set()  # tiles a click, a pin or a question to you brought back
         self.merged: list[Event] = []  # tiles merged into a near duplicate, as they were
@@ -106,10 +134,8 @@ class Meeting:
         self._warming: asyncio.Task[None] | None = None
         self._warmed = False
         self._detailing: dict[str, asyncio.Task[None]] = {}
-        # The coding space of an interview: a tab per task, and the solving call of each.
-        self.coding: dict[str, dict[str, Any]] = {}
-        self._solving: dict[str, asyncio.Task[None]] = {}
-        self._last_task: dict[tuple[str, str], dict[str, str]] = {}  # by source and url
+        self.coding_space = coding.CodingSpace(self)
+        self.coding = self.coding_space.tabs
         # Text still being written goes to the page only, never into the log.
         self.on_stream: Callable[[dict[str, Any]], None] | None = None
 
@@ -153,9 +179,7 @@ class Meeting:
         if (tile_id, lang) in self._saying:
             return
         self._saying.add((tile_id, lang))
-        task = asyncio.create_task(self._card_line(tile_id, tile["line"], lang))
-        self._translations.add(task)
-        task.add_done_callback(self._translations.discard)
+        spawn(self._card_line(tile_id, tile["line"], lang), self._translations)
 
     async def _card_line(self, tile_id: str, line: str, lang: str) -> None:
         assert self.gate
@@ -173,6 +197,7 @@ class Meeting:
 
     def _fold(self, e: Event) -> None:
         kind = e["type"]
+        self._penalties.fold(e, self.matched)
         if kind == "meeting":
             self.header = e
             self.profile = e["profile"]
@@ -182,11 +207,8 @@ class Meeting:
             self.pack, self.skills = e["pack"], e["skills"]
         elif kind == "phrase":
             self.phrases[e["id"]] = e
-        elif kind == "coding":
-            self._fold_coding(e)
-        elif kind == "task":
-            last = self._last_task.setdefault((e["source"], e.get("url", "")), {})
-            last |= {k: e[k] for k in ("text", "code") if k in e}
+        elif kind in ("coding", "task"):
+            self.coding_space.fold(e)
         elif kind == "mark":
             self.marks.append(e)
             # A question to you keeps its tile large past the next question.
@@ -194,16 +216,13 @@ class Meeting:
             if e["mark"] == "question_to_me":
                 for tile_id in self.matched.get(e["phrase"], []):
                     self._questioned.pop(tile_id, None)
-                    self._free(tile_id)
+                    self._freed.add(tile_id)
         elif kind == "action":
             if e["name"] == "pause":
                 self.paused = e["on"]
             elif e["name"] == "undo_dismiss":
                 self.dismissed.pop()
-                last = self._dismisses.pop()
-                for tile_id in last["siblings"]:
-                    self._penalty.pop(tile_id, None)
-                if last.get("mute"):
+                if self._dismisses.pop().get("mute"):
                     self._mutes.pop()
                 self._can_undo = False
             elif e["name"] == "private":
@@ -222,7 +241,7 @@ class Meeting:
             # A question's search can be logged before an earlier phrase's: the time never goes
             # back.
             said = self.phrases[e["phrase"]]["t"]
-            if not self._last_search or elapsed(self._last_search, said) < 43200:
+            if not self._last_search or since(self._last_search, said) >= 0:
                 self._last_search = said
         elif kind == "store_off":
             self._store_off = True
@@ -233,16 +252,12 @@ class Meeting:
             if e["tile"] in self.tiles and self.first_picked is None:
                 self.first_picked = self.tiles[e["tile"]]["title"]
             if e["tile"]:
-                self._free(e["tile"])
-                for tile_id in e["related"]:
-                    self._penalty.pop(tile_id, None)
+                self._freed.add(e["tile"])
         elif kind == "dismiss":
             if e["tile"] in self.tiles:
                 self.dismissed.append(self.tiles[e["tile"]])
                 self._dismisses.append(e)
                 self._can_undo = True
-                for tile_id in e.get("siblings", []):
-                    self._penalty[tile_id] = DISMISS_PENALTY
                 if e.get("mute"):
                     self._mutes.append(e["mute"])
         elif kind == "details":
@@ -258,10 +273,8 @@ class Meeting:
             if e["tile"] in self.tiles:
                 self.tiles[e["tile"]]["pinned"] = e["on"]
             if e["on"]:
-                self._free(e["tile"])
+                self._freed.add(e["tile"])
         elif kind == "signal":
-            if e.get("penalty"):
-                self._penalty[e["tile"]] = self._penalty.get(e["tile"], 1) - 1
             if e["phrase"] is not None:
                 self.matched.setdefault(e["phrase"], []).append(e["tile"])
                 if e["why"] in ("own", "others", "question"):
@@ -313,13 +326,12 @@ class Meeting:
         self._resize(t, tile_id, size, why)
         self._limit(t)
 
-    def _free(self, tile_id: str) -> None:
-        self._freed.add(tile_id)
-        self._penalty.pop(tile_id, None)
+    def _held(self, tile_id: str) -> bool:
+        return tile_id == self.focused or bool(self.tiles.get(tile_id, {}).get("pinned"))
 
     def _signal(self, t: str | None, tile_id: str, **fields: Any) -> bool:
         """A signal on a tile; False when it only paid the penalty of a dismissed sibling."""
-        paid = self._penalty.get(tile_id, 0) > 0
+        paid = self._penalties.left.get(tile_id, 0) > 0
         self.emit("signal", t=t, tile=tile_id, **fields, **({"penalty": True} if paid else {}))
         return not paid
 
@@ -342,9 +354,9 @@ class Meeting:
     def _muted(self, tile_id: str) -> bool:
         """In a muted group: a sibling of a dismissed tile that made it, and not brought back
         since. A pinned or a gathered tile keeps its size."""
-        tile = self.tiles[tile_id]
-        if tile_id in self._freed or tile.get("pinned") or tile_id == self.focused:
+        if tile_id in self._freed or self._held(tile_id):
             return False
+        tile = self.tiles[tile_id]
         anchors = {i for group in self._mutes for i in group}
         return any(self._siblings(d, tile) for d in self.dismissed if d["id"] in anchors)
 
@@ -376,7 +388,7 @@ class Meeting:
                 continue
             gone = max(made, key=added.index)
             kept = new if gone == old else old
-            if self.tiles[gone].get("pinned") or gone == self.focused:
+            if self._held(gone):
                 continue
             size = self._size(gone)
             self._remove(gone, t, why="duplicate", into=kept)
@@ -401,10 +413,7 @@ class Meeting:
         found = [
             tile_id
             for tile_id, tile in self.tiles.items()
-            if any(
-                re.search(rf"(?<!\w){re.escape(k)}(?!\w)", text, re.I)
-                for k in tile.get("keys") or []
-            )
+            if any(keeper.said_in(k, text.lower()) for k in _keys(tile))
         ]
         # A strong signal in the last question of the open section makes its tile the subject
         # of the talk now: large, until the next such question or the end of the section.
@@ -428,8 +437,7 @@ class Meeting:
             ):
                 continue
             self._questioned.pop(tile_id)
-            tile = self.tiles.get(tile_id)
-            held = not tile or tile.get("pinned") or tile_id == self.focused
+            held = tile_id not in self.tiles or self._held(tile_id)
             if not held and self._size(tile_id) == LARGE:
                 self._resize(t, tile_id, CARD, "next_question")
         self._limit(t)
@@ -439,24 +447,18 @@ class Meeting:
         for tile_id, tile in self.tiles.items():
             # Phrases of the two streams can arrive a little out of order: a `t` before the
             # last signal is not a day later.
-            fades = (
-                tile_id != self.focused and not tile.get("pinned") and self._size(tile_id) > WORD
-            )
-            if fades and FADE_S <= elapsed(tile["last"], t) < 43200:
+            fades = not self._held(tile_id) and self._size(tile_id) > WORD
+            if fades and since(tile["last"], t) >= FADE_S:
                 self._resize(t, tile_id, self._size(tile_id) - 1, "fade")
 
     def related(self, tile_id: str) -> list[str]:
         """Tiles that share a key word with this one, or got a signal from the same phrase."""
-
-        def keys(tile: Event) -> set[str]:
-            return {k.lower() for k in tile.get("keys") or []}
-
-        mine = keys(self.tiles[tile_id])
+        mine = _keys(self.tiles[tile_id])
         together = {i for ids in self.matched.values() if tile_id in ids for i in ids}
         return [
             i
             for i, tile in self.tiles.items()
-            if i != tile_id and (i in together or mine & keys(tile))
+            if i != tile_id and (i in together or mine & _keys(tile))
         ]
 
     def words(self) -> dict[str, dict[str, list[str]]]:
@@ -464,7 +466,7 @@ class Meeting:
         2 words by a sticker, 4 by a card, 6 by a large tile. Closeness is the key words two
         tiles share plus the phrases that gave both a signal. The closest word sits next to
         the tile, the next one on the other side; a word with no close tile is not listed."""
-        keys = {i: {k.lower() for k in t.get("keys") or []} for i, t in self.tiles.items()}
+        keys = {i: _keys(t) for i, t in self.tiles.items()}
         together: dict[str, list[int]] = {}
         for phrase, ids in self.matched.items():
             for i in set(ids):
@@ -538,10 +540,7 @@ class Meeting:
         agent still writing for a tile you let go finishes, and its text is kept."""
         if not self.gate or "details" in self.tiles[tile_id] or tile_id in self._detailing:
             return
-        task = asyncio.create_task(self._details_for(tile_id))
-        self._detailing[tile_id] = task
-        self._details.add(task)
-        task.add_done_callback(self._details.discard)
+        self._detailing[tile_id] = spawn(self._details_for(tile_id), self._details)
 
     def _note(self, source: str) -> str:
         """The text of a document of the knowledge base in the meeting's scope."""
@@ -589,117 +588,13 @@ class Meeting:
                 written = True
         finally:
             # A call that failed or was cancelled takes back the half the page shows.
-            if shown and not written and self.on_stream:
-                self.on_stream({"type": "details_text", "tile": tile_id, "clear": True})
-            if self._detailing.get(tile_id) is asyncio.current_task():
-                del self._detailing[tile_id]
-
-    def _fold_coding(self, e: Event) -> None:
-        op, tab = e["op"], e["tab"]
-        if op == "tab":
-            self.coding[tab] = {
-                k: e.get(k, "") for k in ("title", "source", "text", "code", "language", "url")
-            } | {"versions": 1, "solution": ""}
-        elif op == "version":
-            self.coding[tab] |= {"text": e["text"], "versions": self.coding[tab]["versions"] + 1}
-        elif op == "code":
-            self.coding[tab] |= {"code": e["code"], "language": e.get("language", "")}
-        elif op == "solution":
-            self.coding[tab]["solution"] = e["text"]
+            clear = {"type": "details_text", "tile": tile_id, "clear": True}
+            end_stream(
+                self._detailing, tile_id, clear if shown and not written else None, self.on_stream
+            )
 
     def task(self, t: str | None = None, **fields: Any) -> None:
-        """A task read from the bound tab or a screenshot, kept as it came. In an interview it
-        goes to a coding tab: the same tab again (marked, unless the extension only read it
-        again), a new version of it, or a new tab; a new tab or version is solved. The event
-        carries text and code only when they changed since the last task from the same source
-        and url; the signals of where you work go every time."""
-        last = self._last_task.get((fields["source"], fields.get("url", "")), {})
-        changed = {k: v for k, v in fields.items() if k not in last or v != last[k]}
-        self.emit("task", t=t, **changed)
-        if self.header.get("kind") != "interview":
-            return
-        text, source = fields.get("text", ""), fields["source"]
-        code = (
-            {"code": fields["code"], "language": fields.get("language", "")}
-            if fields.get("code")
-            else {}
-        )
-        if not text:
-            return
-        op, tab = coding.place(self.coding, text)
-        if op == "same":
-            old = self.coding[tab]
-            if source != "extension":
-                self.emit("coding", t=t, op="same", tab=tab, source=source)
-            if code.get("code") and code["code"] != old.get("code"):
-                self.emit("coding", t=t, op="code", tab=tab, **code)
-            return
-        if op == "new":
-            self.emit(
-                "coding", t=t, op="tab", tab=tab, title=coding.title(fields), source=source,
-                text=text, url=fields.get("url", ""), **code,
-            )  # fmt: skip
-        else:
-            old_text = self.coding[tab]["text"]
-            self.emit(
-                "coding", t=t, op="version", tab=tab, source=source, text=text,
-                changes=coding.changes(old_text, text),
-            )  # fmt: skip
-            if code:
-                self.emit("coding", t=t, op="code", tab=tab, **code)
-        self._solve(tab)
-
-    def _spoken_task(self, t: str | None, phrase: int) -> None:
-        """A coding task heard while nothing was read opens a tab from the phrase; once a tab
-        exists, the bound tab or a screenshot is the better source."""
-        if self.header.get("kind") == "interview" and not self.coding and phrase in self.phrases:
-            self.task(t, source="speech", text=self.phrases[phrase]["text"])
-
-    def _solve(self, tab: str) -> None:
-        if not self.gate or self.ended:
-            return
-        old = self._solving.pop(tab, None)
-        if old:
-            old.cancel()
-        task = asyncio.create_task(self._solve_tab(tab))
-        self._solving[tab] = task
-        self._details.add(task)
-        task.add_done_callback(self._details.discard)
-
-    async def _solve_tab(self, tab: str) -> None:
-        """The approach, the code and its complexity, streamed to the page as they are written;
-        a newer version of the task cancels this one."""
-        assert self.gate
-        version = self.coding[tab]["versions"]
-        shown = written = False
-
-        def more(piece: str) -> None:
-            nonlocal shown
-            if self.on_stream:
-                self.on_stream(
-                    {"type": "coding_text", "tab": tab, "version": version, "more": piece}
-                )
-                shown = True
-
-        try:
-            reply = await self.gate.stream(
-                "answer",
-                coding.SOLVE_PROMPT.format(read=self.config.read),
-                coding.material(self.coding[tab]),
-                more,
-            )
-            if self.ended or self.coding[tab]["versions"] != version:
-                return
-            if reply:
-                self.emit("coding", op="solution", tab=tab, version=version, text=reply)
-                written = True
-            else:
-                self.emit("coding", op="unsolved", tab=tab, version=version)
-        finally:
-            if shown and not written and self.on_stream:
-                self.on_stream({"type": "coding_text", "tab": tab, "clear": True})
-            if self._solving.get(tab) is asyncio.current_task():
-                del self._solving[tab]
+        self.coding_space.task(t, **fields)
 
     def _remove(self, tile_id: str, t: str | None, **why: Any) -> None:
         """A removed tile takes its details call with it: nobody is left to read the answer."""
@@ -779,15 +674,11 @@ class Meeting:
         after = tile_id
         for n, point in enumerate(tile["points"], 1):
             part = f"{tile_id}.{n}"
-            self.emit(
-                "tile",
-                t=t,
-                op="add",
-                id=part,
-                group=tile["group"],
-                title=point,
-                line="",
-                points=[],
+            self._add_tile(
+                t,
+                part,
+                tile["group"],
+                point,
                 keys=[point],
                 size=tile["size"],
                 source=tile.get("source", ""),
@@ -797,6 +688,36 @@ class Meeting:
         if self.focused == tile_id:
             self.focus(None, t)
         self._remove(tile_id, t)
+
+    def _add_tile(
+        self,
+        t: str | None,
+        tile_id: str,
+        group: str,
+        title: str,
+        line: str = "",
+        keys: list[str] | None = None,
+        size: str = "sticker",
+        source: str = "",
+        **extra: Any,
+    ) -> None:
+        self.emit(
+            "tile",
+            t=t,
+            op="add",
+            id=tile_id,
+            group=group,
+            title=title,
+            line=line,
+            points=[],
+            keys=keys or [],
+            size=size,
+            source=source,
+            **extra,
+        )
+
+    def _next_phrase(self) -> int:
+        return max(self.phrases, default=0) + 1
 
     def _open(self, t: str | None, start: int, **fields: Any) -> None:
         fields |= {"op": "new", "id": self.outline.next_id(), "from": start}
@@ -843,25 +764,22 @@ class Meeting:
         if not phrases or self.ended:
             return
         if not self.outline.current:
-            self._open(start, max(self.phrases, default=0) + 1, title="Opening")
+            self._open(start, self._next_phrase(), title="Opening")
         back = self.outline.current
-        self._open(
-            start, max(self.phrases, default=0) + 1, title=f"Kept sound, {start[:5]}–{end[:5]}"
-        )
+        self._open(start, self._next_phrase(), title=f"Kept sound, {start[:5]}–{end[:5]}")
         for p in phrases:
             speaker = self._speaker(str(p.get("stream")), str(p.get("voice", "")), p.get("suggest"))
-            first = max(self.phrases, default=0) + 1
             self.emit(
                 "phrase",
                 t=p["t"],
-                id=first,
+                id=self._next_phrase(),
                 **speaker,
                 lang=p.get("lang", "en"),
                 text=p["text"].strip(),
                 kept=True,
             )
         if back:
-            after: dict[str, Any] = {"from": max(self.phrases) + 1}
+            after: dict[str, Any] = {"from": self._next_phrase()}
             self.emit("outline", op="back", id=back.id, **after)
 
     async def phrase(self, t: str, **fields: Any) -> None:
@@ -869,7 +787,7 @@ class Meeting:
             self._open(t, 0, title="Opening")
         previous = self.phrases.get(max(self.phrases, default=0))
         self.fade(t)
-        event = self.emit("phrase", t=t, id=max(self.phrases, default=0) + 1, **fields)
+        event = self.emit("phrase", t=t, id=self._next_phrase(), **fields)
         self._signals(event)
         await self._translate_beside(event)
         self._pending.append(event["id"])
@@ -877,9 +795,7 @@ class Meeting:
         if self.gate:
             if self.realtime:
                 # An embedding takes a round trip: the phrases must not wait for it.
-                task = asyncio.create_task(self._embedded_later(event, not flagged))
-                self._shifts.add(task)
-                task.add_done_callback(self._shifts.discard)
+                spawn(self._embedded_later(event, not flagged), self._shifts)
             else:
                 shifted = await self._embedded(event, not flagged)
                 flagged = flagged or shifted
@@ -914,9 +830,7 @@ class Meeting:
         if not self.realtime:
             await self._translate(event)
             return
-        task = asyncio.create_task(self._translate(event))
-        self._translations.add(task)
-        task.add_done_callback(self._translations.discard)
+        spawn(self._translate(event), self._translations)
 
     async def _translate(self, event: Event) -> None:
         """Past translation_wait_s the phrase keeps no translation: a late one is dropped."""
@@ -1082,17 +996,12 @@ class Meeting:
         )
         if hit is None or tile_id is None:
             return
-        self.emit(
-            "tile",
-            t=t,
-            op="add",
-            id=tile_id,
-            group="store",
-            title=_store_title(hit),
+        self._add_tile(
+            t,
+            tile_id,
+            "store",
+            _store_title(hit),
             line=hit.snippet,
-            points=[],
-            keys=[],
-            size="sticker",
             source=hit.path,
             at=hit.line,
             phrase=phrase,
@@ -1106,7 +1015,7 @@ class Meeting:
             "signal", t=t, tile=tile_id, phrase=phrase, why="store", close=round(hit.close, 3)
         )
         found = [i for i, tile in self.tiles.items() if tile["group"] == "store"]
-        loose = [i for i in found if i != self.focused and not self.tiles[i].get("pinned")]
+        loose = [i for i in found if not self._held(i)]
         if len(found) > STORE_TILES and loose:
             self._remove(min(loose, key=lambda i: self.tiles[i]["since"]), t, why="store")
         self._settle(t, [tile_id])
@@ -1224,7 +1133,7 @@ class Meeting:
             ):
                 self.emit("mark", t=t, **fields)
                 if fields["mark"] == "coding":
-                    self._spoken_task(t, fields["phrase"])
+                    self.coding_space.spoken_task(t, fields["phrase"])
                 if fields["mark"] == "question_to_me":
                     asked.add(fields["phrase"])
                     for tile_id in self.matched.get(fields["phrase"], []):
@@ -1248,25 +1157,13 @@ class Meeting:
         """A subject from the talk that no tile covers: same title or a shared key word. A
         subject you dismissed, or merged into another tile, counts as covered for the rest of
         the call."""
-        keys = {k.lower() for k in fields["keys"]}
+        keys = _keys(fields)
         for tile in [*self.tiles.values(), *self.dismissed, *self.merged]:
-            theirs = {k.lower() for k in tile.get("keys") or []}
-            if tile["title"].lower() == fields["title"].lower() or keys & theirs:
+            if tile["title"].lower() == fields["title"].lower() or keys & _keys(tile):
                 return
         tile_id = f"talk-{self._talk_count + 1}"
-        self.emit(
-            "tile",
-            t=t,
-            op="add",
-            id=tile_id,
-            group="talk",
-            title=fields["title"],
-            line="",
-            points=[],
-            keys=fields["keys"],
-            size="sticker",
-            source="",
-            phrase=fields["phrase"],
+        self._add_tile(
+            t, tile_id, "talk", fields["title"], keys=fields["keys"], phrase=fields["phrase"]
         )
         self.emit("signal", t=t, tile=tile_id, phrase=fields["phrase"], why="talk")
         self._grow(t, tile_id, SIZES.index(fields["size"]))
@@ -1281,9 +1178,7 @@ class Meeting:
             )
             if waiting and (include_open or section.id != self.outline.open):
                 self._compacting.add(section.id)
-                task = asyncio.create_task(self._compact(section.id))
-                self._compacts.add(task)
-                task.add_done_callback(self._compacts.discard)
+                spawn(self._compact(section.id), self._compacts)
 
     async def _compact(self, section_id: int) -> None:
         """A closed section is frozen, so its compact form is written once. A section the talk
@@ -1329,12 +1224,12 @@ class Meeting:
             self.emit("title", t=t, title=" ".join(words[: keeper.TITLE_FROM_TALK_WORDS]))
 
     def action(self, name: str, t: str | None = None) -> None:
-        last = max(self.phrases, default=0)
         if name == "pause":
             self.emit("action", t=t, name="pause", on=not self.paused)
         elif name == "new_section":
-            self.emit("action", t=t, name=name, phrase=last + 1)
-            self._open(t, last + 1, title="New section", forced=True, untitled=True)
+            start = self._next_phrase()
+            self.emit("action", t=t, name=name, phrase=start)
+            self._open(t, start, title="New section", forced=True, untitled=True)
             self._question_over(t)
             self._compact_closed()
         elif name == "undo_section":

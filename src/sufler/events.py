@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,33 @@ def seconds(t: str) -> float:
 def elapsed(start: str, end: str) -> float:
     """Seconds from `start` to `end`; a meeting may pass midnight, never a whole day."""
     return (seconds(end) - seconds(start)) % 86400
+
+
+def since(start: str, end: str) -> float:
+    """Seconds from `start` to `end`; negative when `end` is the earlier one."""
+    s = elapsed(start, end)
+    return s - 86400 if s > 43200 else s
+
+
+def spawn(coro: Coroutine[Any, Any, None], bucket: set[asyncio.Task[None]]) -> asyncio.Task[None]:
+    task = asyncio.create_task(coro)
+    bucket.add(task)
+    task.add_done_callback(bucket.discard)
+    return task
+
+
+def end_stream(
+    calls: dict[str, asyncio.Task[None]],
+    key: str,
+    clear: dict[str, Any] | None,
+    on_stream: Callable[[dict[str, Any]], None] | None,
+) -> None:
+    """The end of a call streamed to the page: `clear` takes back a part the page shows of an
+    answer that never completed, and the call leaves `calls` unless a newer one took its key."""
+    if clear and on_stream:
+        on_stream(clear)
+    if calls.get(key) is asyncio.current_task():
+        del calls[key]
 
 
 def read_log(path: Path, repair: bool = False) -> list[Event]:
