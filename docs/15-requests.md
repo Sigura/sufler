@@ -172,6 +172,8 @@ The laptop scripts are in pull request #39 (merged). So the order became: the ex
 
 To do, added on 2026-12-31. Read docs/12-pieces.md (piece 6, part 2) and docs/04-answers.md first. Build two-language cards: a card's text in the language of the call and in yours, using the translator and the Gate rules of the subtitle strip. A translation never delays a tile's size or its first line. Add scenario tests, run scripts/check.sh, open one pull request and update the Progress table. Nothing for Wayland.
 
+State on 2027-01-01: built. While the others speak a language you do not read, a card's line gets its wording in their language, shown above your own line, to say aloud (`card_line` event). The call's language is the language of the others' last phrase; when it changes, the cards on screen get the new one. Decisions and tasks from earlier calls keep one language, since their line is who and when. tr-05 (the answer's first line) waits for the answers; `Say it in English` (tr-06) is not built.
+
 ### 12. Review the window for ease of use
 
 To do, added on 2026-12-31. Review the window (web/page.ts and the page it serves) to improve the experience of using it during a call.
