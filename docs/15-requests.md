@@ -232,6 +232,8 @@ To do, added on 2026-12-31. Read docs/12-pieces.md (Open questions), docs/09-arc
 
 Run scripts/check.sh and open one pull request.
 
+State on 2027-01-01: recorded in docs/04-answers.md (Profiles, and the options for item 5 with a recommendation), docs/08-store.md (Where it lives), docs/09-architecture.md (Dependencies to approve) and docs/12-pieces.md (the answered questions removed). Item 3 is recorded by the later decision of 2027-01-01, from task 10: no Python in WebAssembly; a model checks the code. Mermaid is in since task 14.
+
 ## 1. Capture: sound only
 
 - Meeting text comes only from OS sound. The microphone is me; the monitor source (speakers or headphones) is everyone else.

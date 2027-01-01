@@ -90,12 +90,26 @@ A writer streams its reply: the details of a tile show on the page as they are w
 
 | Profile | Providers | Search | Stored |
 |---|---|---|---|
-| Company | only a provider the company has an agreement with, or local | off | yes |
+| Company | Claude, a provider the company has an agreement with, or local | off | yes, on the laptop and on your own server |
 | Interview | any | on | yes |
 | Personal | any | on | yes |
 | Private | local only | off | no |
 
 A private meeting still needs its event log to recover from a crash. The log is a temporary file on the notebook, and it is deleted when the meeting ends.
 
-The company rule on patient data applies to this tool as to any AI tool, in every profile, and the local model is an AI tool too. If a meeting turns to a patient, press `Pause`, then `Forget 2 minutes`. `Forget 2 minutes` clears the screen and the knowledge base. It cannot take back what a provider already received, so pause as soon as you hear it coming.
+The Company profile may send meeting content to Claude (decided 2027-01-01). One hard limit holds in every profile, and the local model counts as an AI tool too: patient data never goes to an AI tool in any form, whether names, contact details, clinical notes or photos. Patient IDs alone are fine. If a meeting turns to a patient, press `Pause`, then `Forget 2 minutes`. `Forget 2 minutes` clears the screen and the knowledge base. It cannot take back what a provider already received, so pause as soon as you hear it coming.
+
+### Patient data in a live company call
+
+Not built; options for a decision. A company call is transcribed live, and someone may say a patient's name. Without a guard, the phrase leaves the network with the next outside call: the subtitle translation within about 1.5 seconds, the outline keeper within 3 seconds, details when you click, the summary at the end.
+
+| Option | Added delay | What it misses | What you see |
+|---|---|---|---|
+| A. A local model checks each phrase before any outside call; a phrase it flags is left out of every outside material, and its subtitle is translated locally | each phrase waits for one local check, about 0.3 to 0.8 s on the laptop GPU (inferred, not measured); the subtitle and the keeper wait with it | what the model fails to flag: a name said with no clinical context, a misheard name | the held phrase's subtitle marked "held back", and a count in the header |
+| B. A company call keeps meeting text local: keeper, compact, translation, order, title and summary run on local models; only details go outside, with your note and the tile but not the phrases said | none; local models are slower and weaker than Claude at the keeper and the summary | a name that reached a tile's title, since the keeper writes titles from the talk; a name in your own note | nothing new; details carry less of the talk |
+| C. Words that look like names of people not in your people files are replaced by placeholders before any outside call, by a local name list and word-form rules | a few milliseconds | Russian case forms and rare names, clinical details with no name | placeholders like "[name]" in subtitles and details |
+
+Pause is not enough on its own: the subtitle and the keeper send a phrase within 1.5 to 3 seconds of its text, sooner than you can react, and the summary sends the whole transcript at the end unless you forget those minutes.
+
+Recommendation: B for every company call, plus A for its one outside stage. The check then runs once per click on a tile's details, about half a second, not on every phrase. Pause and `Forget 2 minutes` stay as the manual way.
 

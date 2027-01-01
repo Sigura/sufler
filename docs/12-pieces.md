@@ -83,17 +83,13 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 
 | Question | Why it matters |
 |---|---|
-| Which provider does the company allow for meeting content? | sets the Company profile; blocks company calls from milestone 1 on |
-| Is it allowed to keep transcripts of company meetings on your own server? | sets what the Company profile stores; blocks company calls from milestone 1 on |
 | Which speech model handles English and Russian in one call well enough? | mixed calls depend on it; needs a test on `mixed-10` |
 | Is faster-whisper on cut pieces fast enough, or is a streaming engine needed? | the delay target depends on it; needs a test on the laptop GPU |
-| Is a vision model's reading of a screenshot good enough for code? | coding tasks depend on it without the extension; needs a test on `code-pages` |
 | Who adds the `desktop` role to devbox, and when? | pieces 3 and 7 are built and tested in it, and devbox has no such role today |
 | Which findings of `llm_coder` and `burnish` carry over to the review and polish passes? | sets the reviewer's prompts, the round limit and the polish model |
 | Do documents about named colleagues, such as team self reviews, stay with local models for answers too? | they are in the company scope, which may allow an outside provider; decides whether a note needs a local only mark |
 | Which tool turns a PDF into Markdown for `sufler add`? | it is a new dependency; without it only Markdown and text are added |
 | New dependencies to approve, listed on the Architecture page | none is added without your yes |
-| Is the browser extension approved as a new part and dependency? | piece 5b starts only after your yes |
 | Does the platform you interview on allow a browser extension? | without it, the task is read from screenshots and the selection |
 
 ## Not checked yet
@@ -102,7 +98,6 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 - That a browser window in app mode can be kept from taking the keyboard on Plasma 5.27.
 - That the headphone monitor source records cleanly next to the microphone on this laptop.
 - That the phone's browser lets a page vibrate. iPhone browsers may not.
-- That Python in WebAssembly runs a typical interview solution fast enough, and that the worker can be kept without network access.
 - Everything on the Wayland page.
 - That Monaco's full text can be read from an extension in the laptop's own browser. In Playwright's Chromium it is, with a script inside the page (tests/test_extension.py), as are CodeMirror 6 and Ace.
 - That the primary selection holds all the code after Ctrl+A in Monaco. Run `scripts/laptop-check-selection.sh` on the laptop.
