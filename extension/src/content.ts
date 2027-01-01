@@ -4,9 +4,14 @@
 // dropped, since a page may hide instructions aimed at a model.
 
 (() => {
-  const nonce = String((globalThis as Record<string, unknown>).suflerNonce ?? "");
-  if (!nonce || (globalThis as Record<string, unknown>).suflerReading) return;
-  (globalThis as Record<string, unknown>).suflerReading = true;
+  const g = globalThis as Record<string, unknown>;
+  const nonce = String(g.suflerNonce ?? "");
+  if (!nonce) return;
+  // Bound again after an unbind: the reader already here starts over, with a new baseline.
+  if (typeof g.suflerRestart === "function") {
+    (g.suflerRestart as () => void)();
+    return;
+  }
 
   const QUIET_MS = 800; // send once typing pauses
   const MAX_WAIT_MS = 3000; // and at least this often while it goes on
@@ -218,7 +223,8 @@
     const key = JSON.stringify(msg);
     if (key === sent) return;
     sent = key;
-    await chrome.runtime.sendMessage(msg);
+    // A hub that was not reached gets it again with the next change, click or scroll.
+    if ((await chrome.runtime.sendMessage(msg)) !== true && sent === key) sent = "";
   }
 
   function soon(): void {
@@ -238,5 +244,10 @@
   for (const type of ["input", "keyup", "selectionchange", "focusin", "mouseup", "scroll"]) {
     document.addEventListener(type, soon, true);
   }
+  g.suflerRestart = () => {
+    first = null;
+    sent = "";
+    void read();
+  };
   void read();
 })();

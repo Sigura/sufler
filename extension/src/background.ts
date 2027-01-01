@@ -351,6 +351,15 @@ async function copyText(tab: chrome.tabs.Tab): Promise<void> {
     await badge("no", "this page is not read", tab.id);
     return;
   }
+  // The text is copied and shown by a script in the page: without one the model's reading is lost.
+  const scripted = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => true }).then(
+    () => true,
+    () => false,
+  );
+  if (!scripted) {
+    await badge("no", "this page takes no script: its text cannot be copied", tab.id);
+    return;
+  }
   const shot = await capture(tab.id, tab.windowId);
   const id = crypto.randomUUID();
   const reply = new Promise<{ text?: string; error?: string }>((resolve) => {
@@ -392,12 +401,17 @@ chrome.commands.onCommand.addListener((command, tab) => {
   if (command === "screenshot" && tab) void screenshot(tab);
 });
 
-chrome.runtime.onMessage.addListener((msg, sender) => {
-  void bound().then((b) => {
+// The reply says whether the task reached the hub, so the content script sends it again if not.
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  void bound().then(async (b) => {
     const url = sender.tab?.url ?? "";
-    if (!b || sender.tab?.id !== b.tab || sender.id !== chrome.runtime.id || blocked(url)) return;
-    if (msg?.type === "task") void send({ ...msg, url, title: sender.tab?.title ?? "" }, b.tab);
+    if (!b || sender.tab?.id !== b.tab || sender.id !== chrome.runtime.id || blocked(url) || msg?.type !== "task") {
+      reply(false);
+      return;
+    }
+    reply((await send({ ...msg, url, title: sender.tab?.title ?? "" }, b.tab)) === "");
   });
+  return true;
 });
 
 // Leaving the site in the bound tab, or closing it, unbinds it. A page that only changes its

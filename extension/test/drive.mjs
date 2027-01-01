@@ -150,6 +150,20 @@ for (const name of ["monaco", "codemirror", "ace"]) {
 }
 
 {
+  // Bound again after an unbind: the page is read at once, though nothing on it changed.
+  const url = `${base}/hidden.html?rebind`;
+  const page = await open(url);
+  await bind(url);
+  await sleep(1500);
+  await bind(url); // the same tab again unbinds it
+  await sleep(500);
+  await bind(url);
+  await sleep(1500);
+  say("rebound", { url });
+  await page.close();
+}
+
+{
   // The hotkey on a page that is not bound copies its text instead.
   const url = `${base}/hidden.html?copy`;
   const page = await open(url);

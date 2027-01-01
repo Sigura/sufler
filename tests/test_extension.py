@@ -487,6 +487,9 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
     assert hidden["hidden"] >= 10
     assert hidden["editor"] == "textarea" and hidden["code"].startswith("def two_sum")
     assert hidden["focus"] == "textarea answer"
+    # Read once when bound, and again when bound anew after an unbind, with nothing changed.
+    rebound = [t for t in tasks_by_page["hidden.html?rebind"] if t["source"] == "extension"]
+    assert len(rebound) == 2, rebound
 
     assert steps["copied hidden.html?copy"]["clip"] == "Problem 2. Shortest subarray."
     assert "hidden.html?copy" not in tasks_by_page  # copied for you, not made part of the task
