@@ -63,5 +63,5 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["faster_whisper", "silero_vad", "speechbrain.*", "torch", "numpy"]
+module = ["faster_whisper", "silero_vad", "speechbrain.*", "torch", "numpy", "hydra", "omegaconf", "huggingface_hub"]
 ignore_missing_imports = true
