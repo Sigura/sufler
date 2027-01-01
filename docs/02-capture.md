@@ -38,6 +38,8 @@ Russian pieces go to GigaAM-v3 (Sber's open Russian model, pinned by revision an
 
 GigaChat's recognition takes only Russian: on English meeting phrases it had 72% word errors against whisper's 20%.
 
+Without a GPU the service uses GigaAM for Russian too, and whisper `small` for the rest (`scripts/start-speech.sh`). On 8 CPU threads a 6 s Russian piece takes 1.2 s with GigaAM, against 5.1 s with whisper `small`, which also got more words wrong. When a call may be in either language, whisper's language check adds about 3.6 s a piece on the CPU (4.8 s in all, against 8.4 s with whisper `small` before); a call in one language skips it.
+
 ## Screen and selection
 
 | Signal | How | When |
