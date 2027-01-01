@@ -313,6 +313,9 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
     assert shot and shot[0]["text"] == "Problem 2. Shortest subarray."
     assert base64.b64decode(eyes.asked[0][1])[:8] == b"\x89PNG\r\n\x1a\n"
 
+    reloaded = tasks_by_page["ace.html?reload"]
+    assert any(t["code"].startswith("# typed after reload\n") for t in reloaded)
+
     hidden = tasks_by_page["hidden.html"][-1]
     assert "INJECT" not in hidden["text"] + hidden.get("selection", "")
     assert "Given an array of integers" in hidden["text"]

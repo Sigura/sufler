@@ -68,7 +68,7 @@ When the outline keeper marks a coding task and nothing is bound, Sufler takes o
 | Extension rule | Detail |
 |---|---|
 | Where | it never runs on Meet, Teams or Zoom |
-| Which tab | only the tab you bound with the extension's toolbar button (`Alt+Shift+B`), with the browser's one-tab permission; it needs no access to all sites. Loading another page in that tab, leaving its site or closing it unbinds it |
+| Which tab | only the tab you bound with the extension's toolbar button (`Alt+Shift+B`), with the browser's one-tab permission; it needs no access to all sites. Binding also asks for that one site's permission: given, a reload or another page of the same site keeps the tab bound; declined, loading another page unbinds it. Leaving the site or closing the tab always unbinds it |
 | What | the task text and the whole editor content, lines not on screen included, from Monaco, CodeMirror 6, Ace and a plain text area; CodeMirror 5 not yet |
 | Hidden text | text a person cannot see is dropped before anything is sent: hidden, transparent, coloured like its background, tiny, clipped, off the page or covered by another element, and zero-width, direction and tag characters. The `task` event counts what was dropped in `hidden` |
 | Where you work | the focused field, the cursor line, the lines changed since binding and the selected text go with the task, so help can start where you are |

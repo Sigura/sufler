@@ -158,6 +158,25 @@ function pageReader(nonce: string): void {
   });
 }
 
+// The match pattern of a page's site for a host permission; patterns carry no port.
+function site(url: string): string {
+  const u = new URL(url);
+  return `${u.protocol}//${u.hostname}/*`;
+}
+
+async function inject(tabId: number, nonce: string): Promise<void> {
+  const target = { tabId };
+  await chrome.scripting.executeScript({ target, world: "MAIN", func: pageReader, args: [nonce] });
+  await chrome.scripting.executeScript({
+    target,
+    func: (n: string) => {
+      (globalThis as any).suflerNonce = n;
+    },
+    args: [nonce],
+  });
+  await chrome.scripting.executeScript({ target, files: ["dist/content.js"] });
+}
+
 async function bind(tab: chrome.tabs.Tab): Promise<void> {
   const current = await bound();
   if (tab.id === undefined || !tab.url) return;
@@ -173,16 +192,7 @@ async function bind(tab: chrome.tabs.Tab): Promise<void> {
   const nonce = crypto.randomUUID();
   const b: Bound = { tab: tab.id, origin: new URL(tab.url).origin, nonce };
   await chrome.storage.session.set({ bound: b });
-  const target = { tabId: tab.id };
-  await chrome.scripting.executeScript({ target, world: "MAIN", func: pageReader, args: [nonce] });
-  await chrome.scripting.executeScript({
-    target,
-    func: (n: string) => {
-      (globalThis as any).suflerNonce = n;
-    },
-    args: [nonce],
-  });
-  await chrome.scripting.executeScript({ target, files: ["dist/content.js"] });
+  await inject(tab.id, nonce);
   await badge("…", "bound");
   await connect().catch((e: Error) => badge("off", e.message));
 }
@@ -241,7 +251,14 @@ async function screenshot(tab: chrome.tabs.Tab): Promise<void> {
   await send({ type: "screenshot", url: tab.url, title: tab.title ?? "", image });
 }
 
-chrome.action.onClicked.addListener((tab) => void bind(tab));
+chrome.action.onClicked.addListener((tab) => {
+  // Asked before anything is awaited: the prompt needs the click's user gesture. With the site's
+  // permission the tab stays bound when the page reloads; declined, a reload unbinds it.
+  if (tab.url?.startsWith("http") && !blocked(tab.url)) {
+    chrome.permissions.request({ origins: [site(tab.url)] }).catch(() => false);
+  }
+  void bind(tab);
+});
 
 chrome.commands.onCommand.addListener((command, tab) => {
   if (command === "screenshot" && tab) void screenshot(tab);
@@ -255,17 +272,26 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   });
 });
 
-// Loading another page in the bound tab, or closing it, unbinds it: the readers die with the
-// page, and so does the one-tab permission the click gave. A page that only changes its address
-// keeps its readers, unless it leaves the site.
+// Leaving the site in the bound tab, or closing it, unbinds it. A page that only changes its
+// address keeps its readers. A page of the same site that loads (a reload, or a link within it)
+// loses them, and gets them again once loaded if you gave the site's permission at binding;
+// without it the one-tab permission the click gave is gone, and the tab is unbound.
 chrome.tabs.onUpdated.addListener((tabId, change) => {
   void bound().then(async (b) => {
     if (!b || tabId !== b.tab) return;
     const left = change.url !== undefined && (blocked(change.url) || new URL(change.url).origin !== b.origin);
-    if (change.status === "loading" || left) {
-      await chrome.storage.session.remove("bound");
-      await badge("", "bind this tab");
+    if (!left && change.status === undefined) return;
+    if (!left && (await chrome.permissions.contains({ origins: [site(b.origin)] }))) {
+      if (change.status !== "complete") return;
+      // An error page or a permission taken back meanwhile refuses the readers: then unbind.
+      const injected = await inject(tabId, b.nonce).then(
+        () => true,
+        () => false,
+      );
+      if (injected) return;
     }
+    await chrome.storage.session.remove("bound");
+    await badge("", "bind this tab");
   });
 });
 

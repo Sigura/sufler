@@ -124,6 +124,20 @@ for (const name of ["monaco", "codemirror", "ace"]) {
 }
 
 {
+  // A reload keeps the binding when the site's permission was given, as the test copy has it.
+  const url = `${base}/ace.html?reload`;
+  const page = await open(url);
+  await bind(url);
+  await sleep(1500);
+  await page.reload();
+  await page.waitForFunction(() => window.ready === true);
+  await page.evaluate(() => window.editor.session.insert({ row: 0, column: 0 }, "# typed after reload\n"));
+  await sleep(2500);
+  say("reloaded", { url });
+  await page.close();
+}
+
+{
   const url = `${base}/hidden.html`;
   const page = await open(url);
   await bind(url);
