@@ -38,7 +38,7 @@ from .config import (
 from .events import Event, EventLog, clock, read_log, spawn
 from .kb import index as kb_index
 from .kb import write_whole
-from .meeting import Meeting
+from .meeting import Meeting, near_words
 from .provider import Chat, Embed, Gate, See
 from .sound import Kept, Sound, kept_bytes, parec, started
 from .wire import ProviderError, chat_once, embed_batch, read_image
@@ -859,7 +859,7 @@ def _outline_view(meeting: Meeting) -> dict[str, Any]:
 
 
 def _words_view(meeting: Meeting) -> dict[str, Any]:
-    return {"type": "words_view", "near": meeting.words()}
+    return {"type": "words_view", "near": near_words(meeting.tiles, meeting.matched)}
 
 
 def _lag_ms(msg: dict[str, Any], at: datetime, arrived: datetime) -> int | None:

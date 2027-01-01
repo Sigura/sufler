@@ -1817,9 +1817,13 @@ async def test_win_15_words_sit_beside_the_tile_closest_to_them(meeting: Meeting
     add_tile(meeting, "alone", ["holiday"])
     # A sticker takes 2 words, the closest next to it on either side; a word with no close
     # tile, and words over the count, are not placed.
-    assert meeting.words() == {"host": {"above": ["w0"], "below": ["w1"]}}
+    assert meeting_module.near_words(meeting.tiles, meeting.matched) == {
+        "host": {"above": ["w0"], "below": ["w1"]}
+    }
     meeting._resize(None, "host", 2, "signal")
-    assert meeting.words() == {"host": {"above": ["w2", "w0"], "below": ["w1", "w3"]}}
+    assert meeting_module.near_words(meeting.tiles, meeting.matched) == {
+        "host": {"above": ["w2", "w0"], "below": ["w1", "w3"]}
+    }
 
 
 async def test_win_15_a_word_that_faded_sits_by_the_tile_it_was_said_with(
@@ -1831,7 +1835,9 @@ async def test_win_15_a_word_that_faded_sits_by_the_tile_it_was_said_with(
     await say(meeting, 100, "What about the budget?")
     await say(meeting, 125, "Something else.")
     assert sizes(meeting) == {"budget": "large", "rollback": "word"}
-    assert meeting.words() == {"budget": {"above": ["rollback"], "below": []}}
+    assert meeting_module.near_words(meeting.tiles, meeting.matched) == {
+        "budget": {"above": ["rollback"], "below": []}
+    }
 
 
 async def test_win_15_a_click_on_a_word_gathers_its_subject(meeting: Meeting) -> None:
