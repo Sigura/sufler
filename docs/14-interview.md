@@ -14,7 +14,6 @@ How one interview goes, from your side and from Sufler's. The same flow without 
 | Questions during the task | read the tile column beside the code, or press `Questions` | keeps sizing the tiles from the talk; a click on a tile opens it with its related tiles in the details column, as a column view |
 | The task changes | nothing | finds the change in the bound source with nobody saying it aloud; a new version in the same tab, or a new tab that stays behind the one you read |
 | Your notes are not enough | click the tile | has a search result ready for it |
-| "Use no outside help" is said, or written in text the extension read or in a screenshot Sufler took | nothing | pauses: cards and tabs are hidden; the transcript goes on; a rule elsewhere on the page is not seen |
 | The call changes kind | change the language or the type in the top bar | loads the other pack; keeps the outline and the cards |
 | End | confirm the summary | writes the Markdown files; shows the summary and the prep list |
 

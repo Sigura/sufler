@@ -99,6 +99,3 @@ A private meeting still needs its event log to recover from a crash. The log is 
 
 The company rule on patient data applies to this tool as to any AI tool, in every profile, and the local model is an AI tool too. If a meeting turns to a patient, press `Pause`, then `Forget 2 minutes`. `Forget 2 minutes` clears the screen and the knowledge base. It cannot take back what a provider already received, so pause as soon as you hear it coming.
 
-## When someone asks for no outside help
-
-If the interviewer says to look only at the camera or to use no help, the phrase is marked `no_help` and Sufler pauses: cards and coding tabs are hidden and no new ones appear. The same holds for a written rule when it is in text the extension read or in a screenshot Sufler took. A rule elsewhere on the page is not seen. The transcript goes on for your summary afterwards. Sufler does not switch to another hidden channel.
