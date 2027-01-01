@@ -198,9 +198,22 @@ export function streamCoding(m: Message): void {
 
 let streamFrame = 0;
 
+// The page lays the tiles out again when the view changes: the coding view opens a gathered
+// tile in the details columns instead of a frame among the tiles.
+let viewChanged = (): void => {};
+
+export function onViewChange(f: () => void): void {
+  viewChanged = f;
+}
+
+export function inCodingView(): boolean {
+  return codingView && inMeeting;
+}
+
 function toggleCodeView(): void {
   codingView = !codingView;
   showCode();
+  viewChanged();
 }
 
 function nextTask(): void {
@@ -254,6 +267,7 @@ export function resetCoding(): void {
   codingView = false;
   unseen.clear();
   showCode();
+  viewChanged();
 }
 
 // C, N and W, as plain letters.

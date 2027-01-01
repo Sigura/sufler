@@ -4,7 +4,7 @@
 
 import { closeDebug, pointedAt, resetDebug, showDebug, toggleDebug } from "./debug.js";
 import { resetDone, showDone, showRated, showVoice } from "./done.js";
-import { codingKey, resetCoding, showCodeButtons, showCoding, streamCoding } from "./coding.js";
+import { codingKey, inCodingView, onViewChange, resetCoding, showCodeButtons, showCoding, streamCoding } from "./coding.js";
 import { el, inMeeting, node, patch, send, setInMeeting, setSocket, underHeader } from "./common.js";
 import type { Message } from "./common.js";
 
@@ -247,7 +247,7 @@ function sized(id: string, size: string): HTMLElement | undefined {
 }
 
 function showCount(): void {
-  const count = tiles.querySelector<HTMLElement>(".box .count");
+  const count = frameLabel.querySelector<HTMLElement>(".count");
   if (count) count.textContent = waiting.length ? `${waiting.length} new` : "";
 }
 
@@ -262,15 +262,74 @@ function layout(force = false): void {
   held.hidden = true;
   if (!gathered || orderTimer) {
     place(tiles, order.flatMap(withWords));
+    showColumns();
     return;
   }
   const g = gathered;
   const inFrame = [g.tile, ...g.related].flatMap((id) => sized(id, id === g.tile ? "large" : "card") ?? []);
   place(frame, [frameLabel, ...inFrame]);
   const rest = order.filter((id) => id !== g.tile && !g.related.includes(id) && !waiting.includes(id));
-  const restSize = (id: string) => (pinned.has(id) ? talkSize.get(id) ?? "sticker" : "sticker");
-  place(tiles, [frame, ...rest.flatMap((id) => sized(id, restSize(id)) ?? [])]);
+  if (inCodingView()) {
+    // The tile column keeps the talk's sizes; the gathered tile opens in the details columns.
+    place(tiles, rest.flatMap(withWords));
+    showColumns();
+  } else {
+    const restSize = (id: string) => (pinned.has(id) ? talkSize.get(id) ?? "sticker" : "sticker");
+    place(tiles, [frame, ...rest.flatMap((id) => sized(id, restSize(id)) ?? [])]);
+  }
   showCount();
+}
+
+// win-19: in the coding view a gathered tile opens in the details columns, the way columns open
+// in a file manager. A click on a related tile there opens the next column; a second click or
+// Esc closes the last one. The last column holds the tiles themselves, the earlier ones copies.
+// When the columns would take the code's half of the window, the leftmost close.
+const columns = el<HTMLElement>("columns");
+let columnChain: { tile: string; related: string[] }[] = [];
+const COLUMN_PX = 360;
+
+function showColumns(): void {
+  const open = inCodingView() && gathered !== null && !orderTimer;
+  document.querySelector("main")?.classList.toggle("columns", open);
+  if (!open) {
+    columns.replaceChildren();
+    return;
+  }
+  const room = Math.max(1, Math.floor((window.innerWidth / 2 - 340) / COLUMN_PX));
+  const past = room > 1 ? columnChain.slice(0, -1).slice(-(room - 1)) : [];
+  const copies = past.map((c) => {
+    const column = node("div", "box past");
+    for (const id of [c.tile, ...c.related]) {
+      const copy = tileNodes.get(id)?.cloneNode(true) as HTMLElement | undefined;
+      if (!copy) continue;
+      copy.classList.remove(...Object.values(SIZES), "fresh");
+      copy.classList.add(id === c.tile ? "r3" : "r1");
+      copy.tabIndex = -1;
+      copy.querySelector(".acts")?.remove();
+      column.append(copy);
+    }
+    return column;
+  });
+  columns.replaceChildren(...copies, frame);
+}
+
+function chainFocus(m: Message): void {
+  if (!inCodingView() || typeof m.tile !== "string") {
+    columnChain = [];
+    return;
+  }
+  const tile = m.tile;
+  const related = (m.related as string[]) ?? [];
+  const at = columnChain.findIndex((c) => c.tile === tile);
+  if (at >= 0) columnChain = columnChain.slice(0, at);
+  else if (!columnChain.at(-1)?.related.includes(tile)) columnChain = [];
+  columnChain.push({ tile, related });
+}
+
+// A second click on the open tile, or Esc, goes back one column; with one left it lets go.
+function backOneColumn(): void {
+  const back = inCodingView() && columnChain.length > 1 ? columnChain[columnChain.length - 2].tile : null;
+  send({ type: "focus", tile: back });
 }
 
 // Moving the same tiles back into place would still drop a selection or focus inside them.
@@ -321,6 +380,8 @@ function withWords(id: string): HTMLElement[] {
 
 function liveTile(t: Tile): HTMLElement {
   const box = tileNode(t);
+  // Tab reaches the board once; the arrows move between its tiles.
+  box.tabIndex = tileNodes.size ? -1 : 0;
   const acts = node("div", "acts");
   const pin = node("button", "", "Pin");
   pin.dataset.act = "pin";
@@ -350,7 +411,13 @@ function showTile(m: Message): void {
     } else order.push(id);
   } else if (m.op === "remove") {
     if (dismissing === id) undoAt = { id, index: order.indexOf(id) };
+    const gone = tileNodes.get(id);
     tileNodes.delete(id);
+    if (gone?.tabIndex === 0) {
+      const next = tileNodes.get(order[order.indexOf(id) + 1] ?? order[order.indexOf(id) - 1] ?? "");
+      if (next) next.tabIndex = 0;
+      if (gone.contains(document.activeElement)) next?.focus();
+    }
     nearNodes.delete(id);
     order = order.filter((o) => o !== id);
     waiting = waiting.filter((o) => o !== id);
@@ -482,6 +549,7 @@ function showPin(m: Message): void {
 
 function showFocus(m: Message): void {
   gathered = typeof m.tile === "string" ? { tile: m.tile, related: m.related as string[] } : null;
+  chainFocus(m);
   if (!gathered) waiting = [];
   stopOrderTimer();
   if (gathered && gathered.related.length > 1) orderTimer = window.setTimeout(orderCame, ORDER_WAIT_MS);
@@ -494,7 +562,11 @@ function showFocus(m: Message): void {
 // The frame shows once, in the order that came in time: nothing moves under your eyes later.
 function orderCame(m?: Message): void {
   if (m && (!orderTimer || gathered?.tile !== m.tile)) return;
-  if (m && gathered && Array.isArray(m.related)) gathered.related = m.related as string[];
+  if (m && gathered && Array.isArray(m.related)) {
+    gathered.related = m.related as string[];
+    const last = columnChain.at(-1);
+    if (last?.tile === gathered.tile) last.related = gathered.related;
+  }
   stopOrderTimer();
   layout(true);
 }
@@ -507,6 +579,35 @@ function setCanUndo(can: boolean): void {
 function showUndo(): void {
   el("undo_dismiss").hidden = !inMeeting;
   el("undo_dismiss").classList.toggle("away", !canUndo);
+}
+
+// The arrows move the focus to the nearest tile on that side, as the tiles are placed now.
+function moveFocus(from: HTMLElement, key: string): void {
+  const all = [...tiles.querySelectorAll<HTMLElement>(".tile")];
+  const a = from.getBoundingClientRect();
+  const [ax, ay] = [a.left + a.width / 2, a.top + a.height / 2];
+  let best: HTMLElement | null = null;
+  let bestScore = Infinity;
+  for (const tile of all) {
+    if (tile === from) continue;
+    const b = tile.getBoundingClientRect();
+    const [dx, dy] = [b.left + b.width / 2 - ax, b.top + b.height / 2 - ay];
+    const ahead = { ArrowRight: dx, ArrowLeft: -dx, ArrowDown: dy, ArrowUp: -dy }[key] ?? 0;
+    if (ahead <= 1) continue;
+    const across = key === "ArrowLeft" || key === "ArrowRight" ? Math.abs(dy) : Math.abs(dx);
+    const score = ahead + 2 * across;
+    if (score < bestScore) [best, bestScore] = [tile, score];
+  }
+  if (!best) return;
+  from.tabIndex = -1;
+  best.tabIndex = 0;
+  best.focus();
+  best.scrollIntoView({ block: "nearest" });
+}
+
+function focusedTile(): string | null {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active.matches("#tiles .tile") ? active.dataset.tile ?? null : null;
 }
 
 function tileAt(event: Event): string | null {
@@ -639,6 +740,7 @@ function receive(m: Message): void {
       order = [];
       talkSize.clear();
       gathered = null;
+      columnChain = [];
       stopOrderTimer();
       canUndo = false;
       undoAt = null;
@@ -847,7 +949,7 @@ tiles.addEventListener("pointerleave", () => {
   hovered = null;
   release();
 });
-tiles.addEventListener("click", (event) => {
+function tileClick(event: MouseEvent): void {
   const id = clickedTile(event);
   if (!id) return;
   const act = (event.target as HTMLElement).closest<HTMLElement>("button[data-act]")?.dataset.act;
@@ -858,9 +960,13 @@ tiles.addEventListener("click", (event) => {
   window.clearTimeout(clickTimer);
   // A double click divides; the first click of it must not gather.
   clickTimer = window.setTimeout(() => {
-    send({ type: "focus", tile: gathered?.tile === id ? null : id });
+    if (gathered?.tile === id) backOneColumn();
+    else send({ type: "focus", tile: id });
   }, DOUBLE_CLICK_MS);
-});
+}
+
+tiles.addEventListener("click", tileClick);
+columns.addEventListener("click", tileClick);
 tiles.addEventListener("dblclick", (event) => {
   window.clearTimeout(clickTimer);
   const id = clickedTile(event);
@@ -873,7 +979,7 @@ document.addEventListener("keydown", (event) => {
   const own = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLButtonElement;
   if (event.key === "Enter" && offer !== null && !own) start();
   if (event.key === "Escape") {
-    if (gathered) send({ type: "focus", tile: null });
+    if (gathered) backOneColumn();
     el("help").hidden = true;
   }
   if (event.key === "`" && inMeeting && !typing) toggleDebug();
@@ -884,9 +990,26 @@ document.addEventListener("keydown", (event) => {
   // Plain letters only: Ctrl+W would close the browser tab.
   const plain = !typing && !event.ctrlKey && !event.metaKey && !event.altKey;
   if (plain) codingKey(event.key.toLowerCase());
-  if (hovered && inMeeting && plain && tileNodes.has(hovered)) {
-    if (event.key === "p" || event.key === "P") send({ type: "pin", tile: hovered });
-    if (event.key === "Delete") send({ type: "dismiss", tile: hovered });
+  // P and Delete act on the tile under the pointer, or else on the one with the focus.
+  const target = hovered ?? focusedTile();
+  if (target && inMeeting && plain && tileNodes.has(target)) {
+    if (event.key === "p" || event.key === "P") send({ type: "pin", tile: target });
+    if (event.key === "Delete") send({ type: "dismiss", tile: target });
   }
+  const focused = focusedTile();
+  if (focused && inMeeting && plain) {
+    if (event.key.startsWith("Arrow")) {
+      event.preventDefault();
+      moveFocus(tileNodes.get(focused) as HTMLElement, event.key);
+    }
+    if (event.key === "Enter") {
+      if (gathered?.tile === focused) backOneColumn();
+      else send({ type: "focus", tile: focused });
+    }
+  }
+});
+onViewChange(() => {
+  if (gathered) send({ type: "focus", tile: null }); // a gather belongs to the view it began in
+  layout(true);
 });
 connect();
