@@ -56,11 +56,19 @@ class FakeSpeech:
         self.bytes = {0: 0, 1: 0}
         self.texts: list[dict[str, Any]] = []
         self.ws: Any = None
+        self.live: list[Any] = []  # open connections: kept sound comes on one of its own
         self.connected = asyncio.Event()
         self.last_words: list[str] = []
 
     async def handle(self, ws: Any) -> None:
         self.ws = ws
+        self.live.append(ws)
+        try:
+            await self._serve(ws)
+        finally:
+            self.live.remove(ws)
+
+    async def _serve(self, ws: Any) -> None:
         self.texts.append(json.loads(await ws.recv()))
         self.connected.set()
         async for raw in ws:
@@ -85,7 +93,8 @@ class FakeSpeech:
     ) -> None:
         phrase = {"type": "phrase", "stream": stream, "voice": voice, "suggest": None}
         phrase |= {"text": text, "lang": "en", "start": start}
-        await (ws or self.ws).send(json.dumps(phrase | ({} if end is None else {"end": end})))
+        to = ws or (self.live[-1] if self.live else self.ws)
+        await to.send(json.dumps(phrase | ({} if end is None else {"end": end})))
 
 
 def recorder(device: str) -> list[str]:
@@ -658,7 +667,7 @@ def test_speech_runs_on_the_best_option_the_laptop_has() -> None:
     both = SpeechConfig("ws://127.0.0.1:8790", server="ws://10.0.0.7:8790")
     laptop = ("ws://127.0.0.1:8790",)
     cases = {
-        Machine(gpu=True, mains=False): [("server GPU", both.server), ("laptop GPU", *laptop)],
+        Machine(gpu=True, mains=False): [("laptop GPU", *laptop), ("server GPU", both.server)],
         Machine(gpu=False, mains=True): [("server GPU", both.server), ("laptop CPU", *laptop)],
         Machine(gpu=False, mains=False): [("server GPU", both.server)],
     }
@@ -672,14 +681,25 @@ async def started_speech(port: int) -> tuple[FakeSpeech, Server]:
     return fake, await serve(fake.handle, "127.0.0.1", port)
 
 
-async def test_a_call_moves_to_the_server_when_it_comes_and_keeps_both_voices_apart(
+async def test_a_call_moves_from_the_laptop_cpu_to_the_server_and_keeps_both_voices_apart(
     tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = replace(config, settings=Settings(speech_check_s=0.1))
     port = free_port()
-    async with Rig(tmp_path, config, script, server=f"ws://127.0.0.1:{port}") as rig:
-        await rig.start(title="Sync")
-        assert rig.last_state()["speech"] == "laptop GPU"
+    async with Rig(
+        tmp_path,
+        config,
+        script,
+        server=f"ws://127.0.0.1:{port}",
+        machine=Machine(gpu=False, mains=True),
+    ) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        await rig.send(rig.page, type="confirm_cpu")
+        # The second kept before the confirm goes first, on a connection of its own.
+        for _ in range(40):
+            if not await kept_spans(rig):
+                break
+        assert rig.last_state()["speech"] == "laptop CPU"
         assert not rig.last_state()["sound_trouble"]  # the server not answering is no trouble
         await rig.say("The laptop hears Anna.", voice="v1")
         server, listening = await started_speech(port)
@@ -690,7 +710,8 @@ async def test_a_call_moves_to_the_server_when_it_comes_and_keeps_both_voices_ap
             assert {"type": "end"} in rig.speech.texts  # the laptop sent its last phrases
             await server.say("others", "v1", "The server hears Boris.", 1)
             await asyncio.sleep(0.05)
-            await rig.send(rig.page, type="label_voice", voice="v1/2", name="Boris")
+            # The third connection: the laptop's kept second and its call came first.
+            await rig.send(rig.page, type="label_voice", voice="v1/3", name="Boris")
             await rig.send(rig.page, type="action", name="stop")
             done = await rig.wait("done")
         finally:
@@ -700,6 +721,23 @@ async def test_a_call_moves_to_the_server_when_it_comes_and_keeps_both_voices_ap
     assert "**Person 1**: The laptop hears Anna." in transcript
     assert "**Boris**: The server hears Boris." in transcript
     assert {"type": "label", "voice": "v1", "name": "Boris"} in server.texts
+
+
+async def test_a_laptop_with_a_gpu_keeps_speech_at_home_while_the_server_answers(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    config = replace(config, settings=Settings(speech_check_s=0.1))
+    port = free_port()
+    server, listening = await started_speech(port)
+    try:
+        async with Rig(tmp_path, config, script, server=f"ws://127.0.0.1:{port}") as rig:
+            await rig.start(title="Sync")
+            await asyncio.sleep(0.3)
+            assert rig.last_state()["speech"] == "laptop GPU"
+            assert not server.connected.is_set()
+    finally:
+        listening.close()
+        await listening.wait_closed()
 
 
 async def test_on_battery_with_no_gpu_the_laptop_does_no_speech_work(
