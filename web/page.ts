@@ -3,14 +3,13 @@
 // (win-17): the transcript appears only in the view after the meeting.
 
 import { closeDebug, pointedAt, resetDebug, showDebug, toggleDebug } from "./debug.js";
+import { resetDone, showDone, showVoice } from "./done.js";
 import { codingKey, resetCoding, showCodeButtons, showCoding, streamCoding } from "./coding.js";
 import { el, inMeeting, node, patch, place, send, setInMeeting, setSocket, underHeader } from "./common.js";
 import type { Message } from "./common.js";
 
 interface Section { id: number; title: string; level: number; open: boolean; grey: boolean; t: string; phrases: number; lines: string[] }
 interface Tile { id: string; group: string; size: string; title: string; line: string; points: string[]; source: string }
-interface Said { id: number; t: string; speaker: string; name: string; voice: string | null; text: string }
-interface Talk { title: string; level: number; phrases: Said[] }
 interface Details { explain: string; example: string; sources: { path: string; title: string }[]; diagram?: string }
 
 const ALERT_MS = 8000;
@@ -24,7 +23,6 @@ const strip = el<HTMLDivElement>("strip");
 const subtitles = el<HTMLDivElement>("subtitles");
 const expanded = new Set<number>();
 let outlineSections: Section[] = [];
-const talk = el<HTMLDivElement>("talk");
 const alertBar = el<HTMLDivElement>("alert");
 let offer: string | null = null;
 let alertTimer = 0;
@@ -480,100 +478,6 @@ function showBrief(m: Message): void {
   }
 }
 
-// The name turns into a field in place: Enter or leaving it names the voice, Esc keeps the name.
-function nameVoice(name: HTMLElement, voice: string): void {
-  if (name.querySelector("input")) return;
-  const before = name.textContent ?? "";
-  const field = document.createElement("input");
-  field.value = before.replace(/\?$/, "");
-  field.setAttribute("aria-label", "Name for this voice");
-  name.replaceChildren(field);
-  field.focus();
-  field.select();
-  let done = false;
-  const finish = (keep: boolean) => {
-    if (done) return;
-    done = true;
-    const label = field.value.trim();
-    name.textContent = before;
-    if (keep && label && label !== before) send({ type: "label_voice", voice, name: label });
-  };
-  field.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") finish(true);
-    if (event.key === "Escape") finish(false);
-    event.stopPropagation();
-  });
-  field.addEventListener("blur", () => finish(true));
-}
-
-// The summary is Markdown written by a model: headings, lists and bold are drawn, a link shows
-// its words. Everything goes in through textContent.
-function inline(text: string): Node[] {
-  const out: Node[] = [];
-  for (const part of text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").split(/(\*\*[^*]+\*\*)/)) {
-    if (!part) continue;
-    out.push(part.startsWith("**") && part.endsWith("**") ? node("strong", "", part.slice(2, -2)) : document.createTextNode(part));
-  }
-  return out;
-}
-
-function summaryNodes(markdown: string): HTMLElement[] {
-  const out: HTMLElement[] = [];
-  let list: HTMLElement | null = null;
-  for (const raw of markdown.split("\n")) {
-    const line = raw.trim();
-    const heading = line.match(/^#{1,6}\s+(.*)$/);
-    const item = line.match(/^[-*]\s+(.*)$/);
-    if (item) {
-      if (!list) out.push((list = node("ul", "")));
-      const li = node("li", "");
-      li.append(...inline(item[1]));
-      list.append(li);
-      continue;
-    }
-    list = null;
-    if (heading) out.push(node("h3", "", heading[1]));
-    else if (line) {
-      const p = node("p", "");
-      p.append(...inline(line));
-      out.push(p);
-    }
-  }
-  return out;
-}
-
-function showTalk(sections: Talk[]): void {
-  talk.replaceChildren(
-    ...sections.map((s) => {
-      const part = node("div", "part");
-      const head = node("div", "divider", s.title);
-      head.style.paddingLeft = `${(s.level - 1) * 16 + 8}px`;
-      part.append(head);
-      for (const p of s.phrases) {
-        const row = node("div", p.speaker === "me" ? "phrase me" : "phrase");
-        const name = node("span", "name", p.name);
-        if (p.voice) {
-          // Voices are labelled here, after the meeting: the label goes to all its phrases.
-          const voice = p.voice;
-          row.dataset.voice = voice;
-          name.classList.add("voice");
-          name.title = "Click to name this voice";
-          name.addEventListener("click", () => nameVoice(name, voice));
-        }
-        row.append(node("span", "time", p.t), name, node("span", "text", p.text));
-        part.append(row);
-      }
-      return part;
-    }),
-  );
-}
-
-function showVoice(m: Message): void {
-  for (const name of talk.querySelectorAll<HTMLElement>(`[data-voice="${CSS.escape(String(m.voice))}"] .name`)) {
-    name.textContent = String(m.name);
-  }
-}
-
 // Your name said in the talk flashes red; a notice of the hub shows in amber and stays still.
 function showAlert(label: string, text: string, info = false): void {
   alertBar.replaceChildren(node("span", "label", label), document.createTextNode(text));
@@ -651,27 +555,6 @@ function showTranslation(m: Message): void {
   while (subtitles.childElementCount > 2) subtitles.firstElementChild?.remove();
 }
 
-function showDone(m: Message): void {
-  el("done").classList.add("show");
-  offer = null;
-  showOffer();
-  el("done-head").textContent = m.waiting
-    ? "Meeting ended. Its files are written once the kept sound has its text."
-    : m.folder
-      ? "Meeting ended."
-      : "Private meeting ended. Nothing was stored.";
-  el("done-folder").textContent = m.folder ? `Files: ${String(m.folder)}` : "";
-  el("done-where").hidden = !m.folder;
-  el("copy_folder").textContent = "Copy path";
-  el("done-text").replaceChildren(...summaryNodes(String(m.summary ?? "")));
-  // A private call has no folder, so no report.
-  el("report-row").hidden = !m.folder;
-  el("report-path").textContent = "";
-  showTalk((m.sections as Talk[] | undefined) ?? []);
-  el("talk-title").hidden = !talk.childElementCount;
-  clearLive();
-}
-
 function receive(m: Message): void {
   switch (m.type) {
     case "state": showState(m); break;
@@ -693,8 +576,7 @@ function receive(m: Message): void {
       sectionCount = 0;
       resetCoding();
       resetDebug();
-      talk.replaceChildren();
-      el("done").classList.remove("show");
+      resetDone();
       // A hub that came back cleared the brief of an open form: ask for it again.
       askBrief();
       break;
@@ -731,7 +613,12 @@ function receive(m: Message): void {
     case "outline_view": showOutline(m.sections as Section[]); break;
     case "coding": showCoding(m); break;
     case "coding_text": streamCoding(m); break;
-    case "done": showDone(m); break;
+    case "done":
+      showDone(m);
+      offer = null;
+      showOffer();
+      clearLive();
+      break;
     case "debug": showDebug(m); break;
     case "report": el("report-path").textContent = `Wrote ${String(m.path)}`; break;
   }
@@ -823,8 +710,6 @@ el("undo_dismiss").addEventListener("click", undoDismiss);
 el("start").addEventListener("click", start);
 el("debug_open").addEventListener("pointerdown", (event) => event.preventDefault()); // keeps the focus where it was
 el("debug_open").addEventListener("click", toggleDebug);
-el("report").addEventListener("click", () => send({ type: "report", full: false }));
-el("report_full").addEventListener("click", () => send({ type: "report", full: true }));
 // A title you used before brings its last preset once you stop typing (win-11); an untitled
 // call is named from its talk after it ends.
 el("title").addEventListener("input", () => {
@@ -843,13 +728,6 @@ el("new_call").addEventListener("click", () => {
   setAgenda("");
   openForm();
   el("title").focus();
-});
-el("copy_folder").addEventListener("click", () => {
-  const path = (el("done-folder").textContent ?? "").replace(/^Files: /, "");
-  navigator.clipboard.writeText(path).then(
-    () => { el("copy_folder").textContent = "Copied"; },
-    () => { el("copy_folder").textContent = "Could not copy"; },
-  );
 });
 for (const id of ["profile", "kind", "pack"]) el(id).addEventListener("change", askBrief);
 el("callpack").addEventListener("change", () => send({ type: "pack", pack: el<HTMLSelectElement>("callpack").value }));
