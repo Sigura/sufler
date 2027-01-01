@@ -55,7 +55,6 @@
   #alert.info { background: #2b2618; color: var(--amber); border-bottom: 1px solid var(--line); }
   #alert .label { font-weight: 400; opacity: 0.85; margin-right: 8px; }
   @keyframes flash { 50% { background: #7a1f1f; } }
-  @media (prefers-reduced-motion: reduce) { #alert.show:not(.info) { animation: none; } button, .tile { transition: none; } .phrase.found { animation: none; outline: 1px solid var(--accent); } }
   header.late { background: rgb(255 93 93 / 18%); border-bottom-color: var(--red); }
   #warn { padding: 7px 16px; color: var(--amber); background: rgb(255 200 87 / 8%);
           border-bottom: 1px solid var(--line); font-size: 0.85em; }
@@ -85,10 +84,9 @@
   #done-title #new_call { margin-left: auto; font-weight: 400; }
   .phrase .name input { width: 100%; padding: 0 4px; font-weight: 600; }
   /* small headings */
-  #talk-title, #outline::before, .tile .kind, .box > .label, #debug h3, #code-body .source {
+  #talk-title, #ratings-title, #outline::before, .tile .kind, .box > .label, #debug h3, #code-body .source {
     font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
   #talk-title, #ratings-title { margin: 18px 0 4px; color: var(--faint); font-size: 0.75em; }
-  #ratings-title { font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
   #ratings-left { color: var(--amber); }
   .rated { display: flex; align-items: center; gap: 8px; padding: 3px 8px; }
   .rated .kind { color: var(--faint); font-size: 0.75em; width: 3em; }
@@ -125,10 +123,10 @@
   #outline .lines { color: var(--dim); font-size: 0.8em; line-height: 1.4; margin-top: 2px; }
   #tiles { flex: 1; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start;
            justify-content: center; gap: 8px 14px; padding: 14px 26px; overflow-y: auto; }
-  .tile { border-radius: var(--radius); border: 1px solid transparent; --g: var(--dim); cursor: pointer; position: relative; }
+  .tile { border-radius: var(--radius); border: 1px solid transparent; --g: var(--dim); cursor: pointer; position: relative;
+          outline: 2px solid transparent; outline-offset: 2px; transition: outline-color 1.5s; }
   .tile .kind { font-size: 0.72rem; color: var(--g); }
   .tile:focus-visible { outline-color: var(--accent); }
-  .tile { outline: 2px solid transparent; outline-offset: 2px; transition: outline-color 1.5s; }
   .tile.fresh { outline-color: var(--amber); transition: none; }
   .tile .title { font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
   .tile .line { color: var(--dim); }
@@ -182,6 +180,8 @@
   .phrase { display: grid; grid-template-columns: 4.6em 7.5em 1fr; column-gap: 12px; align-items: baseline;
             padding: 5px 8px; border-radius: 6px; }
   .phrase:hover { background: var(--panel); }
+  /* a long call has thousands of rows: only those near the screen are laid out */
+  .phrase { content-visibility: auto; contain-intrinsic-size: auto 2em; }
   .phrase.found { animation: found 2s; }
   @keyframes found { from { background: rgb(108 182 255 / 25%); } }
   #done-text button.jump { padding: 0 6px; font-size: 0.85em; color: var(--accent); background: transparent; }
@@ -204,6 +204,7 @@
   body.compact header { min-height: 0; padding: 4px 16px; }
   #compact-tile .title { font-weight: 600; font-size: 1.15em; }
   #compact-tile .line { color: var(--dim); }
+  #compact-tile .say { font-weight: 600; }
   #compact-tile .point::before { content: "· "; color: var(--faint); }
   #compact-tile .none { color: var(--faint); }
   #compact_open.on { color: var(--accent); border-color: var(--accent); }
@@ -275,6 +276,8 @@
     .phrase .name { grid-row: 1; grid-column: 2; }
     .phrase .text { grid-column: 1 / -1; }
   }
+  /* last, so it wins over the transitions and animations above */
+  @media (prefers-reduced-motion: reduce) { #alert.show:not(.info) { animation: none; } button, .tile { transition: none; } .phrase.found { animation: none; outline: 1px solid var(--accent); } }
 </style>
 </head>
 <body>

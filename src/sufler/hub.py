@@ -51,6 +51,7 @@ STATIC = {
     "/coding.js": ("coding.js", "text/javascript"),
     "/debug.js": ("debug.js", "text/javascript"),
     "/done.js": ("done.js", "text/javascript"),
+    "/details.js": ("details.js", "text/javascript"),
     # Copied from the mermaid package by `npm run build`: the page never loads it from the web.
     "/mermaid.js": ("mermaid.js", "text/javascript"),
 }
@@ -505,11 +506,7 @@ class Hub:
     async def _label_after(self, voice: str, label: str) -> None:
         """A label given in the view after the meeting: into the log, the files that still hold
         what Sufler wrote, and the speech service for later meetings."""
-        last = self.last
-        assert last
-        last.log = EventLog(last.log.path)
-        last.emit("voice", voice=voice, name=label)
-        last.log.close()
+        last = self._amend("voice", voice=voice, name=label)
         folder = last.log.path.parent
         for name, text in writer.relabelled(last, self.written).items():
             path = folder / name
@@ -523,14 +520,23 @@ class Hub:
         self._done_view()
         self._broadcast({"type": "voice", "voice": voice, "name": label})
 
-    async def _rate_after(self, item: str, mark: str) -> None:
-        """A tile or coding tab you marked in the view after the meeting goes into the log."""
+    def _amend(self, type_: str, **fields: Any) -> Meeting:
+        """An event for the call that ended, into its closed log."""
         last = self.last
         assert last
         last.log = EventLog(last.log.path)
-        last.emit("rate", id=item, mark=mark)
+        last.emit(type_, **fields)
         last.log.close()
-        self._done_view()
+        return last
+
+    async def _rate_after(self, item: str, mark: str) -> None:
+        """A tile or coding tab you marked in the view after the meeting goes into the log."""
+        self._amend("rate", id=item, mark=mark)
+        # Only this item changes: the view of a long call is not built again for each mark.
+        assert self.done
+        for rated in self.done.get("ratings", []):
+            if rated["id"] == item:
+                rated["mark"] = mark
         self._broadcast({"type": "rated", "id": item, "mark": mark})
 
     def _tiles(self, title: str, profile: str, pack: str) -> list[dict[str, Any]]:

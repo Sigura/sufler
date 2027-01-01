@@ -4,13 +4,13 @@
 
 import { closeDebug, pointedAt, resetDebug, showDebug, toggleDebug } from "./debug.js";
 import { resetDone, showDone, showRated, showVoice } from "./done.js";
+import { showCardLine, showDetails, streamDetails, writingPart } from "./details.js";
 import { codingKey, inCodingView, onViewChange, resetCoding, showCodeButtons, showCoding, streamCoding } from "./coding.js";
 import { el, inMeeting, node, patch, send, setInMeeting, setSocket, underHeader } from "./common.js";
 import type { Message } from "./common.js";
 
 interface Section { id: number; title: string; level: number; open: boolean; grey: boolean; t: string; phrases: number; lines: string[] }
 interface Tile { id: string; group: string; size: string; title: string; line: string; points: string[]; source: string }
-interface Details { explain: string; example: string; sources: { path: string; title: string }[]; diagram?: string }
 
 const ALERT_MS = 8000;
 const ACTIONS = ["pause", "new_section", "undo_section", "private", "stop"];
@@ -262,12 +262,19 @@ function showCompact(): void {
   const tile = top ? tileNodes.get(top) : undefined;
   if (!tile) {
     box.replaceChildren(node("span", "none", "No tile yet"));
+    delete box.dataset.key;
     return;
   }
   const part = (cls: string) => tile.querySelector(`:scope > .${cls}`)?.textContent ?? "";
+  const points = [...tile.querySelectorAll(":scope > ul > li")].map((li) => li.textContent ?? "");
+  // It runs with every layout: an unchanged strip is left alone, so a screen reader is quiet.
+  const key = JSON.stringify([part("title"), part("say"), part("line"), points]);
+  if (key === box.dataset.key) return;
+  box.dataset.key = key;
   box.replaceChildren(node("span", "title", part("title")));
+  if (part("say")) box.append(node("span", "say", part("say")));
   if (part("line")) box.append(node("span", "line", part("line")));
-  for (const point of tile.querySelectorAll(":scope > ul > li")) box.append(node("span", "point", point.textContent ?? ""));
+  for (const point of points) box.append(node("span", "point", point));
 }
 
 function toggleCompact(): void {
@@ -276,7 +283,14 @@ function toggleCompact(): void {
   if (on) showCompact();
 }
 
+// Moving a tile into the frame or a column drops the keyboard focus it had: it is given back.
 function layout(force = false): void {
+  const had = focusedTile();
+  arrange(force);
+  if (had && !focusedTile()) tileNodes.get(had)?.focus({ preventScroll: true });
+}
+
+function arrange(force: boolean): void {
   if (replaying) return;
   if (document.body.classList.contains("compact")) showCompact();
   if (pointerOver && !force) {
@@ -286,6 +300,8 @@ function layout(force = false): void {
   }
   layoutWaiting = false;
   held.hidden = true;
+  // While the order of a new gather is awaited, open columns keep their place.
+  if (orderTimer && columns.childElementCount) return;
   if (!gathered || orderTimer) {
     place(tiles, order.flatMap(withWords));
     showColumns();
@@ -319,24 +335,38 @@ function showColumns(): void {
   document.querySelector("main")?.classList.toggle("columns", open);
   if (!open) {
     columns.replaceChildren();
+    pastKey = "";
+    pastColumns = [];
     return;
   }
   const room = Math.max(1, Math.floor((window.innerWidth / 2 - 340) / COLUMN_PX));
   const past = room > 1 ? columnChain.slice(0, -1).slice(-(room - 1)) : [];
-  const copies = past.map((c) => {
-    const column = node("div", "box past");
-    for (const id of [c.tile, ...c.related]) {
-      const copy = tileNodes.get(id)?.cloneNode(true) as HTMLElement | undefined;
-      if (!copy) continue;
-      copy.classList.remove(...Object.values(SIZES), "fresh");
-      copy.classList.add(id === c.tile ? "r3" : "r1");
-      copy.tabIndex = -1;
-      copy.querySelector(".acts")?.remove();
-      column.append(copy);
-    }
-    return column;
-  });
-  columns.replaceChildren(...copies, frame);
+  // The copies are made when the chain changes, not on every layout.
+  const key = JSON.stringify(past);
+  if (key !== pastKey) {
+    pastKey = key;
+    pastColumns = past.map(copyColumn);
+  }
+  place(columns, [...pastColumns, frame]);
+}
+
+let pastKey = "";
+let pastColumns: HTMLElement[] = [];
+
+function copyColumn(c: { tile: string; related: string[] }): HTMLElement {
+  const column = node("div", "box past");
+  for (const id of [c.tile, ...c.related]) {
+    const copy = tileNodes.get(id)?.cloneNode(true) as HTMLElement | undefined;
+    if (!copy) continue;
+    copy.classList.remove(...Object.values(SIZES), "fresh");
+    copy.classList.add(id === c.tile ? "r3" : "r1");
+    copy.tabIndex = -1;
+    copy.querySelector(".acts")?.remove();
+    // A drawn diagram would repeat the ids inside its SVG.
+    copy.querySelector(".diagram")?.remove();
+    column.append(copy);
+  }
+  return column;
 }
 
 function chainFocus(m: Message): void {
@@ -350,6 +380,11 @@ function chainFocus(m: Message): void {
   if (at >= 0) columnChain = columnChain.slice(0, at);
   else if (!columnChain.at(-1)?.related.includes(tile)) columnChain = [];
   columnChain.push({ tile, related });
+}
+
+function toggleGather(id: string): void {
+  if (gathered?.tile === id) backOneColumn();
+  else send({ type: "focus", tile: id });
 }
 
 // A second click on the open tile, or Esc, goes back one column; with one left it lets go.
@@ -377,6 +412,7 @@ function isWord(id: string): boolean {
 const nearNodes = new Map<string, { group: HTMLElement; above: HTMLElement; below: HTMLElement }>();
 
 function withWords(id: string): HTMLElement[] {
+  const inColumn = gathered && !orderTimer ? [gathered.tile, ...gathered.related] : [];
   const host = Object.keys(near).find((h) => [...near[h].above, ...near[h].below].includes(id));
   if (isWord(id) && host && !isWord(host)) return [];
   const box = sized(id, talkSize.get(id) ?? "sticker");
@@ -385,7 +421,7 @@ function withWords(id: string): HTMLElement[] {
   const beside = near[id];
   if (!beside || isWord(id)) return [box];
   const words = (ids: string[]) =>
-    ids.filter(isWord).flatMap((w) => {
+    ids.filter((w) => isWord(w) && !inColumn.includes(w)).flatMap((w) => {
       const word = sized(w, "word");
       if (!word) return [];
       // A word that moved to another tile may have moved under the pointer.
@@ -425,6 +461,8 @@ function showTile(m: Message): void {
   if (m.op === "add") {
     const box = liveTile(m as unknown as Tile);
     tileNodes.set(id, box);
+    // A tile back from an undo brings the details written for it: the hub writes them once.
+    if (m.details) showDetails(box, { ...(m.details as Message), diagram: m.diagram, tile: id, type: "details" });
     if (gathered && dividing === null) waiting.push(id);
     changedAt.set(id, performance.now());
     const after = typeof m.after === "string" ? order.indexOf(m.after) : -1;
@@ -445,6 +483,8 @@ function showTile(m: Message): void {
       if (gone.contains(document.activeElement)) next?.focus();
     }
     nearNodes.delete(id);
+    // Esc would go back to a tile the hub no longer has.
+    columnChain = columnChain.filter((c) => c.tile !== id);
     order = order.filter((o) => o !== id);
     waiting = waiting.filter((o) => o !== id);
     pinned.delete(id);
@@ -468,102 +508,6 @@ function showTile(m: Message): void {
   // The subject of the talk now may have grown below the fold; a selection keeps its place.
   const selecting = !(getSelection()?.isCollapsed ?? true);
   if (reveal?.isConnected && !layoutWaiting && !selecting) reveal.scrollIntoView({ block: "nearest" });
-}
-
-// The details grow in place inside the tile: nothing else in the frame moves.
-// The card's line in the language the others speak, to say aloud, above your own line.
-function showCardLine(m: Message): void {
-  const box = tileNodes.get(String(m.tile));
-  const line = box?.querySelector(".line");
-  if (!box || !line) return;
-  box.querySelector(".say")?.remove();
-  const say = node("div", "say", String(m.text));
-  say.lang = String(m.lang);
-  say.title = "To say aloud";
-  line.before(say);
-}
-
-// Mermaid comes from the hub, copied from the project's own build, and loads with the first
-// diagram. Strict mode: no HTML labels, no links and no click handlers in model-written source.
-interface MermaidApi {
-  initialize(config: Record<string, unknown>): void;
-  parse(source: string): Promise<unknown>;
-  render(id: string, source: string): Promise<{ svg: string }>;
-}
-let mermaidReady: Promise<MermaidApi> | null = null;
-let diagramCount = 0;
-
-function loadMermaid(): Promise<MermaidApi> {
-  mermaidReady ??= new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "/mermaid.js";
-    script.onload = () => {
-      const api = (window as unknown as { mermaid: MermaidApi }).mermaid;
-      api.initialize({ startOnLoad: false, securityLevel: "strict", theme: "dark", htmlLabels: false,
-        flowchart: { htmlLabels: false } });
-      resolve(api);
-    };
-    script.onerror = () => reject(new Error("mermaid.js did not load"));
-    document.head.append(script);
-  });
-  return mermaidReady;
-}
-
-// A diagram that does not parse leaves the text alone; the hub logs it, with no retry.
-function drawDiagram(tile: string, part: HTMLElement, source: string): void {
-  const box = node("div", "diagram");
-  part.append(box);
-  loadMermaid()
-    .then(async (api) => {
-      await api.parse(source);
-      const { svg } = await api.render(`diagram-${++diagramCount}`, source);
-      const picture = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
-      box.replaceChildren(document.importNode(picture, true));
-    })
-    .catch((error: unknown) => {
-      box.remove();
-      send({ type: "diagram_failed", tile, error: String(error).slice(0, 300) });
-    });
-}
-
-function showDetails(m: Message): void {
-  const box = tileNodes.get(String(m.tile));
-  if (!box) return;
-  const d = m as unknown as Details;
-  const part = node("div", "details");
-  part.append(node("p", "explain", d.explain));
-  if (d.example) part.append(node("p", "example", d.example));
-  for (const s of d.sources) part.append(node("div", "src", s.path));
-  for (const old of box.querySelectorAll(".details")) old.remove();
-  box.append(part);
-  if (d.diagram) drawDiagram(String(m.tile), part, d.diagram);
-}
-
-// The explanation shows as it is written; the finished details take its place.
-function streamDetails(m: Message): void {
-  const box = tileNodes.get(String(m.tile));
-  if (!box) return;
-  if (m.clear === true) {
-    box.querySelector(".details.streaming")?.remove();
-    // Gathered again, the tile gets a new call: written details stay once they came.
-    if (!box.querySelector(".details")) {
-      box.append(node("div", "details failed", "No model wrote the details: gather the tile again to try once more."));
-    }
-    return;
-  }
-  writingPart(box).querySelector(".explain")?.append(String(m.more));
-}
-
-// Until the first words come, an empty explanation reads "Writing details…".
-function writingPart(box: HTMLElement): HTMLElement {
-  let part = box.querySelector<HTMLElement>(".details.streaming");
-  if (!part) {
-    box.querySelector(".details.failed")?.remove();
-    part = node("div", "details streaming");
-    part.append(node("p", "explain", ""));
-    box.append(part);
-  }
-  return part;
 }
 
 function showPin(m: Message): void {
@@ -609,7 +553,7 @@ function showUndo(): void {
 
 // The arrows move the focus to the nearest tile on that side, as the tiles are placed now.
 function moveFocus(from: HTMLElement, key: string): void {
-  const all = [...tiles.querySelectorAll<HTMLElement>(".tile")];
+  const all = [...document.querySelectorAll<HTMLElement>("#tiles .tile, #columns .box:not(.past) .tile")];
   const a = from.getBoundingClientRect();
   const [ax, ay] = [a.left + a.width / 2, a.top + a.height / 2];
   let best: HTMLElement | null = null;
@@ -633,7 +577,7 @@ function moveFocus(from: HTMLElement, key: string): void {
 
 function focusedTile(): string | null {
   const active = document.activeElement;
-  return active instanceof HTMLElement && active.matches("#tiles .tile") ? active.dataset.tile ?? null : null;
+  return active instanceof HTMLElement && active.matches("#tiles .tile, #columns .tile") ? active.dataset.tile ?? null : null;
 }
 
 function tileAt(event: Event): string | null {
@@ -788,9 +732,12 @@ function receive(m: Message): void {
     case "focus": showFocus(m); break;
     case "order": orderCame(m); break;
     case "translation": showTranslation(m); break;
-    case "details": showDetails(m); break;
-    case "card_line": showCardLine(m); break;
-    case "details_text": streamDetails(m); break;
+    case "details": showDetails(tileNodes.get(String(m.tile)), m); break;
+    case "card_line":
+      showCardLine(tileNodes.get(String(m.tile)), m);
+      if (document.body.classList.contains("compact")) showCompact();
+      break;
+    case "details_text": streamDetails(tileNodes.get(String(m.tile)), m); break;
     case "divide": dividing = String(m.tile); break;
     case "pin": showPin(m); break;
     case "words_view":
@@ -860,7 +807,11 @@ function connect(): void {
 }
 
 function clearLive(): void {
-  for (const area of [tiles, outline, strip, subtitles]) area.replaceChildren();
+  for (const area of [tiles, outline, strip, subtitles, columns]) area.replaceChildren();
+  document.querySelector("main")?.classList.remove("columns");
+  window.clearTimeout(holdTimer);
+  held.hidden = true;
+  layoutWaiting = false;
 }
 
 function showUndoSection(): void {
@@ -885,7 +836,7 @@ function undoDismiss(): void {
 function start(): void {
   if (offer === null || !soundReady) return;
   // Enter pressed before the title's last preset could be offered: the hub applies it.
-  const remembered = titleTimer !== 0 && !presetTouched;
+  const remembered = (titleTimer !== 0 || presetPending) && !presetTouched;
   window.clearTimeout(titleTimer);
   titleTimer = 0;
   offer = titleValue();
@@ -959,10 +910,13 @@ function release(): void {
   if (layoutWaiting) layout();
 }
 
-tiles.addEventListener("pointerover", (event) => {
-  hovered = tileAt(event);
-  if (hovered) pointedAt(hovered);
-});
+for (const area of [tiles, columns]) {
+  area.addEventListener("pointerover", (event) => {
+    hovered = tileAt(event);
+    if (hovered) pointedAt(hovered);
+  });
+}
+columns.addEventListener("pointerleave", () => { hovered = null; });
 tiles.addEventListener("pointermove", (event) => {
   if (!tileAt(event)) {
     release();
@@ -986,10 +940,7 @@ function tileClick(event: MouseEvent): void {
   }
   window.clearTimeout(clickTimer);
   // A double click divides; the first click of it must not gather.
-  clickTimer = window.setTimeout(() => {
-    if (gathered?.tile === id) backOneColumn();
-    else send({ type: "focus", tile: id });
-  }, DOUBLE_CLICK_MS);
+  clickTimer = window.setTimeout(() => toggleGather(id), DOUBLE_CLICK_MS);
 }
 
 tiles.addEventListener("click", tileClick);
@@ -1009,31 +960,28 @@ document.addEventListener("keydown", (event) => {
     if (gathered) backOneColumn();
     el("help").hidden = true;
   }
+  // Plain letters only: Ctrl+W would close the browser tab.
+  const plain = !typing && !event.ctrlKey && !event.metaKey && !event.altKey;
   if (event.key === "`" && inMeeting && !typing) toggleDebug();
-  if ((event.key === "k" || event.key === "K") && inMeeting && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) toggleCompact();
+  if ((event.key === "k" || event.key === "K") && inMeeting && plain) toggleCompact();
   if (event.key === "?" && !typing) toggleHelp();
   if (canUndo && inMeeting && !typing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
     undoDismiss();
   }
-  // Plain letters only: Ctrl+W would close the browser tab.
-  const plain = !typing && !event.ctrlKey && !event.metaKey && !event.altKey;
   if (plain) codingKey(event.key.toLowerCase());
   // P and Delete act on the tile under the pointer, or else on the one with the focus.
-  const target = hovered ?? focusedTile();
+  const focused = focusedTile();
+  const target = hovered ?? focused;
   if (target && inMeeting && plain && tileNodes.has(target)) {
     if (event.key === "p" || event.key === "P") send({ type: "pin", tile: target });
     if (event.key === "Delete") send({ type: "dismiss", tile: target });
   }
-  const focused = focusedTile();
   if (focused && inMeeting && plain) {
     if (event.key.startsWith("Arrow")) {
       event.preventDefault();
-      moveFocus(tileNodes.get(focused) as HTMLElement, event.key);
+      moveFocus(document.activeElement as HTMLElement, event.key);
     }
-    if (event.key === "Enter") {
-      if (gathered?.tile === focused) backOneColumn();
-      else send({ type: "focus", tile: focused });
-    }
+    if (event.key === "Enter") toggleGather(focused);
   }
 });
 onViewChange(() => {

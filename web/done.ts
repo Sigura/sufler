@@ -139,7 +139,11 @@ function showRatings(items: Rated[]): void {
     }),
   );
   el("ratings-title").hidden = !items.length;
-  const left = items.filter((r) => !r.mark).length;
+  showLeft();
+}
+
+function showLeft(): void {
+  const left = el("ratings").querySelectorAll('.rated:not(:has([aria-pressed="true"]))').length;
   el("ratings-left").textContent = left ? `${left} to mark` : "";
 }
 
@@ -148,8 +152,7 @@ export function showRated(m: Message): void {
   for (const button of row?.querySelectorAll<HTMLElement>("button") ?? []) {
     button.setAttribute("aria-pressed", String(button.dataset.mark === m.mark));
   }
-  const left = [...el("ratings").querySelectorAll(".rated")].filter((r) => !r.querySelector('[aria-pressed="true"]')).length;
-  el("ratings-left").textContent = left ? `${left} to mark` : "";
+  showLeft();
 }
 
 export function showVoice(m: Message): void {
