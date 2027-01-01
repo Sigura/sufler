@@ -16,7 +16,7 @@ from pathlib import Path
 from . import config as config_module
 from . import kb, keeper, report, writer
 from .events import read_log
-from .hub import Hub, embeds_on_battery
+from .hub import Hub
 from .kb import folder
 from .meeting import Meeting
 from .provider import Gate
@@ -149,7 +149,7 @@ def _score(args: argparse.Namespace, config: config_module.Config) -> int:
 
 
 def _on_battery_cpu(config: config_module.Config) -> bool:
-    return embeds_on_battery(kb.embedding_provider(config), config_module.machine_for(config))
+    return kb.embeds_on_battery(kb.embedding_provider(config), config_module.machine_for(config))
 
 
 def _index(args: argparse.Namespace, config: config_module.Config) -> int:
@@ -191,17 +191,16 @@ def _index(args: argparse.Namespace, config: config_module.Config) -> int:
     return 0
 
 
-def _stored(config: config_module.Config) -> list[str]:
-    """The profiles that store calls: the scopes a file of the knowledge base can name."""
-    return [p for p in config.profiles if config.profiles[p].store]
+def _kb(config: config_module.Config, scope: str, pack: str) -> kb.KB:
+    return kb.KB(config.kb, kb.scope_for(config, scope, pack))
 
 
 def _search(args: argparse.Namespace, config: config_module.Config) -> int:
-    scopes = [*_stored(config), kb.index.UNSCOPED]
+    scopes = [*kb.providers_of(config), kb.index.UNSCOPED]
     if args.scope and args.scope not in scopes:
         print(f"--scope is one of {', '.join(scopes)}", file=sys.stderr)
         return 1
-    found = kb.KB(config.kb, kb.scope_for(config, args.scope, args.pack))
+    found = _kb(config, args.scope, args.pack)
     if not found.indexed:
         print("No index yet: run `sufler index` first.", file=sys.stderr)
         return 1
@@ -256,7 +255,6 @@ def _table(rows: list[folder.Row], scope: str, pack: str) -> None:
         )
 
 
-DROPPED = "dropped in the review"
 REVIEW_HELP = """Review: y adds the files; n or an empty line closes without adding any.
   drop N | hide N (index: false) | tags N a, b | scope NAME"""
 
@@ -282,7 +280,7 @@ def _review(rows: list[folder.Row], scope: str, pack: str, scopes: list[str]) ->
         elif word == "scope" and rest.strip() in scopes:
             scope = rest.strip()
         elif word == "drop" and row:
-            row.state, row.why = "skipped", DROPPED
+            row.state, row.why = "skipped", folder.DROPPED
         elif word == "hide" and row:
             row.hidden = True
         elif word == "tags" and row:
@@ -292,7 +290,8 @@ def _review(rows: list[folder.Row], scope: str, pack: str, scopes: list[str]) ->
 
 
 def _add(args: argparse.Namespace, config: config_module.Config) -> int:
-    scopes = _stored(config)
+    # The profiles that store calls: the scopes a file of the knowledge base can name.
+    scopes = list(kb.providers_of(config))
     if args.scope and args.scope not in scopes:
         print(f"--scope is one of {', '.join(scopes)}", file=sys.stderr)
         return 1
@@ -302,9 +301,7 @@ def _add(args: argparse.Namespace, config: config_module.Config) -> int:
     if not args.path.exists():
         print(f"{args.path} does not exist", file=sys.stderr)
         return 1
-    rows = folder.scan(
-        kb.KB(config.kb, kb.scope_for(config, args.scope, args.pack)), args.path, args.pack
-    )
+    rows = folder.scan(_kb(config, args.scope, args.pack), args.path, args.pack)
     folder.propose(rows, _proposer(config))
     scope = args.scope if args.yes else _review(rows, args.scope, args.pack, scopes)
     if not scope:
@@ -318,28 +315,9 @@ def _add(args: argparse.Namespace, config: config_module.Config) -> int:
         )
         return 1
     if scope != args.scope:
-        # The copies the chosen scope holds decide again what is new, changed or skipped; what
-        # you set in the review stays.
-        reviewed = {r.source: r for r in rows}
-        rows = folder.scan(
-            kb.KB(config.kb, kb.scope_for(config, scope, args.pack)), args.path, args.pack
-        )
-        for row in rows:
-            old = reviewed.get(row.source)
-            if not old:
-                continue
-            row.hidden = old.hidden
-            if row.state == "new":
-                row.title, row.tags, row.tags_auto, row.aliases = (
-                    old.title,
-                    old.tags,
-                    old.tags_auto,
-                    old.aliases,
-                )
-            if old.why == DROPPED:
-                row.state, row.why = "skipped", DROPPED
+        rows = folder.carry(rows, folder.scan(_kb(config, scope, args.pack), args.path, args.pack))
     try:
-        folder.write(kb.KB(config.kb, kb.scope_for(config, scope, args.pack)), rows)
+        folder.write(_kb(config, scope, args.pack), rows)
     except kb.OutOfScope as exc:
         print(f"{exc}. The files before it are written.", file=sys.stderr)
         return 1

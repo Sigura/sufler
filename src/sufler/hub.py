@@ -34,7 +34,6 @@ from .config import (
     Machine,
     ProviderConfig,
     machine_for,
-    on_battery_cpu,
 )
 from .events import Event, EventLog, clock, read_log, spawn
 from .kb import index as kb_index
@@ -458,7 +457,7 @@ class Hub:
         if not kb_index.path_of(self.config.kb).exists():
             return
         provider = kb_index.embedding_provider(self.config)
-        if embeds_on_battery(provider, self.machine()):
+        if kb_index.embeds_on_battery(provider, self.machine()):
             return
         spawn(self._index_now(provider), self.indexing)
 
@@ -849,12 +848,6 @@ class Hub:
         finally:
             # A loaded text2audio translator is a process of its own: it goes with the hub.
             translate.close_all()
-
-
-def embeds_on_battery(provider: ProviderConfig | None, machine: Machine) -> bool:
-    """Whether the index would be embedded on the laptop's CPU on battery: `sufler index` and the
-    hub never do that."""
-    return bool(provider and on_battery_cpu(provider.url, machine))
 
 
 async def _send(ws: ServerConnection, message: dict[str, Any]) -> None:

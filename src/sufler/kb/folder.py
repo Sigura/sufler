@@ -165,6 +165,30 @@ def scan(kb: KB, path: Path, pack: str) -> list[Row]:
     return rows
 
 
+DROPPED = "dropped in the review"
+
+
+def carry(reviewed: list[Row], rows: list[Row]) -> list[Row]:
+    """`rows`, scanned again for the scope the review chose, with what you set in the review.
+    Which files are new, changed or skipped comes from the copies that scope holds."""
+    by_source = {r.source: r for r in reviewed}
+    for row in rows:
+        old = by_source.get(row.source)
+        if not old:
+            continue
+        row.hidden = old.hidden
+        if row.state == "new":
+            row.title, row.tags, row.tags_auto, row.aliases = (
+                old.title,
+                old.tags,
+                old.tags_auto,
+                old.aliases,
+            )
+        if old.why == DROPPED:
+            row.state, row.why = "skipped", DROPPED
+    return rows
+
+
 def propose(rows: list[Row], ask: Propose | None) -> None:
     """A title, `tags_auto` and aliases for each new file. `ask` is a local model; the caller
     makes sure of that, since the scope of the text is not known yet."""

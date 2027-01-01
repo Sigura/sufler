@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import snowballstemmer
 
-from ..config import Config, ProviderConfig
+from ..config import Config, Machine, ProviderConfig, on_battery_cpu
 from ..wire import embed_many
 
 INDEX_DIR = ".index"
@@ -371,6 +371,12 @@ def embedding_provider(config: Config) -> ProviderConfig | None:
     embedding model. That profile lists local providers only, so no note of any scope leaves
     your own network to be indexed."""
     return next((p for p in config.profile("private").providers if p.embed_model), None)
+
+
+def embeds_on_battery(provider: ProviderConfig | None, machine: Machine) -> bool:
+    """Whether the index would be embedded on the laptop's CPU on battery: `sufler index` and the
+    hub never do that."""
+    return bool(provider and on_battery_cpu(provider.url, machine))
 
 
 def query_provider(config: Config, model: str) -> ProviderConfig | None:
