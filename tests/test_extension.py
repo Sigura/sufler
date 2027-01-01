@@ -161,6 +161,31 @@ async def test_a_screenshot_is_read_by_the_first_listed_vision_model(
     assert all(PNG[30:60] not in json.dumps(m) for m in rig.messages)  # the image is not logged
 
 
+async def test_image_to_text_on_any_page_answers_the_extension_only(
+    tmp_path: Path, script: Script
+) -> None:
+    eyes = Eyes()
+    async with Rig(tmp_path, vision_config(tmp_path, VISION_LOCAL), script) as rig:
+        rig.hub.see = eyes
+        ext = await rig.client(tasks.EXTENSION_ORIGIN, "extension")
+        await ext.recv()  # its status
+        page = {"url": "https://docs.example/slide", "image": PNG}
+        await rig.send(ext, type="read_image", id="a1", **page)  # no call running
+        assert json.loads(await ext.recv()) == {
+            "type": "image_text",
+            "id": "a1",
+            "text": "Problem 2. Shortest subarray.",
+        }
+        await rig.send(ext, type="read_image", id="a2", url="https://meet.google.com/x", image=PNG)
+        reply = json.loads(await ext.recv())
+        assert reply == {"type": "image_text", "id": "a2", "error": "not a page Sufler reads"}
+        await rig.start(title="Interview")
+        await rig.send(ext, type="read_image", id="a3", **page)
+        assert json.loads(await ext.recv())["text"] == "Problem 2. Shortest subarray."
+        await ext.close()
+    assert len(eyes.asked) == 2 and not events(rig, "task")
+
+
 async def test_a_private_call_reads_screenshots_with_local_models_only(
     tmp_path: Path, script: Script
 ) -> None:
@@ -298,6 +323,8 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
     assert hidden["editor"] == "textarea" and hidden["code"].startswith("def two_sum")
     assert hidden["focus"] == "textarea answer"
 
+    assert steps["copied hidden.html?copy"]["clip"] == "Problem 2. Shortest subarray."
+    assert "hidden.html?copy" not in tasks_by_page  # copied for you, not made part of the task
     assert "ace.html?unbound" not in tasks_by_page  # code-13
     assert "hidden.html?front" not in tasks_by_page  # the tab in front while the bound one changed
     assert steps["call app monaco.html"]["badge"] == "no"  # code-12

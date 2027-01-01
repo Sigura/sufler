@@ -13,6 +13,7 @@ interface Bound {
 
 let socket: WebSocket | null = null;
 let call = false;
+const waiting = new Map<string, (reply: { text?: string; error?: string }) => void>();
 
 function blocked(url: string): boolean {
   let host = "";
@@ -47,7 +48,19 @@ async function connect(): Promise<WebSocket> {
     ws.onerror = () => reject(new Error("the Sufler hub does not answer"));
   });
   ws.onmessage = (e) => {
-    const msg = JSON.parse(String(e.data)) as { type?: string; call?: boolean; why?: string };
+    const msg = JSON.parse(String(e.data)) as {
+      type?: string;
+      call?: boolean;
+      why?: string;
+      id?: string;
+      text?: string;
+      error?: string;
+    };
+    if (msg.type === "image_text" && msg.id) {
+      waiting.get(msg.id)?.(msg);
+      waiting.delete(msg.id);
+      return;
+    }
     if (msg.type !== "status") return;
     call = msg.call === true;
     void bound().then((b) => {
@@ -161,12 +174,52 @@ async function bind(tab: chrome.tabs.Tab): Promise<void> {
   await connect().catch((e: Error) => badge("off", e.message));
 }
 
-async function screenshot(tab: chrome.tabs.Tab): Promise<void> {
-  const b = await bound();
-  if (!b || tab.id !== b.tab || !tab.url || blocked(tab.url)) {
-    await badge(b ? "on" : "", "the screenshot is taken only of the bound tab");
+// Shown inside the page, in a closed shadow root so the page's styles don't touch it; the text is
+// copied while the page still has the focus the hotkey left it.
+function showCopied(text: string, error: string): void {
+  const host = document.createElement("div");
+  const root = host.attachShadow({ mode: "closed" });
+  const box = document.createElement("div");
+  box.style.cssText =
+    "position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:420px;padding:10px 14px;" +
+    "background:#1f2937;color:#f9fafb;font:13px/1.4 sans-serif;border-radius:8px;white-space:pre-wrap;" +
+    "max-height:40vh;overflow:auto;box-shadow:0 4px 16px rgba(0,0,0,.3)";
+  root.append(box);
+  document.documentElement.append(host);
+  const done = (note: string) => {
+    box.textContent = note;
+    setTimeout(() => host.remove(), 5000);
+  };
+  if (error) return done(`Sufler: ${error}`);
+  navigator.clipboard.writeText(text).then(
+    () => done(`Sufler copied the text:\n${text.slice(0, 600)}`),
+    () => done(`Sufler read the text, but could not copy it:\n${text.slice(0, 600)}`),
+  );
+}
+
+async function copyText(tab: chrome.tabs.Tab): Promise<void> {
+  if (tab.id === undefined || !tab.url?.startsWith("http") || blocked(tab.url)) {
+    await badge("no", "this page is not read");
     return;
   }
+  const image = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  const id = crypto.randomUUID();
+  const reply = new Promise<{ text?: string; error?: string }>((resolve) => {
+    waiting.set(id, resolve);
+    setTimeout(() => {
+      if (waiting.delete(id)) resolve({ error: "no answer from the vision model within 60 s" });
+    }, 60_000);
+  });
+  await send({ type: "read_image", id, url: tab.url, title: tab.title ?? "", image });
+  const { text = "", error = "" } = await reply;
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: showCopied, args: [text, error] });
+}
+
+// The bound tab's picture becomes part of the task; any other page's text is copied for you.
+async function screenshot(tab: chrome.tabs.Tab): Promise<void> {
+  const b = await bound();
+  if (!b || tab.id !== b.tab) return copyText(tab);
+  if (!tab.url || blocked(tab.url)) return;
   const image = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
   await send({ type: "screenshot", url: tab.url, title: tab.title ?? "", image });
 }

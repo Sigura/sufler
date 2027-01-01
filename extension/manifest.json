@@ -27,7 +27,7 @@
       "suggested_key": {
         "default": "Alt+Shift+S"
       },
-      "description": "Screenshot the bound tab for Sufler"
+      "description": "Read the visible text: into the task on the bound tab, to the clipboard on any other page"
     }
   }
 }

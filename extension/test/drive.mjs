@@ -134,6 +134,18 @@ for (const name of ["monaco", "codemirror", "ace"]) {
 }
 
 {
+  // The hotkey on a page that is not bound copies its text instead.
+  const url = `${base}/hidden.html?copy`;
+  const page = await open(url);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://127.0.0.1:${port}` });
+  await page.bringToFront();
+  await shoot(url);
+  await sleep(1500);
+  say("copied", { url, clip: await page.evaluate(() => navigator.clipboard.readText()) });
+  await page.close();
+}
+
+{
   // Not bound: nothing from this tab may reach the hub (code-13).
   const url = `${base}/ace.html?unbound`;
   const page = await open(url);

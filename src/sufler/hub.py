@@ -728,7 +728,11 @@ class Hub:
 
     async def _from_extension(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         m, kind = self.meeting, msg.get("type")
-        if not m or self.stopping:
+        if kind == "read_image":
+            task = asyncio.create_task(self._copy_text(ws, msg))
+            self.reading.add(task)
+            task.add_done_callback(self.reading.discard)
+        elif not m or self.stopping:
             await self._status(ws, "no call running")
         elif kind == "task":
             fields = tasks.task_fields(msg)
@@ -757,6 +761,27 @@ class Hub:
             m.emit("task_unread", source="screenshot", url=url)
         else:
             m.emit("task", source="screenshot", url=url, title=title, text=text[: tasks.MAX_TEXT])
+
+    async def _copy_text(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+        """Image to text on any page you press the hotkey on, in a call or not: the text goes
+        back to the extension only. A call's profile decides where the picture may go; outside
+        a call the company profile does."""
+        ask = str(msg.get("id") or "")[:64]
+        png = tasks.screenshot_png(msg)
+        text = None
+        if png is not None:
+            m = self.meeting if self.meeting and not self.stopping else None
+            gate = m.gate if m else self._gate("company")
+            text = await gate.read_image(tasks.COPY_PROMPT, png) if gate else None
+        reply: dict[str, Any] = {"type": "image_text", "id": ask}
+        if text is None:
+            reply["error"] = (
+                "not a page Sufler reads" if png is None else "no vision model answered"
+            )
+        else:
+            reply["text"] = text[: tasks.MAX_TEXT]
+        with contextlib.suppress(ConnectionClosed):
+            await ws.send(json.dumps(reply, ensure_ascii=False))
 
     async def _welcome(self, ws: ServerConnection) -> None:
         """A screen is a view of the log: a page that opens late gets the whole log first."""

@@ -29,6 +29,13 @@ READ_PROMPT = (
 )
 
 
+COPY_PROMPT = (
+    "You copy the text of a screenshot. Write out all of its text exactly, in reading order, "
+    "keeping line breaks and symbols as they are. Plain text: no LaTeX, no markdown, no comments "
+    "of your own. If it has no text, answer with nothing."
+)
+
+
 def blocked(url: str) -> bool:
     host = (urlsplit(url).hostname or "").lower()
     return any(host == b or host.endswith("." + b) for b in BLOCKED_HOSTS)
