@@ -26,7 +26,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
-from . import report, tasks, translate, writer
+from . import brief, interview, report, tasks, translate, writer
 from .config import (
     CONFIG_PATH,
     SETTINGS_NAME,
@@ -196,7 +196,7 @@ class Hub:
         meeting.profile = profile
         self._attach(meeting)
         meeting.emit("meeting", **header)
-        meeting.emit("pack", pack=pack, skills=writer.skills(self.config.kb, pack))
+        meeting.emit("pack", pack=pack, skills=interview.skills(self.config.kb, pack))
         for index, item in enumerate(agenda, 1):
             meeting.emit("outline", op="agenda", id=index, title=item)
         # The tiles of the brief go into the log, so replay and recovery keep their sizes.
@@ -212,7 +212,7 @@ class Hub:
     def _preset(self, kind: str, pack: str, title: str) -> tuple[str, str]:
         if kind != "interview":
             return "meeting", writer.slug(writer.title_tags(title)[0])
-        return kind, pack if pack in writer.packs(self.config.kb) else writer.DEFAULT_PACK
+        return kind, pack if pack in interview.packs(self.config.kb) else interview.DEFAULT_PACK
 
     def _start_sound(self) -> None:
         meeting, speech = self.meeting, self.config.speech
@@ -253,7 +253,7 @@ class Hub:
             self._kept_text(meeting, start, phrases)
 
         names = list(self.config.names)
-        terms = writer.terms(self.config.kb, meeting.pack)
+        terms = interview.terms(self.config.kb, meeting.pack)
         self.sound = Sound(
             speech,
             names + [w for w in terms if w not in names],
@@ -536,9 +536,7 @@ class Hub:
         self._broadcast({"type": "voice", "voice": voice, "name": label})
 
     def _tiles(self, title: str, profile: str, pack: str) -> list[dict[str, Any]]:
-        return writer.brief(
-            self.config.kb, title, profile, pack, kb_index.providers_of(self.config)
-        )
+        return brief.brief(self.config.kb, title, profile, pack, kb_index.providers_of(self.config))
 
     def _brief(self, title: str, profile: str, pack: str) -> dict[str, Any]:
         tiles = self._tiles(title, profile, pack) if profile in self.config.profiles else []
@@ -555,9 +553,9 @@ class Hub:
         kb = self.config.kb
         if not m or m.header.get("kind") != "interview" or pack == m.pack:
             return
-        if pack in writer.packs(kb):
+        if pack in interview.packs(kb):
             old = m.pack
-            m.emit("pack", pack=pack, skills=writer.skills(kb, pack))
+            m.emit("pack", pack=pack, skills=interview.skills(kb, pack))
             title = str(m.header.get("title", ""))
             tiles = [
                 t | {"id": f"{t['group']}-{pack}-{n}"}
@@ -586,8 +584,8 @@ class Hub:
             "title": m.header.get("title") if m else None,
             "kind": m.header.get("kind", "meeting") if m else None,
             "pack": m.pack if m else None,
-            "packs": writer.packs(self.config.kb),
-            "default_pack": writer.DEFAULT_PACK,
+            "packs": interview.packs(self.config.kb),
+            "default_pack": interview.DEFAULT_PACK,
             "me": list(self.config.names),
             "no_speech": bool(m and not m.paused and self.no_speech),
             "late": bool(m and not m.paused and self.late),

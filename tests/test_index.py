@@ -17,10 +17,10 @@ import call_5
 import pytest
 from conftest import LOCAL, OUTSIDE, Script, batched, make_config, say
 
+from sufler import brief as brief_module
 from sufler import cli
 from sufler import config as config_module
 from sufler import kb as kb_module
-from sufler import writer as writer_module
 from sufler.config import Config, Profile, ProviderConfig
 from sufler.events import EventLog, elapsed, read_log
 from sufler.kb import KB, OutOfScope, Scope, folder, index, write_whole
@@ -573,10 +573,10 @@ def test_the_desk_holds_only_notes_of_the_scope(tmp_path: Path) -> None:
     write(tmp_path, "notes/standup/plain.md", "# Plain\n")
     write(tmp_path, "notes/standup/personal.md", "---\nscope: personal\n---\n# Personal\n")
     write(tmp_path, "notes/standup/hidden.md", "---\nindex: false\n---\n# Hidden\n")
-    tiles = writer_module.brief(tmp_path, "Standup", "company")
+    tiles = brief_module.brief(tmp_path, "Standup", "company")
     assert sorted(t["title"] for t in tiles if t["group"] == "prep") == ["Mine"]
     # A note that names no scope is private: only a private call has it on the desk.
-    tiles = writer_module.brief(tmp_path, "Standup", "private")
+    tiles = brief_module.brief(tmp_path, "Standup", "private")
     assert sorted(t["title"] for t in tiles if t["group"] == "prep") == ["Plain"]
 
 
@@ -584,7 +584,7 @@ async def test_the_keepers_prompt_does_not_grow_with_the_notes(
     tmp_path: Path, script: Script
 ) -> None:
     sizes = []
-    for count in (writer_module.DESK_NOTES + 5, 10 * writer_module.DESK_NOTES):
+    for count in (brief_module.DESK_NOTES + 5, 10 * brief_module.DESK_NOTES):
         config = make_config(tmp_path / str(count))
         for n in range(count):
             write(
@@ -595,14 +595,14 @@ async def test_the_keepers_prompt_does_not_grow_with_the_notes(
         m = Meeting(EventLog(tmp_path / f"{count}.jsonl"), config, None, realtime=False)
         m.gate = Gate(config.profile("company"), lambda **f: None, script)
         m.emit("meeting", date="2026-12-30", profile="company", title="Sync", app="sound")
-        for tile in writer_module.brief(config.kb, "Sync", "company"):
+        for tile in brief_module.brief(config.kb, "Sync", "company"):
             m.emit("tile", op="add", **tile)
         seen: list[dict[str, Any]] = []
         script.keeper = [lambda material, seen=seen: seen.append(material) or {"op": "append"}]
         await say(m, 1, "We ship on Friday.")
         sizes.append(len(seen[0]["tiles"]))
         m.log.close()
-    assert sizes == [writer_module.DESK_NOTES, writer_module.DESK_NOTES]
+    assert sizes == [brief_module.DESK_NOTES, brief_module.DESK_NOTES]
 
 
 def run_add(
@@ -880,7 +880,7 @@ async def test_a_five_minute_call_embeds_once_a_phrase_and_searches_every_15_sec
     index.update(kb, embed_counting([]), "e")
     embedded_in_call(meeting)
     meeting.emit("pack", pack="backend", skills=[])
-    for tile in writer_module.brief(kb, "Sync", "company", "backend"):
+    for tile in brief_module.brief(kb, "Sync", "company", "backend"):
         meeting.emit("tile", op="add", **tile)
     call_5.keeper(script)
     await call_5.run(meeting)

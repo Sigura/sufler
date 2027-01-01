@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import json
 import re
-from importlib import resources
-from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
 
 from .events import Event, elapsed
-from .kb import KB, PACK_NAME, Doc, Providers, Scope, index, write_whole
+from .kb import index, write_whole
 from .meeting import Meeting
 from .provider import Gate
 
@@ -24,10 +22,6 @@ MARKED = (("decision", "Decisions"), ("task_for_me", "Tasks for me"))
 ASKED = (("Questions to me", "asked"), ("Tasks for me", "asked"), ("Decisions", "decided"))
 GENERATED = "<!-- sufler: generated from the stored meetings; your own lines go outside it -->"
 GENERATED_END = "<!-- sufler: end -->"
-TITLE_WORDS = 12
-POINTS = 3
-DESK_NOTES = 30
-DEFAULT_PACK = "data-scientist"
 TAG = re.compile(r"(?<!\w)#(\w[\w-]*)")
 
 
@@ -39,12 +33,6 @@ def title_tags(title: str) -> tuple[str, list[str]]:
     """A title as typed, `Second round #acme`: the title without its tags, and the tags."""
     tags = list(dict.fromkeys(t.lower() for t in TAG.findall(title)))
     return " ".join(TAG.sub(" ", title).split()), tags
-
-
-def _series_tags(title: str, tags: list[str]) -> set[str]:
-    """Your tags; with none, the whole title is the one tag, so only the same title joins."""
-    # The prefix keeps a one-word title `Acme` apart from the tag `acme`.
-    return set(tags) or {"title: " + " ".join(re.findall(r"\w+", title.lower()))}
 
 
 def _name(meeting: Meeting, p: Event) -> str:
@@ -186,46 +174,7 @@ async def write(meeting: Meeting, folder: Path, gate: Gate | None) -> dict[str, 
     return files
 
 
-def _short(text: str) -> str:
-    words = text.split()
-    return " ".join(words[:TITLE_WORDS]) + (" …" if len(words) > TITLE_WORDS else "")
-
-
-def _agenda_tiles(path: Path) -> list[dict[str, Any]]:
-    """One tile per top-level item of `agenda.md`; indented items under it are its points."""
-    tiles: list[dict[str, Any]] = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        text = raw.strip().lstrip("-*• \t").strip()
-        if not text or raw.lstrip().startswith("#"):
-            continue
-        if raw[:1] in (" ", "\t") and tiles:
-            if len(tiles[-1]["points"]) < POINTS:
-                tiles[-1]["points"].append(text)
-            continue
-        tiles.append(
-            {"group": "agenda", "title": _short(text), "line": "", "points": [], "keys": [text]}
-        )
-    return tiles
-
-
-def _note_tile(doc: Doc) -> dict[str, Any]:
-    """A subject document as a tile: its key words are `tags`, `aliases` and `tags_auto` of the
-    front matter, written as `tags: [a, b]`."""
-    text = [ln.strip() for ln in doc.text.splitlines()[doc.body :] if ln.strip()]
-    heading = text[0].removeprefix("# ") if text and text[0].startswith("# ") else ""
-    rest = text[1:] if heading else text
-    return {
-        "group": "prep",
-        "title": _short(heading or Path(doc.path).stem.replace("-", " ")),
-        "line": _short(rest[0]) if rest else "",
-        "points": [],
-        "keys": doc.keys,
-        "size": "sticker",
-        "source": doc.path,
-    }
-
-
-def _header(folder: Path) -> tuple[str, str, list[str]]:
+def header(folder: Path) -> tuple[str, str, list[str]]:
     """Title, profile and tags of a stored meeting, from its `meeting.md`. A tag left in the
     heading counts as one; `tags_auto` is not read."""
     found = index.meeting_fields(folder)
@@ -234,7 +183,7 @@ def _header(folder: Path) -> tuple[str, str, list[str]]:
     return title, found.get("profile", ""), [t for t in tags if t] or inline
 
 
-def _summary_lines(path: Path, part: str) -> list[tuple[str, str, str, str]]:
+def summary_lines(path: Path, part: str) -> list[tuple[str, str, str, str]]:
     """(time, speaker, text, source link) of each line under the `## {part}` heading of a
     `summary.md`; a line written before sources were kept has an empty link."""
     found, inside = [], False
@@ -244,59 +193,6 @@ def _summary_lines(path: Path, part: str) -> list[tuple[str, str, str, str]]:
         elif inside and (match := SUMMARY_LINE.match(line)):
             found.append((match[1], match[2], match[3], match[4] or ""))
     return found
-
-
-def _pack_folders(kb: Path) -> list[Traversable]:
-    """Packs that come with Sufler, then yours; one of yours replaces a built-in one of its name."""
-    return [resources.files("sufler") / "packs", kb / "packs"]
-
-
-def _pack(kb: Path, name: str) -> Traversable | None:
-    if not PACK_NAME.match(name):
-        return None
-    found = None
-    for root in _pack_folders(kb):
-        if (root / name / "PACK.md").is_file():
-            found = root / name
-    return found
-
-
-def packs(kb: Path) -> dict[str, str]:
-    """The interview types: pack folder name -> the heading of its `PACK.md`."""
-    found: dict[str, str] = {}
-    for root in _pack_folders(kb):
-        if not root.is_dir():
-            continue
-        for folder in sorted(root.iterdir(), key=lambda f: f.name):
-            pack = folder / "PACK.md"
-            if PACK_NAME.match(folder.name) and pack.is_file():
-                first = pack.read_text(encoding="utf-8").splitlines()[:1]
-                found[folder.name] = first[0].removeprefix("# ").strip() if first else folder.name
-    return found
-
-
-def skills(kb: Path, pack: str) -> list[dict[str, str]]:
-    """The skill list for the outline keeper: each skill's name and the first line of its
-    `SKILL.md`, which says when it applies. The rest of the file is never sent to the keeper."""
-    folder = _pack(kb, pack)
-    if folder is None or not (folder / "skills").is_dir():
-        return []
-    out = []
-    for skill in sorted((folder / "skills").iterdir(), key=lambda f: f.name):
-        path = skill / "SKILL.md"
-        if path.is_file():
-            lines = [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines()]
-            out.append({"name": skill.name, "when": next((ln for ln in lines if ln), "")})
-    return out
-
-
-def terms(kb: Path, pack: str) -> list[str]:
-    """The names and product words of the pack's `terms.txt`, one per line, for speech to text."""
-    folder = _pack(kb, pack)
-    if folder is None or not (folder / "terms.txt").is_file():
-        return []
-    lines = (ln.strip() for ln in (folder / "terms.txt").read_text(encoding="utf-8").splitlines())
-    return [ln for ln in lines if ln]
 
 
 def _presets(kb: Path) -> dict[str, Any]:
@@ -318,59 +214,6 @@ def remember(kb: Path, title: str, chosen: dict[str, str]) -> None:
     write_whole(kb / "presets.json", json.dumps(presets, ensure_ascii=False, indent=1) + "\n")
 
 
-def brief(
-    kb: Path, title: str, profile: str, pack: str = "", providers: Providers | None = None
-) -> list[dict[str, Any]]:
-    """The tiles before the call: the agenda and the notes of the pack, the decisions of the
-    last meeting in its series and your tasks from all of them. The pack of a meeting is named
-    after the call. A series is the stored meetings of the same profile, so Company and Personal
-    never mix, that share one of your tags (`Second round #acme`); with no tag, the calls of the
-    same title."""
-    title, tags = title_tags(title)
-    pack = pack if PACK_NAME.match(pack) else slug(title)
-    mine = _series_tags(title, tags)
-
-    def in_series(folder: Path) -> bool:
-        theirs, their_profile, their_tags = _header(folder)
-        return their_profile == profile and bool(mine & _series_tags(theirs, their_tags))
-
-    tiles: list[dict[str, Any]] = []
-    agenda = kb / "packs" / pack / "agenda.md"
-    if agenda.is_file():
-        tiles += [
-            t | {"size": "card", "source": str(agenda.relative_to(kb))}
-            for t in _agenda_tiles(agenda)
-        ]
-    # The desk is bounded whatever the pack holds: the newest notes of the scope; the rest reach
-    # the call through the index when the talk comes close to them.
-    notes = KB(kb, Scope(profile, pack, providers or {})).read(f"notes/{pack}", DESK_NOTES)
-    tiles += [_note_tile(doc) for doc in sorted(notes, key=lambda d: d.path)]
-    folders = [f.parent for f in (kb / "meetings").glob("*/*/*/summary.md")]
-    series = sorted(
-        (f for f in folders if (f / "meeting.md").is_file() and in_series(f)),
-        key=lambda f: f.name,
-        reverse=True,
-    )
-    seen: set[str] = set()
-    for n, folder in enumerate(series):
-        tile = {"points": [], "keys": [], "source": str((folder / "summary.md").relative_to(kb))}
-        date = folder.name[:10]
-        if n == 0:
-            for _, name, text, _ in _summary_lines(folder / "summary.md", "Decisions"):
-                line = f"{name}, {date}"
-                tiles.append(
-                    tile | {"group": "last", "size": "sticker", "title": _short(text), "line": line}
-                )
-        for _, name, text, _ in _summary_lines(folder / "summary.md", "Tasks for me"):
-            if text not in seen:
-                seen.add(text)
-                line = f"{name}, {date}"
-                tiles.append(
-                    tile | {"group": "tasks", "size": "card", "title": _short(text), "line": line}
-                )
-    return [t | {"id": f"{t['group']}-{n}"} for n, t in enumerate(tiles, 1)]
-
-
 def _person_part(kb: Path, stem: str, scope: str) -> list[str]:
     """What the person of `people/<stem>.md` asked and decided in the stored meetings, newest
     meeting first, each with links to the meeting and to the line in its transcript. A file of
@@ -379,18 +222,18 @@ def _person_part(kb: Path, stem: str, scope: str) -> list[str]:
     out: list[str] = []
     folders = sorted((f.parent for f in (kb / "meetings").glob("*/*/*/summary.md")), reverse=True)
     for folder in folders:
-        if scope and not ((folder / "meeting.md").is_file() and _header(folder)[1] == scope):
+        if scope and not ((folder / "meeting.md").is_file() and header(folder)[1] == scope):
             continue
         where = Path("..") / folder.relative_to(kb)
         rows: list[str] = []
         for part, verb in ASKED:
-            for t, name, text, link in _summary_lines(folder / "summary.md", part):
+            for t, name, text, link in summary_lines(folder / "summary.md", part):
                 source = f" ([{t}]({(where / link).as_posix()}))" if link else f" ({t})"
                 row = f"- {verb}: {text}{source}"
                 if slug(name) == stem and row not in rows:
                     rows.append(row)
         if rows:
-            title = _header(folder)[0] if (folder / "meeting.md").is_file() else folder.name
+            title = header(folder)[0] if (folder / "meeting.md").is_file() else folder.name
             meeting = (where / "summary.md").as_posix()
             out += ["", f"### [{title}, {folder.name[:10]}]({meeting})", "", *rows]
     return out

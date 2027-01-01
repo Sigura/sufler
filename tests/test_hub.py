@@ -22,7 +22,7 @@ from websockets.asyncio.server import Server, serve
 from websockets.exceptions import InvalidStatus
 from websockets.typing import Origin
 
-from sufler import cli, writer
+from sufler import brief, cli, writer
 from sufler import config as config_module
 from sufler import meeting as meeting_module
 from sufler import sound as sound_module
@@ -1161,16 +1161,16 @@ def test_a_second_round_finds_the_first_by_its_tag(tmp_path: Path) -> None:
     for name, line in tagged.items():
         path = meetings / name / "meeting.md"
         path.write_text(path.read_text() + line)
-    tiles = writer.brief(kb, "Second round #acme", "company")
+    tiles = brief.brief(kb, "Second round #acme", "company")
     # The newest call of the series gives "last time"; the same title without the tag does not
     # count, and neither does `tags_auto`.
     assert [(t["group"], t["title"]) for t in tiles] == [
         ("last", "Start in January"),
         ("tasks", "Send the CV"),
     ]
-    assert writer.brief(kb, "Second round #acme", "private") == []
+    assert brief.brief(kb, "Second round #acme", "private") == []
     # With no tag, only the same title counts, not a shared word.
-    assert [t["title"] for t in writer.brief(kb, "Second round", "company")] == ["Not this company"]
+    assert [t["title"] for t in brief.brief(kb, "Second round", "company")] == ["Not this company"]
 
 
 async def test_a_call_you_did_not_name_is_named_from_its_talk(
@@ -1218,13 +1218,13 @@ async def test_a_call_you_did_not_name_is_named_from_its_talk(
 def test_the_desk_holds_the_newest_notes_of_a_large_pack(tmp_path: Path) -> None:
     notes = tmp_path / "notes" / "standup"
     notes.mkdir(parents=True)
-    for n in range(writer.DESK_NOTES + 2):
+    for n in range(brief.DESK_NOTES + 2):
         path = notes / f"note-{n:02d}.md"
         path.write_text(f"---\nscope: company\n---\n# Note {n}\n\nText.\n")
         os.utime(path, (1_700_000_000 + n, 1_700_000_000 + n))
-    tiles = writer.brief(tmp_path, "Standup", "company")
+    tiles = brief.brief(tmp_path, "Standup", "company")
     titles = [t["title"] for t in tiles if t["group"] == "prep"]
-    assert len(titles) == writer.DESK_NOTES
+    assert len(titles) == brief.DESK_NOTES
     assert "Note 0" not in titles and "Note 1" not in titles and "Note 31" in titles
 
 
@@ -1282,7 +1282,7 @@ async def test_sto_decisions_and_tasks_keep_who_when_and_their_transcript_line(
     )
     assert "## Questions to me" in summary and "([line 4](transcript.md#L4))" in summary
     # The brief reads the text without the link.
-    tiles = writer.brief(config.kb, "Sync", "company")
+    tiles = brief.brief(config.kb, "Sync", "company")
     assert [(t["title"], t["line"]) for t in tiles] == [
         ("We ship on Friday.", "Anna, 2026-12-30"),
         ("Artur, write the release note.", "Boris, 2026-12-30"),
@@ -1454,7 +1454,7 @@ def test_notes_of_the_pack_are_tiles_with_their_key_words(tmp_path: Path) -> Non
         "---\nscope: company\ntags: [ab-test, p-value]\naliases: [A/B test, сплит-тест]\n---\n"
         "# A/B tests\n\nSplit the users at random.\n"
     )
-    tile = writer.brief(tmp_path, "Interview", "company")[0]
+    tile = brief.brief(tmp_path, "Interview", "company")[0]
     assert tile["title"] == "A/B tests" and tile["line"] == "Split the users at random."
     assert tile["keys"] == ["ab-test", "p-value", "A/B test", "сплит-тест"]
     assert (tile["group"], tile["size"], tile["source"]) == (
