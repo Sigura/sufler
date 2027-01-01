@@ -28,6 +28,16 @@ A piece is also cut after 6 seconds of unbroken speech, at the quietest point ne
 
 The pack's word list is given to speech to text as a hint, so names and product words are spelled right.
 
+Russian pieces go to GigaAM-v3 (Sber's open Russian model, pinned by revision and checksum), the others to faster-whisper large-v3; a piece whose language is not known yet is sent to whisper's language check first. `--russian whisper` on the speech service keeps whisper for Russian too. GigaAM writes lowercase words without punctuation and spells numbers out, and it takes no word list, so the hint reaches English pieces only. Measured on 2027-01-01 on an RTX 4090, 100 Russian audiobook clips of 4 to 7 s, each clean and with noise at 5 dB SNR in the phone band, word error rate against the subtitles:
+
+| Russian | Clean | Noisy | Median per piece | Worst |
+|---|---|---|---|---|
+| GigaAM-v3 | 10.9% | 14.1% | 0.15 s | 2.0 s |
+| GigaChat speech recognition (cloud) | 14.5% | 15.9% | 0.40 s | 13.7 s |
+| faster-whisper large-v3 | 14.9% | 20.0% | 0.55 s | 15.1 s |
+
+GigaChat's recognition takes only Russian: on English meeting phrases it had 72% word errors against whisper's 20%.
+
 ## Screen and selection
 
 | Signal | How | When |
