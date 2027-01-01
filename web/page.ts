@@ -97,7 +97,7 @@ let soundReady = false;
 let titleTimer = 0;
 // The coding space: a tab per task, in the order they came; one is in front.
 interface CodeTab { id: string; title: string; source: string; text: string; versions: number; changes: string[];
-  solution: string; streaming: string; unsolved: boolean; marked: number; size: string }
+  solution: string; streaming: string; unsolved: boolean; marked: number; size: string; code: string }
 const codeTabs = new Map<string, CodeTab>();
 let codeOrder: string[] = [];
 let frontTab: string | null = null;
@@ -719,6 +719,38 @@ function solutionNodes(text: string): HTMLElement[] {
   }).filter((n) => n.textContent);
 }
 
+// Which of your lines are not in the solution's code, by the longest common run of lines; spaces
+// at the ends and blank lines do not count.
+function differing(mine: string[], theirs: string[]): Set<number> {
+  const a = mine.map((l) => l.trim()), b = theirs.map((l) => l.trim()).filter(Boolean);
+  const run: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      run[i][j] = a[i] === b[j] ? run[i + 1][j + 1] + 1 : Math.max(run[i + 1][j], run[i][j + 1]);
+  const out = new Set<number>();
+  let i = 0, j = 0;
+  while (i < a.length) {
+    if (!a[i]) i++;
+    else if (j < b.length && a[i] === b[j]) { i++; j++; }
+    else if (j < b.length && run[i + 1][j] < run[i][j + 1]) j++;
+    else out.add(i++);
+  }
+  return out;
+}
+
+function yourCode(t: CodeTab): HTMLElement {
+  const lines = t.code.replace(/\n$/, "").split("\n");
+  const block = t.solution.split(/```[\w+-]*\n?/)[1];
+  const differs = block === undefined ? new Set<number>() : differing(lines, block.split("\n"));
+  const box = node("div", "mine");
+  const label = block === undefined ? "Your code" : differs.size ? `Your code · ${differs.size} of ${lines.length} lines differ from the solution` : "Your code · matches the solution";
+  box.append(node("div", "source", label));
+  const pre = node("pre", "");
+  lines.forEach((line, i) => pre.append(node("div", differs.has(i) ? "differs" : "", line || " ")));
+  box.append(pre);
+  return box;
+}
+
 function showCodeButtons(): void {
   const open = codeOrder.filter((id) => codeTabs.has(id));
   const button = el("code_view");
@@ -768,6 +800,7 @@ function showCode(): void {
     if (text) solution.append(...solutionNodes(text));
     else solution.append(node("p", "waiting", t.unsolved ? "No model answered." : "Solving…"));
     parts.push(solution);
+    if (t.code) parts.push(yourCode(t));
     body.replaceChildren(...parts);
   }
   showCodeButtons();
@@ -779,7 +812,7 @@ function showCoding(m: Message): void {
   if (m.op === "tab") {
     const text = String(m.text ?? "");
     codeTabs.set(id, { id, title: String(m.title), source: String(m.source), text, versions: 1, changes: [],
-      solution: "", streaming: "", unsolved: false, marked: 0, size: sizeFor(text) });
+      solution: "", streaming: "", unsolved: false, marked: 0, size: sizeFor(text), code: String(m.code ?? "") });
     codeOrder.push(id);
     // A new task waits behind a badge; the tab you read stays in front.
     if (frontTab === null) frontTab = id;
@@ -792,6 +825,8 @@ function showCoding(m: Message): void {
     if (!codingView || frontTab !== id) unseen.add(id);
   } else if (m.op === "same") {
     t.marked += 1;
+  } else if (m.op === "code") {
+    t.code = String(m.code ?? "");
   } else if (m.op === "solution") {
     Object.assign(t, { solution: String(m.text), streaming: "" });
   } else if (m.op === "unsolved") {
