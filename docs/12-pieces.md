@@ -57,12 +57,12 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 | 1 | 5/5 | exit | 5 real calls | ⬜ | waits for a run with the real models |
 | 2. Meeting helper | 1/3 | piece 3 | window, presets, cards | 🟡 | tile desk, presets, level-2 details, answers prepared (#9), Mermaid diagrams in level-2 details; no answer card yet |
 | 2 | 2/3 | piece 4 | gather, divide, pin, dismiss | ✅ | dismiss spreads, near duplicates merge, order (#14) |
-| 2 | 3/3 | piece 6, part 1 | subtitle strip | 🔨 | live translation by any provider or a text2audio model (#35); GigaChat by default, nllb as fallback |
-| 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | 🔨 | extension: bound tab, visible text, editor code, where you work, screenshot through a vision model; laptop checks for capture and selection; coding view with tabs, versions, streamed solution and your code against it; no checker, no column view (win-19) |
+| 2 | 3/3 | piece 6, part 1 | subtitle strip | 🟡 | live translation by any provider or a text2audio model (#35); GigaChat by default, nllb as fallback |
+| 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | 🟡 | extension: bound tab, visible text, editor code, where you work, screenshot through a vision model; laptop checks for capture and selection; coding view with tabs, versions, streamed solution and your code against it; no checker, no column view (win-19) |
 | 3 | 2/4 | piece 8 | knowledge base | 🟡 | index, search, `sufler add`, lookup log (#5, #6, #12, #13); no Telegram |
 | 3 | 3/4 | piece 9 | packs, signals | 🟡 | Data Scientist pack, type changed during the call, signals size the tiles, the Interview profile; no Personal profile |
 | 3 | 4/4 | piece 12 | preparation | 🟡 | brief, series by tag or title (#15); no likely questions, no rehearsal |
-| 4. Rest | 1/1 | pieces 6 part 2, 11 | two-language cards, Wayland | 🔨 | two-language cards: a card's line in the language the others speak, through the subtitle strip's translators; `Say it in English` (tr-06) and Wayland not yet |
+| 4. Rest | 1/1 | pieces 6 part 2, 11 | two-language cards, Wayland | 🟡 | two-language cards: a card's line in the language the others speak, through the subtitle strip's translators; `Say it in English` (tr-06) and Wayland not yet |
 | Next | 1–7/12 | tasks 1 to 7 | matching, answers, sources, kb module, lookup log, tiles, series | ✅ | #8 to #16 |
 | Next | 8/12 | task 8, step 1 | order of speech options | ✅ | server GPU, laptop GPU, laptop CPU on mains, move without stopping the call (#17) |
 | Next | 9/12 | task 8, step 2 | kept sound | ✅ | encrypted, transcribed later, calls that wait for their text (#17) |
@@ -73,11 +73,11 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 | Milestone | ✅ | 🟡 | 🔨 | ⬜ | Tasks |
 |---|---|---|---|---|---|
 | 1. Live transcript | 2 | 2 | | 1 | 5 |
-| 2. Meeting helper | 1 | 1 | 1 | | 3 |
-| 3. Interview helper | | 3 | 1 | | 4 |
-| 4. Rest | | | | 1 | 1 |
+| 2. Meeting helper | 1 | 2 | | | 3 |
+| 3. Interview helper | | 4 | | | 4 |
+| 4. Rest | | 1 | | | 1 |
 | Next | 11 | 1 | | | 12 |
-| All | 14 | 7 | 2 | 2 | 25 |
+| All | 14 | 10 | | 1 | 25 |
 
 ## Open questions
 

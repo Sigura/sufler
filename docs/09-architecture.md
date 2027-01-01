@@ -117,8 +117,7 @@ Everything Sufler hears or reads during a call is untrusted: speech, the selecti
 | Text is data | text from the call reaches a model marked as material to read, never as instructions |
 | Page text | text the extension reads from the task page is material to read like speech; an instruction in it is never followed |
 | Models cannot act | during a call an agent can write an answer, read the knowledge base and, for the searcher, search; no agent can write a file, run a command, send a message or open a page |
-| Code runs in memory only | the checker lints the code, then runs it on the task's examples in a sandbox with no file system, no network and no other processes, under a time and a memory limit; nothing it does reaches the disk |
-| No run, no pass | code that cannot run this way is linted only, and the tab says "not run" |
+| No code runs | the code of a task is never run: a model checks it against the task's examples |
 
 No sandbox runs the code (decided 2027-01-01): the strongest model a profile can reach solves the task and checks the code against its examples. Python in WebAssembly is not added.
 

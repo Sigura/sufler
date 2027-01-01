@@ -132,7 +132,9 @@ Step 5: the small model on the CPU transcribes worse, so it starts only when you
 
 ### 9. Subtitle strip
 
-To do, added on 2026-12-31. Read docs/12-pieces.md (piece 6, part 1), docs/05-windows.md, docs/09-architecture.md and this page first. Build the subtitle strip: live translation of what others say, shown in the window.
+State: built in src/sufler/subtitles.py and translate.py (pull request #35, merged), with a card's line in the others' language (two-language cards) through the same translators.
+
+Added on 2026-12-31. Read docs/12-pieces.md (piece 6, part 1), docs/05-windows.md, docs/09-architecture.md and this page first. Build the subtitle strip: live translation of what others say, shown in the window.
 
 Step 1, before any build: the docs leave the translator open (an outside model, or the local text2audio models), with a target of 1.5 seconds from the end of a phrase to its translation on screen. Write a script that sends the phrases of a test call one at a time to each translator a profile could use, and prints the median and worst time per phrase. Run it against what the session can reach, say what it could not reach, and give the command to run on the laptop. Stop and wait for the pick.
 
@@ -285,7 +287,7 @@ State on 2027-01-01: recorded in docs/04-answers.md (Profiles), docs/08-store.md
 ## 5. Level-2 details
 
 - A gathered tile grows an explanation, an example and sources, written by a sub agent from my notes and what was said (win-02, win-03). One call per tile.
-- Open: add a diagram, and check the 2 s target in real calls (the details stream, and the time to first words is logged).
+- Diagrams are built. Open: check the 2 s target in real calls (the details stream, and the time to first words is logged).
 
 ## 6. Interviews and presets
 
@@ -308,13 +310,12 @@ State on 2027-01-01: recorded in docs/04-answers.md (Profiles), docs/08-store.md
   - Reads the task text and the whole editor (Monaco, CodeMirror 5 and 6, Ace, plain text), and only reads. Its text is untrusted.
   - Sends each change to the hub over the local WebSocket. Marks where my code differs from the checked solution.
 - Company profile: never send a screenshot to an outside provider. Answer from the selection, or from the talk and the knowledge base, showing the line "no selection; the screen was not read". Never block, never ask (cap-08).
-- No-help rule: a written rule pauses Sufler when it is in text the extension read or in a screenshot.
 - The coding view is built in an interview (win-18): `Code` with a count and a badge, a tab per task (the same task marks its tab, a changed one is a new version with its difference, another one is a new tab), `Next task`, closing with `Undo close`, and the solution from the `answer` stage as it is written. A task heard while nothing was read opens a tab from the phrase. The tab follows the code you type through the extension's events and marks your lines that are not in the solution's code (code-15). Not built yet: the column view on a tile click (win-19), the checker, and following an image-only task by its picture (code-14).
 
 ## 8. Architecture, docs, packaging
 
 - One hub process and one window (the separate Helper is gone).
-- docs/12-pieces.md: every scenario ID in exactly one piece row, checked by a script. Unchecked items go under "Not checked yet".
+- docs/12-pieces.md: every scenario ID in exactly one piece row. No script checks it yet. Unchecked items go under "Not checked yet".
 - Docs style: short plain sentences, tables, no em or en dashes, no bold labels.
 - build-deb.sh aligned with the sibling projects (text2audio, media_viewer, llm_coder, burnis). The speech service is not packaged. Reuse their code where it fits.
 
@@ -343,5 +344,4 @@ State on 2027-01-01: recorded in docs/04-answers.md (Profiles), docs/08-store.md
 - Tune the embedding threshold.
 - Review TinyASR.
 - Run the two roles on the laptop and the server, and check the folder sync and the move to the server's speech (task 8).
-- The coding view.
 - 5 real calls for milestone 1.

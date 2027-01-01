@@ -57,5 +57,4 @@ Where a picture is read faster than words, the card shows one: a table, a diagra
 | Code | Python hub and speech service, TypeScript page |
 | Desktop | X11 now, Wayland behind the same interface later |
 | Screen share | the window stays on a screen you do not share |
-| No-help request | the helper pauses |
 | Languages | English and Russian, mixed calls included; live subtitles for others' speech |

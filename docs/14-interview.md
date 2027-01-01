@@ -42,7 +42,7 @@ With no input from you, every step above still happens. Each input corrects Sufl
 | Shown | the task as captured, the approach in 3 lines, the code with comments, complexity, the check result |
 | Type size | set once per block, from its length; never changed on screen |
 | Text | can be selected and copied |
-| Check | lint, then a run on the task's examples in memory only, with no file system and no network |
+| Check | the strongest model the profile can reach checks the code against the task's examples; no code runs |
 | Your code | with the extension, the tab marks where the code you type differs from the checked solution |
 
 ## A meeting
