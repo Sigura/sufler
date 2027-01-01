@@ -7,11 +7,13 @@
 <link rel="icon" href="data:,">
 <style>
   :root { color-scheme: dark; --bg: #111317; --panel: #181b21; --raised: #20242c; --line: #2a2f38;
-          --text: #e6e8eb; --dim: #8a929f; --faint: #5d6470; --accent: #6cb6ff; --me: #8fd19e;
+          --text: #e6e8eb; --dim: #8a929f; --faint: #808896; --accent: #6cb6ff; --me: #8fd19e;
           --red: #ff5d5d; --amber: #ffc857; --violet: #c4a7ff; --teal: #5fd4c4; --radius: 8px; }
   * { box-sizing: border-box; }
   /* a rule that sets display must not bring back what the page hides */
   [hidden] { display: none !important; }
+  /* a button that is not there now keeps its place, so the others do not move */
+  .away { visibility: hidden; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, sans-serif;
          display: flex; flex-direction: column; }
@@ -36,7 +38,9 @@
   #stop { color: var(--red); border-color: rgb(255 93 93 / 45%); }
   #stop:hover { background: rgb(255 93 93 / 12%); border-color: var(--red); }
   header button.confirm { background: var(--red); color: #fff; border-color: var(--red); }
-  body.offline main, body.offline #done, body.offline #offer { opacity: 0.45; pointer-events: none; }
+  /* the tiles stay readable and scroll: you may still need them while the hub comes back */
+  body.offline main { opacity: 0.7; }
+  body.offline #done, body.offline #offer { opacity: 0.45; pointer-events: none; }
   body.offline #status { color: var(--amber); }
   #help { position: fixed; right: 16px; z-index: 6; width: min(420px, calc(100% - 32px)); padding: 12px 16px;
           background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); font-size: 0.85em;
@@ -44,13 +48,14 @@
   #help table { border-collapse: collapse; width: 100%; }
   #help td { padding: 3px 0; vertical-align: top; }
   #help td:first-child { color: var(--accent); white-space: nowrap; padding-right: 14px; }
-  #alert { display: none; padding: 10px 16px; background: var(--red); color: #fff; font-weight: 600; }
+  #alert { display: none; position: fixed; left: 0; right: 0; z-index: 4; padding: 10px 16px; background: var(--red);
+           color: #fff; font-weight: 600; box-shadow: 0 6px 18px rgb(0 0 0 / 35%); }
   #alert.show { display: block; }
   #alert.show:not(.info) { animation: flash 0.5s 4; }
-  #alert.info { background: rgb(255 200 87 / 14%); color: var(--amber); border-bottom: 1px solid var(--line); }
+  #alert.info { background: #2b2618; color: var(--amber); border-bottom: 1px solid var(--line); }
   #alert .label { font-weight: 400; opacity: 0.85; margin-right: 8px; }
   @keyframes flash { 50% { background: #7a1f1f; } }
-  @media (prefers-reduced-motion: reduce) { #alert.show:not(.info) { animation: none; } button { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { #alert.show:not(.info) { animation: none; } button, .tile { transition: none; } }
   header.late { background: rgb(255 93 93 / 18%); border-bottom-color: var(--red); }
   #warn { padding: 7px 16px; color: var(--amber); background: rgb(255 200 87 / 8%);
           border-bottom: 1px solid var(--line); font-size: 0.85em; }
@@ -93,7 +98,10 @@
   #outline .more { cursor: pointer; }
   #outline .more > .title::after { content: " ›"; color: var(--faint); }
   #outline .sub { color: var(--dim); font-size: 0.85em; font-weight: 600; margin-top: 6px; }
-  #center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #center { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+  #held { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); padding: 3px 12px;
+          border-radius: 999px; background: var(--raised); border: 1px solid var(--line); color: var(--amber);
+          font-size: 0.78em; pointer-events: none; }
   #strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 7px 16px; font-size: 0.88em;
            color: var(--dim); background: var(--panel); border-bottom: 1px solid var(--line); }
   #strip:empty { display: none; }
@@ -102,7 +110,7 @@
   #strip .sep { padding: 0; color: var(--faint); }
   #strip .later { color: var(--faint); }
   #subtitles { padding: 6px 16px; font-size: 0.95em; line-height: 1.4; background: var(--panel);
-               border-bottom: 1px solid var(--line); }
+               border-bottom: 1px solid var(--line); min-height: calc(2.8em + 12px); }
   #subtitles:empty { display: none; }
   #subtitles .line + .line { margin-top: 2px; }
   #subtitles .line:not(:last-child) { color: var(--dim); }
@@ -111,7 +119,9 @@
   #tiles { flex: 1; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start;
            justify-content: center; gap: 8px 14px; padding: 14px 26px; overflow-y: auto; }
   .tile { border-radius: var(--radius); border: 1px solid transparent; --g: var(--dim); cursor: pointer; position: relative; }
-  .tile .kind { font-size: 0.62rem; color: var(--g); }
+  .tile .kind { font-size: 0.72rem; color: var(--g); }
+  .tile { outline: 2px solid transparent; outline-offset: 2px; transition: outline-color 1.5s; }
+  .tile.fresh { outline-color: var(--amber); transition: none; }
   .tile .title { font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
   .tile .line { color: var(--dim); }
   .details .diagram svg { display: block; max-width: 100%; height: auto; max-height: 45vh; margin: 8px 0; }
@@ -136,6 +146,8 @@
   .details { display: none; }
   .r3 .details { display: block; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
   .details p { margin: 0 0 6px; }
+  .details.streaming .explain:empty::before { content: "Writing details…"; color: var(--faint); }
+  .details.failed { color: var(--amber); font-size: 0.9em; }
   .details .example { color: var(--dim); }
   .details .example::before { content: "Example: "; color: var(--faint); }
   .g-agenda { --g: var(--accent); } .g-last { --g: var(--amber); } .g-tasks { --g: var(--red); }
@@ -145,11 +157,11 @@
   .tile .acts [data-act="pin"] { display: none; }
   .tile:hover .acts [data-act="pin"], .tile.pinned .acts [data-act="pin"] { display: inline; }
   .tile:not(.r0) .title { padding-right: 1.8em; }
-  .tile .acts button { font-size: 0.7rem; padding: 1px 6px; line-height: 1.3; }
+  .tile .acts button { font-size: 0.75rem; padding: 2px 8px; line-height: 1.3; min-width: 24px; }
   .tile.pinned .acts [data-act="pin"] { color: var(--accent); border-color: var(--accent); }
   .r0 .acts { position: static; float: right; margin-left: 4px; }
   .r0 .acts [data-act="pin"] { display: none !important; }
-  .r0 .acts button { font-size: 0.62rem; padding: 0 4px; }
+  .r0 .acts button { font-size: 0.72rem; padding: 1px 6px; min-width: 20px; }
   .box .count:not(:empty)::before { content: " · "; }
   .box .count { color: var(--amber); }
   .near { display: flex; flex-direction: column; align-items: center; gap: 4px; width: min-content; }
@@ -288,6 +300,7 @@
     <div id="strip" aria-label="Open section"></div>
     <div id="subtitles" aria-label="Subtitles" aria-live="polite"></div>
     <div id="tiles" aria-live="off"></div>
+    <div id="held" role="status" hidden>New tiles wait while the pointer is on a tile</div>
   </div>
 </main>
 <aside id="debug" aria-label="Debug" hidden></aside>

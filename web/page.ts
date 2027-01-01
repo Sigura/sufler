@@ -34,13 +34,26 @@ let order: string[] = [];
 const talkSize = new Map<string, string>();
 const changedAt = new Map<string, number>();
 let gathered: { tile: string; related: string[] } | null = null;
-// No tile changes size while the pointer is over the tiles: the layout waits until it leaves.
+// No tile changes size while the pointer rests on a tile you may be about to click: the layout
+// waits until it leaves the tile, or stays still for HOLD_MS. A chip says that tiles wait.
 let pointerOver = false;
 let layoutWaiting = false;
+let holdTimer = 0;
+const HOLD_MS = 3000;
+const held = el<HTMLDivElement>("held");
 // Between a reset and the end of the log the hub replays: the board is laid out once at its
 // end, and an old alert does not flash again.
 let replaying = false;
 const NEW_TILE_MS = 300;
+// A tile that came or grew is ringed for a while, so a glance finds what changed.
+const FRESH_MS = 4000;
+const SIZE_ORDER = ["word", "sticker", "card", "large"];
+
+function markFresh(box: HTMLElement): void {
+  box.classList.add("fresh");
+  window.clearTimeout(Number(box.dataset.freshTimer));
+  box.dataset.freshTimer = String(window.setTimeout(() => box.classList.remove("fresh"), FRESH_MS));
+}
 const DOUBLE_CLICK_MS = 250;
 let clickTimer = 0;
 let dividing: string | null = null;
@@ -69,12 +82,17 @@ const asked = new Set<number>();
 let autoAgenda = "";
 // Stop and Private cannot be undone: the first click arms them, a second within CONFIRM_MS acts.
 const CONFIRM_MS = 3000;
+// A second click sooner than this is the same double click, not a confirmation.
+const CONFIRM_AFTER_MS = 400;
 const CONFIRM: Record<string, string> = { stop: "End call?", private: "Make private?" };
-let armed: { id: string; timer: number; label: string } | null = null;
+let armed: { id: string; timer: number; label: string; at: number } | null = null;
 let sectionCount = 0;
 let soundReady = false;
 let titleTimer = 0;
 const TITLE_WAIT_MS = 400;
+// A preset, kind or profile you chose by hand since you named the call: no remembered preset
+// replaces it.
+let presetTouched = false;
 
 function warning(m: Message): string {
   const parts: string[] = [];
@@ -89,8 +107,8 @@ function warning(m: Message): string {
   if (m.kept_notice) parts.push(String(m.kept_notice));
   const ended = Number(m.waiting ?? 0);
   if (ended) parts.push(`${ended} ended call${ended > 1 ? "s wait" : " waits"} for a speech service: the files are written once the kept sound has its text.`);
-  // The hub decides both: LATE_MS and NO_SPEECH_S in hub.py.
-  if (m.late === true) parts.push("The text comes more than 5 s after the talk.");
+  // The hub decides it: NO_SPEECH_S in hub.py. Late text shows in the header, which turns red:
+  // a bar that comes and goes with it would push the tiles down and back.
   if (m.no_speech === true) {
     parts.push("No speech heard for 20 s. Is the right microphone and output chosen in [speech]?");
   }
@@ -107,11 +125,15 @@ function showState(m: Message): void {
   keptBefore = keptNow;
   const listening = m.listening === true;
   const paused = m.paused === true;
-  setInMeeting(listening || paused);
+  // After Stop the microphone is off, and the call stays on screen until its files are written.
+  const stopping = m.stopping === true;
+  setInMeeting(listening || paused || stopping);
   el("dot").className = listening ? "on" : paused ? "paused" : "";
-  const option = m.speech === "keep" || m.speech === "off" ? "" : String(m.speech ?? "");
-  const state = listening ? "Listening" : paused ? "Paused" : "Not listening";
-  el("status").textContent = inMeeting && option ? `${state} · ${option}` : state;
+  const option = m.speech === "keep" || m.speech === "off" || stopping ? "" : String(m.speech ?? "");
+  const state = stopping ? "Not listening · writing the summary…" : listening ? "Listening" : paused ? "Paused" : "Not listening";
+  // LATE_MS in hub.py.
+  const late = m.late === true ? " · text over 5 s late" : "";
+  el("status").textContent = (inMeeting && option ? `${state} · ${option}` : state) + late;
   const packs = (m.packs ?? {}) as Record<string, string>;
   const type = m.kind === "interview" ? ` · ${packs[String(m.pack)] ?? String(m.pack)}` : "";
   el("meta").textContent = inMeeting ? `${String(m.title ?? "")} · ${String(m.profile ?? "")}${type}` : "";
@@ -120,7 +142,10 @@ function showState(m: Message): void {
   fillPacks(callPack, packs, String(m.pack ?? ""));
   callPack.value = String(m.pack ?? "");
   callPack.hidden = !inMeeting || m.kind !== "interview";
-  for (const id of ACTIONS) el(id).hidden = !inMeeting;
+  for (const id of ACTIONS) {
+    el(id).hidden = !inMeeting;
+    el<HTMLButtonElement>(id).disabled = stopping;
+  }
   showCodeButtons();
   showUndoSection();
   el("debug_open").hidden = !inMeeting;
@@ -147,6 +172,7 @@ function openForm(): void {
   offer = titleValue();
   showOffer();
   askBrief();
+  if (document.activeElement === document.body) el("title").focus();
 }
 
 // An agenda the brief filled in, which your own typing replaces.
@@ -229,9 +255,11 @@ function layout(force = false): void {
   if (replaying) return;
   if (pointerOver && !force) {
     layoutWaiting = true;
+    held.hidden = false;
     return;
   }
   layoutWaiting = false;
+  held.hidden = true;
   if (!gathered || orderTimer) {
     place(tiles, order.flatMap(withWords));
     return;
@@ -328,13 +356,25 @@ function showTile(m: Message): void {
     waiting = waiting.filter((o) => o !== id);
     pinned.delete(id);
   }
-  if (m.op !== "remove") talkSize.set(id, String(m.size));
+  let reveal: HTMLElement | null = null;
+  if (m.op !== "remove") {
+    const before = SIZE_ORDER.indexOf(talkSize.get(id) ?? "");
+    const box = tileNodes.get(id);
+    if (box && !replaying && SIZE_ORDER.indexOf(String(m.size)) > before) {
+      markFresh(box);
+      if (m.size === "large") reveal = box;
+    }
+    talkSize.set(id, String(m.size));
+  }
   // The parts of a tile you divided show at once; the tile goes last, after its parts came.
   // A tile you dismissed goes at once too.
   const yours = m.op === "remove" && (dividing === id || dismissing === id);
   if (m.op === "add" && waiting.includes(id)) showCount();
   else layout(yours);
   if (yours) dividing = dismissing = null;
+  // The subject of the talk now may have grown below the fold; a selection keeps its place.
+  const selecting = !(getSelection()?.isCollapsed ?? true);
+  if (reveal?.isConnected && !layoutWaiting && !selecting) reveal.scrollIntoView({ block: "nearest" });
 }
 
 // The details grow in place inside the tile: nothing else in the frame moves.
@@ -410,17 +450,27 @@ function showDetails(m: Message): void {
 function streamDetails(m: Message): void {
   const box = tileNodes.get(String(m.tile));
   if (!box) return;
-  let part = box.querySelector<HTMLElement>(".details.streaming");
   if (m.clear === true) {
-    part?.remove();
+    box.querySelector(".details.streaming")?.remove();
+    // Gathered again, the tile gets a new call: written details stay once they came.
+    if (!box.querySelector(".details")) {
+      box.append(node("div", "details failed", "No model wrote the details: gather the tile again to try once more."));
+    }
     return;
   }
+  writingPart(box).querySelector(".explain")?.append(String(m.more));
+}
+
+// Until the first words come, an empty explanation reads "Writing details…".
+function writingPart(box: HTMLElement): HTMLElement {
+  let part = box.querySelector<HTMLElement>(".details.streaming");
   if (!part) {
+    box.querySelector(".details.failed")?.remove();
     part = node("div", "details streaming");
     part.append(node("p", "explain", ""));
     box.append(part);
   }
-  part.querySelector(".explain")?.append(String(m.more));
+  return part;
 }
 
 function showPin(m: Message): void {
@@ -435,6 +485,9 @@ function showFocus(m: Message): void {
   if (!gathered) waiting = [];
   stopOrderTimer();
   if (gathered && gathered.related.length > 1) orderTimer = window.setTimeout(orderCame, ORDER_WAIT_MS);
+  // The hub writes the details of a tile once; until they come the tile says it waits.
+  const box = gathered ? tileNodes.get(gathered.tile) : undefined;
+  if (box && !replaying && !box.querySelector(".details:not(.failed)")) writingPart(box);
   layout(true); // your own click never waits for the pointer to leave
 }
 
@@ -452,7 +505,8 @@ function setCanUndo(can: boolean): void {
 }
 
 function showUndo(): void {
-  el("undo_dismiss").hidden = !inMeeting || !canUndo;
+  el("undo_dismiss").hidden = !inMeeting;
+  el("undo_dismiss").classList.toggle("away", !canUndo);
 }
 
 function tileAt(event: Event): string | null {
@@ -500,6 +554,7 @@ function showBrief(m: Message): void {
 function showAlert(label: string, text: string, info = false): void {
   alertBar.replaceChildren(node("span", "label", label), document.createTextNode(text));
   alertBar.classList.toggle("info", info);
+  alertBar.style.top = underHeader(); // over the tiles, which keep their place
   alertBar.classList.remove("show");
   void alertBar.offsetWidth; // restarts the flash when alerts follow each other
   alertBar.classList.add("show");
@@ -680,7 +735,8 @@ function clearLive(): void {
 }
 
 function showUndoSection(): void {
-  el("undo_section").hidden = !inMeeting || sectionCount < 2;
+  el("undo_section").hidden = !inMeeting;
+  el("undo_section").classList.toggle("away", sectionCount < 2);
 }
 
 function titleValue(): string {
@@ -699,9 +755,12 @@ function undoDismiss(): void {
 
 function start(): void {
   if (offer === null || !soundReady) return;
+  // Enter pressed before the title's last preset could be offered: the hub applies it.
+  const remembered = titleTimer !== 0 && !presetTouched;
   window.clearTimeout(titleTimer);
+  titleTimer = 0;
   offer = titleValue();
-  send({ type: "start", title: offer, agenda: el<HTMLTextAreaElement>("agenda").value, ...preset() });
+  send({ type: "start", title: offer, agenda: el<HTMLTextAreaElement>("agenda").value, ...preset(), remembered });
 }
 
 function disarm(): void {
@@ -721,9 +780,10 @@ for (const id of ACTIONS) {
       const label = button.textContent ?? "";
       button.classList.add("confirm");
       button.textContent = CONFIRM[id];
-      armed = { id, timer: window.setTimeout(disarm, CONFIRM_MS), label };
+      armed = { id, timer: window.setTimeout(disarm, CONFIRM_MS), label, at: performance.now() };
       return;
     }
+    if (armed && performance.now() - armed.at < CONFIRM_AFTER_MS) return;
     disarm();
     send({ type: "action", name: id });
   });
@@ -739,7 +799,9 @@ el("debug_open").addEventListener("click", toggleDebug);
 // call is named from its talk after it ends.
 el("title").addEventListener("input", () => {
   window.clearTimeout(titleTimer);
+  presetTouched = false;
   titleTimer = window.setTimeout(() => {
+    titleTimer = 0;
     if (inMeeting || offer === null) return; // the call started, or ended, meanwhile
     presetPending = true;
     openForm();
@@ -754,17 +816,35 @@ el("new_call").addEventListener("click", () => {
   openForm();
   el("title").focus();
 });
-for (const id of ["profile", "kind", "pack"]) el(id).addEventListener("change", askBrief);
+for (const id of ["profile", "kind", "pack"]) {
+  el(id).addEventListener("change", () => {
+    presetTouched = true;
+    askBrief();
+  });
+}
 el("callpack").addEventListener("change", () => send({ type: "pack", pack: el<HTMLSelectElement>("callpack").value }));
-tiles.addEventListener("pointerenter", () => { pointerOver = true; });
+function release(): void {
+  window.clearTimeout(holdTimer);
+  pointerOver = false;
+  if (layoutWaiting) layout();
+}
+
 tiles.addEventListener("pointerover", (event) => {
   hovered = tileAt(event);
   if (hovered) pointedAt(hovered);
 });
+tiles.addEventListener("pointermove", (event) => {
+  if (!tileAt(event)) {
+    release();
+    return;
+  }
+  pointerOver = true;
+  window.clearTimeout(holdTimer);
+  holdTimer = window.setTimeout(release, HOLD_MS);
+});
 tiles.addEventListener("pointerleave", () => {
-  pointerOver = false;
   hovered = null;
-  if (layoutWaiting) layout();
+  release();
 });
 tiles.addEventListener("click", (event) => {
   const id = clickedTile(event);

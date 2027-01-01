@@ -346,10 +346,13 @@ class Hub:
         if not meeting or self.stopping:
             return
         self.stopping = True
+        # Writing the summary can take a while: the page says so at once.
+        self._announce()
         try:
             await self._finish(meeting)
         finally:
             self.stopping = False
+            self._announce()
 
     async def _finish(self, meeting: Meeting) -> None:
         sound, self.sound, self.sound_trouble, self.speech_option = self.sound, None, "", ""
@@ -561,8 +564,9 @@ class Hub:
         m = self.meeting
         return {
             "type": "state",
-            "listening": bool(m and not m.paused),
-            "paused": bool(m and m.paused),
+            "listening": bool(m and not m.paused and not self.stopping),
+            "stopping": self.stopping,
+            "paused": bool(m and m.paused and not self.stopping),
             "profile": m.profile if m else None,
             "title": m.header.get("title") if m else None,
             "kind": m.header.get("kind", "meeting") if m else None,
@@ -626,16 +630,24 @@ class Hub:
         elif kind == "start" and not m and self.config.speech:
             agenda = [line.strip("-*• \t") for line in str(msg.get("agenda", "")).splitlines()]
             agenda = [line for line in agenda if line]
-            if profile in self.config.profiles:
+            title = str(msg.get("title", ""))[:200]
+            chosen = {"kind": call_kind, "pack": str(msg.get("pack") or ""), "profile": profile}
+            # Started before the page offered the title's last preset, with nothing chosen by
+            # hand: the preset applies all the same (win-11).
+            if msg.get("remembered"):
+                chosen |= brief.preset(self.config.kb, title) or {}
+            if chosen["kind"] == "interview":
+                chosen["profile"] = "interview"
+            if chosen["profile"] in self.config.profiles:
                 if self.last_sound:
                     await self.last_sound.close()
                     self.last_sound = None
                 self.start(
-                    profile,
+                    chosen["profile"],
                     agenda,
-                    str(msg.get("title", ""))[:200],
-                    str(msg.get("kind") or "meeting"),
-                    str(msg.get("pack") or ""),
+                    title,
+                    chosen["kind"] if chosen["kind"] in ("meeting", "interview") else "meeting",
+                    chosen["pack"],
                 )
         elif kind == "confirm_cpu" and m and self.sound:
             self.sound.confirm_cpu()

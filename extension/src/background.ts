@@ -221,20 +221,32 @@ async function bind(tab: chrome.tabs.Tab): Promise<void> {
 
 // Shown inside the page, in a closed shadow root so the page's styles don't touch it; the text is
 // copied while the page still has the focus the hotkey left it.
-function showCopied(text: string, error: string, note = ""): void {
-  const host = document.createElement("div");
-  const root = host.attachShadow({ mode: "closed" });
-  const box = document.createElement("div");
-  box.style.cssText =
-    "position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:420px;padding:10px 14px;" +
-    "background:#1f2937;color:#f9fafb;font:13px/1.4 sans-serif;border-radius:8px;white-space:pre-wrap;" +
-    "max-height:40vh;overflow:auto;box-shadow:0 4px 16px rgba(0,0,0,.3)";
-  root.append(box);
-  document.documentElement.append(host);
+// One toast per page: "reading" stays until the answer takes its place.
+function showCopied(text: string, error: string, note = "", pending = false): void {
+  const g = globalThis as { suflerToast?: { host: HTMLElement; box: HTMLElement; timer: number } };
+  let t = g.suflerToast;
+  if (!t || !t.host.isConnected) {
+    const host = document.createElement("div");
+    const root = host.attachShadow({ mode: "closed" });
+    const box = document.createElement("div");
+    box.style.cssText =
+      "position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:420px;padding:10px 14px;" +
+      "background:#1f2937;color:#f9fafb;font:13px/1.4 sans-serif;border-radius:8px;white-space:pre-wrap;" +
+      "max-height:40vh;overflow:auto;box-shadow:0 4px 16px rgba(0,0,0,.3)";
+    root.append(box);
+    document.documentElement.append(host);
+    t = g.suflerToast = { host, box, timer: 0 };
+  }
+  const toast = t;
+  clearTimeout(toast.timer);
   const done = (note: string) => {
-    box.textContent = note;
-    setTimeout(() => host.remove(), 5000);
+    toast.box.textContent = note;
+    toast.timer = setTimeout(() => toast.host.remove(), 5000) as unknown as number;
   };
+  if (pending) {
+    toast.box.textContent = note;
+    return;
+  }
   if (error) return done(`Sufler: ${error}`);
   if (note) return done(note);
   navigator.clipboard.writeText(text).then(
@@ -349,8 +361,8 @@ async function capture(tabId: number, windowId: number): Promise<{ image: string
   return prepare(tabId, await chrome.tabs.captureVisibleTab(windowId, { format: "png" }));
 }
 
-async function toast(tabId: number, text: string, error: string, note = ""): Promise<void> {
-  await chrome.scripting.executeScript({ target: { tabId }, func: showCopied, args: [text, error, note] });
+async function toast(tabId: number, text: string, error: string, note = "", pending = false): Promise<void> {
+  await chrome.scripting.executeScript({ target: { tabId }, func: showCopied, args: [text, error, note, pending] });
 }
 
 async function copyText(tab: chrome.tabs.Tab): Promise<void> {
@@ -368,6 +380,8 @@ async function copyText(tab: chrome.tabs.Tab): Promise<void> {
     return;
   }
   const shot = await capture(tab.id, tab.windowId);
+  // After the capture, or the notice would be in the picture.
+  await toast(tab.id, "", "", "Sufler is reading the text…", true);
   const id = crypto.randomUUID();
   const reply = new Promise<{ text?: string; error?: string }>((resolve) => {
     waiting.set(id, resolve);

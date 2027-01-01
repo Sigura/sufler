@@ -129,7 +129,7 @@ function showCode(): void {
     parts.push({ key: key("solution"), sig: text || String(t.unsolved), make: () => {
       const solution = node("div", "solution size-m");
       if (text) solution.append(...solutionNodes(text));
-      else solution.append(node("p", "waiting", t.unsolved ? "No model answered." : "Solving…"));
+      else solution.append(node("p", "waiting", t.unsolved ? "No model answered. The Debug panel (`) shows each call and its error." : "Solving…"));
       return solution;
     } });
     if (t.code) parts.push({ key: key("mine"), sig: `${t.code}\0${t.solution}`, make: () => yourCode(t) });

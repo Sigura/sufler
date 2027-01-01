@@ -114,8 +114,7 @@ class Gathered:
                 m.emit("details", tile=tile_id, **found)
                 written = True
         finally:
-            # A call that failed or was cancelled takes back the half the page shows.
+            # A call that failed or was cancelled takes back the half the page shows, or its
+            # "Writing details…" when nothing came.
             clear = {"type": "details_text", "tile": tile_id, "clear": True}
-            end_stream(
-                self._writing, tile_id, clear if shown and not written else None, m.on_stream
-            )
+            end_stream(self._writing, tile_id, None if written else clear, m.on_stream)

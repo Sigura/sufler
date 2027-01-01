@@ -557,6 +557,42 @@ async def test_win_11_the_last_preset_of_a_title_is_offered(
     assert "Secret" not in (config.kb / "presets.json").read_text()
 
 
+async def test_win_11_a_start_before_the_offer_takes_the_last_preset(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(title="Acme", kind="interview")
+        await rig.stop()
+        # Enter pressed right after typing the title: the page had no time to offer the preset.
+        rig.messages.clear()
+        await rig.start(title="Acme", kind="meeting", profile="company", remembered=True)
+        await until(lambda: rig.last_state()["listening"])
+        assert (rig.last_state()["kind"], rig.last_state()["profile"]) == ("interview", "interview")
+        await rig.stop()
+        # A kind you chose by hand stays.
+        rig.messages.clear()
+        await rig.start(title="Acme", kind="meeting", profile="company", remembered=False)
+        await until(lambda: rig.last_state()["listening"])
+        assert (rig.last_state()["kind"], rig.last_state()["profile"]) == ("meeting", "company")
+        await rig.stop()
+
+
+async def test_stop_says_at_once_that_the_summary_is_being_written(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(title="Sync")
+        rig.messages.clear()
+        await rig.stop()
+        kinds = [
+            (m["type"], m.get("stopping")) for m in rig.messages if m["type"] in ("state", "done")
+        ]
+        assert kinds[0] == ("state", True) and ("done", None) in kinds
+        first = next(m for m in rig.messages if m["type"] == "state")
+        assert not first["listening"] and not first["paused"]
+        assert rig.last_state()["stopping"] is False
+
+
 def test_each_role_is_one_command(
     tmp_path: Path, config: Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
