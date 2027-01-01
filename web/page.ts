@@ -5,7 +5,7 @@
 import { closeDebug, pointedAt, resetDebug, showDebug, toggleDebug } from "./debug.js";
 import { resetDone, showDone, showVoice } from "./done.js";
 import { codingKey, resetCoding, showCodeButtons, showCoding, streamCoding } from "./coding.js";
-import { el, inMeeting, node, patch, place, send, setInMeeting, setSocket, underHeader } from "./common.js";
+import { el, inMeeting, node, patch, send, setInMeeting, setSocket, underHeader } from "./common.js";
 import type { Message } from "./common.js";
 
 interface Section { id: number; title: string; level: number; open: boolean; grey: boolean; t: string; phrases: number; lines: string[] }
@@ -238,6 +238,12 @@ function layout(force = false): void {
   const restSize = (id: string) => (pinned.has(id) ? talkSize.get(id) ?? "sticker" : "sticker");
   place(tiles, [frame, ...rest.flatMap((id) => sized(id, restSize(id)) ?? [])]);
   showCount();
+}
+
+// Moving the same tiles back into place would still drop a selection or focus inside them.
+function place(into: HTMLElement, boxes: HTMLElement[]): void {
+  const now = into.children;
+  if (boxes.length !== now.length || boxes.some((b, i) => b !== now[i])) into.replaceChildren(...boxes);
 }
 
 // The frame of the gathered tiles is one node, so laying out again keeps what is inside it.
