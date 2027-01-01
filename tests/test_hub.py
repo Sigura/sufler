@@ -257,6 +257,24 @@ async def test_a_stored_call_is_searchable_once_you_built_the_index(
     assert any(h.path.startswith("meetings/") for h in found)
 
 
+async def test_a_call_that_ended_never_logs_into_the_next_one(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(title="First")
+        first = rig.hub.gate
+        assert first is not None
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+        await rig.start(title="Second")
+        second = rig.hub.meeting
+        assert second is not None and second.header["title"] == "Second"
+        # A late call of the first one, as when its kept sound gets its text and files later.
+        first._log_call(stage="summary", provider="late", model="m")
+        calls = [e for e in read_log(second.log.path) if e["type"] == "call"]
+        assert not [c for c in calls if c.get("provider") == "late"]
+
+
 async def test_your_own_name_in_your_own_speech_raises_no_alert(
     tmp_path: Path, config: Config, script: Script
 ) -> None:

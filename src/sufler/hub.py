@@ -123,10 +123,13 @@ class Hub:
 
     # ── meeting life ────────────────────────────────────────────────────────
 
-    def _gate(self, profile: str) -> Gate:
+    def _gate(self, profile: str, meeting: Meeting | None = None) -> Gate:
+        """A Gate whose calls go to `meeting`'s log while it is open; a call that ends and writes
+        its files later, while another call runs, must not log into that one."""
+
         def log_call(**fields: Any) -> None:
-            if self.meeting and not self.meeting.ended:
-                self.meeting.emit("call", **fields)
+            if meeting and not meeting.ended:
+                meeting.emit("call", **fields)
 
         return Gate(
             self.config.profile(profile), log_call, self.chat, self.embed, self.machine, self.see
@@ -134,7 +137,7 @@ class Hub:
 
     def _attach(self, meeting: Meeting) -> None:
         self.meeting = meeting
-        self.gate = meeting.gate = self._gate(meeting.profile)
+        self.gate = meeting.gate = self._gate(meeting.profile, meeting)
         meeting.on_stream = self._broadcast
         self.last_heard = time.monotonic()
         self.speech_logged, self.debug_tile = None, None
@@ -334,7 +337,7 @@ class Hub:
         meeting.log.listeners = listeners
         if self.gate:
             self.gate.close()
-        self.gate = meeting.gate = self._gate("private")
+        self.gate = meeting.gate = self._gate("private", meeting)
         self.pointer.write_text(str(new))
         self._announce()
 
@@ -423,7 +426,7 @@ class Hub:
                 continue
             meeting = Meeting.resume(path, self.config)
             self._drop_old(meeting, owner.parent)
-            meeting.gate = self._gate(meeting.profile)
+            meeting.gate = self._gate(meeting.profile, meeting)
             sound = Sound(
                 speech,
                 [],
