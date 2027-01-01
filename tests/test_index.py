@@ -749,6 +749,9 @@ def test_a_pdf_is_added_as_markdown_with_its_headings_and_tables(
     assert "skipped" in out and "broken.pdf: not readable" in out
     headings = (notes / "headings.md").read_text(encoding="utf-8")
     heads = [ln.lstrip("# ") for ln in headings.splitlines() if ln.startswith("#")]
+    # docling writes every heading as ##: the first one names the copy.
+    assert "title: Release plan" in headings
+    assert "title: План релиза" in (notes / "russian.md").read_text(encoding="utf-8")
     assert heads == ["Release plan", "Rollback", "Budget"]
     digest = hashlib.sha256((src / "headings.pdf").read_bytes()).hexdigest()
     assert f"source: {src / 'headings.pdf'}" in headings and f"source_hash: {digest}" in headings

@@ -100,7 +100,8 @@ class Meeting:
         self.first_picked: str | None = None  # the title of the first tile you clicked
         self._details: set[asyncio.Task[None]] = set()
         self._translations: set[asyncio.Task[None]] = set()
-        self._call_lang = ""  # the language the others spoke last
+        self._call_lang = ""  # the language the others speak
+        self._other_lang = ""  # another language, heard in the last phrase only
         self._saying: set[tuple[str, str]] = set()
         self._warming: asyncio.Task[None] | None = None
         self._warmed = False
@@ -128,7 +129,10 @@ class Meeting:
             self._say_card(event["id"])
         elif type_ == "phrase" and event.get("speaker") == "others":
             lang = event.get("lang", "en")
-            if lang != self._call_lang:
+            # One phrase in another language may be a misheard one or a quote: the call's
+            # language changes on the second phrase in a row, or on the first of the call.
+            self._other_lang = lang if lang != self._call_lang and lang != self._other_lang else ""
+            if lang != self._call_lang and (not self._call_lang or not self._other_lang):
                 self._call_lang = lang
                 for tile_id in list(self.tiles):
                     self._say_card(tile_id)

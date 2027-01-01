@@ -416,8 +416,24 @@ async def test_a_card_line_in_a_language_the_others_left_is_not_shown(
 ) -> None:
     card(meeting, "prep-1", "Crash rate fell to 0.2%")
     # The Russian wording is asked for, then the others go back to English before it comes.
-    for n, lang in enumerate(["ru", "en"], 1):
+    for n, lang in enumerate(["ru", "en", "en"], 1):
         meeting.emit("phrase", t=f"12:00:0{n}.0", id=n, speaker="others", name="Anna", lang=lang,
                      text="...")  # fmt: skip
     await meeting.finish()
     assert card_lines(meeting) == []
+
+
+async def test_one_phrase_in_another_language_does_not_change_the_cards(
+    meeting: Meeting, script: Script
+) -> None:
+    """A misheard phrase or a quote: the others' language changes on the second phrase in a row."""
+    await hear(meeting, 0, "Какой сейчас процент падений?", "ru")
+    card(meeting, "prep-1", "Crash rate fell to 0.2%")
+    await hear(meeting, 2, "Rollback", "en")
+    await hear(meeting, 4, "Откат готов?", "ru")
+    await hear(meeting, 6, "Yes, the old build is ready.", "en")
+    assert meeting._call_lang == "ru"
+    await hear(meeting, 8, "And the release is on Friday.", "en")
+    assert meeting._call_lang == "en"
+    await meeting.finish()
+    assert [e["lang"] for e in card_lines(meeting)] == ["ru"]
