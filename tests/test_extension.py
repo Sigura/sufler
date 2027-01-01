@@ -7,17 +7,20 @@ import base64
 import hashlib
 import json
 import subprocess
+import textwrap
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import pytest
 from conftest import LOCAL, OUTSIDE, Script, make_config
 from test_hub import Rig
 from websockets.exceptions import InvalidStatus
 
+from sufler import config as config_module
 from sufler import tasks
-from sufler.config import Config, ProviderConfig
-from sufler.provider import ProviderError
+from sufler.config import Config, ConfigError, Profile, ProviderConfig
+from sufler.provider import Gate, ProviderError
 
 ROOT = Path(__file__).parent.parent
 PAGES = ROOT / "extension/test/pages"
@@ -29,14 +32,18 @@ VISION_OUTSIDE = replace(OUTSIDE, name="giga", vision_model="giga-vl")
 class Eyes:
     """Stands in for the vision models: reads a fixed text and records who was asked."""
 
-    def __init__(self, down: tuple[str, ...] = ()) -> None:
+    def __init__(self, down: tuple[str, ...] = (), busy_once: tuple[str, ...] = ()) -> None:
         self.asked: list[tuple[str, str]] = []
         self.down = down
+        self.busy = set(busy_once)  # answer 503 the first time
 
     def __call__(self, provider: ProviderConfig, system: str, png: str) -> tuple[str, int]:
         self.asked.append((provider.name, png))
         if provider.name in self.down:
             raise ProviderError(f"{provider.name} unreachable")
+        if provider.name in self.busy:
+            self.busy.discard(provider.name)
+            raise ProviderError(f"{provider.name} returned 503: busy", 503)
         return "Problem 2. Shortest subarray.", 11
 
 
@@ -167,6 +174,72 @@ async def test_a_private_call_reads_screenshots_with_local_models_only(
         await until(lambda: events(rig, "task"))
         await ext.close()
     assert [name for name, _ in eyes.asked] == ["local"]
+
+
+VISION_TOML = """
+[providers.gpu-vision]
+url = "http://127.0.0.1:8196/v1"
+model = "qwen"
+vision_model = "qwen"
+local = true
+
+[providers.gigachat]
+url = "https://api.aistudio.giga.chat/v1"
+model = "GigaChat-4-37B-A4B"
+vision_model = "GigaChat-4-37B-A4B"
+
+[providers.deepseek]
+url = "https://api.deepseek.com"
+model = "deepseek-flash"
+vision_model = "deepseek-flash"
+
+[profiles.company]
+providers = ["gigachat", "deepseek"]
+vision = {vision}
+"""
+
+
+def vision_of(tmp_path: Path, vision: str) -> tuple[str, ...]:
+    path = tmp_path / "config.toml"
+    path.write_text(textwrap.dedent(VISION_TOML.format(vision=vision)))
+    return tuple(p.name for p in config_module.load(path).profile("company").vision)
+
+
+def test_a_profile_may_give_screenshots_their_own_order(tmp_path: Path) -> None:
+    order = '["gigachat", "gpu-vision", "deepseek"]'
+    assert vision_of(tmp_path, order) == ("gigachat", "gpu-vision", "deepseek")
+    with pytest.raises(ConfigError, match="unknown providers"):
+        vision_of(tmp_path, '["laptop-vision"]')
+    path = tmp_path / "config.toml"
+    path.write_text(
+        VISION_TOML.format(vision="[]") + '\n[profiles.private]\nvision = ["gigachat"]\n'
+    )
+    with pytest.raises(ConfigError, match="local providers only"):
+        config_module.load(path)
+
+
+async def test_screenshots_follow_the_vision_order_and_retry_a_503_once() -> None:
+    giga, deepseek = (
+        replace(VISION_OUTSIDE, name="gigachat"),
+        replace(VISION_OUTSIDE, name="deepseek"),
+    )
+    profile = Profile("company", (giga, deepseek), True, vision=(giga, VISION_LOCAL, deepseek))
+    calls: list[dict[str, Any]] = []
+    eyes = Eyes(busy_once=("gigachat",))
+    gate = Gate(profile, lambda **f: calls.append(f), see=eyes)
+    assert await gate.read_image("read", "cG5n") == "Problem 2. Shortest subarray."
+    assert [name for name, _ in eyes.asked] == ["gigachat", "gigachat"]
+    assert [(c["provider"], c.get("retry", False), "error" in c) for c in calls] == [
+        ("gigachat", True, True),
+        ("gigachat", False, False),
+    ]
+    eyes = Eyes(down=("gigachat",))
+    gate = Gate(profile, lambda **f: None, see=eyes)
+    await gate.read_image("read", "cG5n")
+    assert [name for name, _ in eyes.asked] == [
+        "gigachat",
+        "local",
+    ]  # the local one before DeepSeek
 
 
 async def test_the_extension_reads_the_bound_tab_in_chromium(
