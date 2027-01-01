@@ -29,6 +29,7 @@ read = "en"
 # model = "local"
 # embed_model = "bge-m3"  # optional: the topic-shift flag; in the private profile, the index
 # local = true            # allowed only for a loopback or private address, or a host in local_hosts
+# vision_model = "local"  # optional: reads screenshots of a task; a llama-server with --mmproj
 
 # [providers.deepseek]
 # url = "https://api.deepseek.com"
@@ -38,6 +39,7 @@ read = "en"
 # local_hosts = ["gpu.lan"]
 
 # A profile calls only the providers it lists, in this order. Private always uses local ones only.
+# A screenshot goes to the listed providers with a vision_model, in the same order.
 [profiles.company]
 providers = []
 # A stage can name one of the profile's providers, and a model of it; that stage then calls only
@@ -79,6 +81,7 @@ class ProviderConfig:
     key_env: str = ""
     local: bool = False
     embed_model: str = ""  # for the topic-shift flag; none means no such flag
+    vision_model: str = ""  # reads screenshots; none means this provider gets no image
 
 
 @dataclass(frozen=True)
@@ -280,6 +283,7 @@ def load(path: Path = CONFIG_PATH) -> Config:
                 p.get("key_env", ""),
                 p.get("local", False),
                 p.get("embed_model", ""),
+                p.get("vision_model", ""),
             )
         except KeyError as exc:
             raise ConfigError(f"{path}: provider '{name}' has no {exc}") from exc

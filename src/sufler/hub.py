@@ -26,7 +26,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
-from . import report, writer
+from . import report, tasks, writer
 from .config import (
     CONFIG_PATH,
     SETTINGS_NAME,
@@ -40,7 +40,7 @@ from .events import Event, EventLog, clock, read_log
 from .kb import index as kb_index
 from .kb import write_whole
 from .meeting import Meeting
-from .provider import Chat, Embed, Gate, ProviderError, chat_once, embed_batch
+from .provider import Chat, Embed, Gate, ProviderError, See, chat_once, embed_batch, read_image
 from .sound import Kept, Sound, parec, started
 
 TICK_S = 0.5
@@ -73,9 +73,11 @@ class Hub:
         state: Path | None = None,
         chat: Chat = chat_once,
         embed: Embed = embed_batch,
+        see: See = read_image,
     ):
         self.chat = chat
         self.embed = embed
+        self.see = see
         self.config = config
         self.hosts = {"127.0.0.1", "localhost", *allow_hosts}
         self.state = state or state_dir()
@@ -112,6 +114,7 @@ class Hub:
         self.debug_tile: str | None = None
         self.debug_sent = 0.0
         self.speech_logged: tuple[str, int] | None = None
+        self.reading: set[asyncio.Task[None]] = set()  # screenshots with a vision model
 
     # ── meeting life ────────────────────────────────────────────────────────
 
@@ -120,7 +123,9 @@ class Hub:
             if self.meeting and not self.meeting.ended:
                 self.meeting.emit("call", **fields)
 
-        return Gate(self.config.profile(profile), log_call, self.chat, self.embed, self.machine)
+        return Gate(
+            self.config.profile(profile), log_call, self.chat, self.embed, self.machine, self.see
+        )
 
     def _attach(self, meeting: Meeting) -> None:
         self.meeting = meeting
@@ -694,10 +699,19 @@ class Hub:
                 if not isinstance(msg, dict):
                     continue
                 if role is None:
+                    # The extension's origin speaks only as the extension, the page's only as it.
+                    from_extension = ws.request is not None and (
+                        ws.request.headers.get("Origin") == tasks.EXTENSION_ORIGIN
+                    )
                     role = msg.get("hello")
-                    if role != "page":
+                    if role != ("extension" if from_extension else "page"):
                         return
-                    await self._welcome(ws)
+                    if role == "page":
+                        await self._welcome(ws)
+                    else:
+                        await self._status(ws)
+                elif role == "extension":
+                    await self._from_extension(ws, msg)
                 else:
                     await self._from_page(ws, msg)
         except ConnectionClosed:
@@ -705,6 +719,44 @@ class Hub:
         finally:
             self.pages.discard(ws)
             self.debug_pages.discard(ws)
+
+    async def _status(self, ws: ServerConnection, why: str = "") -> None:
+        """Tells the extension whether a call takes what it sends, for its badge."""
+        m = self.meeting
+        call = bool(m and not self.stopping)
+        await ws.send(json.dumps({"type": "status", "call": call, **({"why": why} if why else {})}))
+
+    async def _from_extension(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+        m, kind = self.meeting, msg.get("type")
+        if not m or self.stopping:
+            await self._status(ws, "no call running")
+        elif kind == "task":
+            fields = tasks.task_fields(msg)
+            if fields is None:
+                await self._status(ws, "not a task page")
+                return
+            m.emit("task", **fields)
+            await self._status(ws)
+        elif kind == "screenshot":
+            png = tasks.screenshot_png(msg)
+            if png is None:
+                await self._status(ws, "not a screenshot of a task page")
+                return
+            url, title = str(msg["url"])[:2000], str(msg.get("title") or "")[:300]
+            task = asyncio.create_task(self._read_screenshot(m, png, url, title))
+            self.reading.add(task)
+            task.add_done_callback(self.reading.discard)
+            await self._status(ws)
+
+    async def _read_screenshot(self, m: Meeting, png: str, url: str, title: str) -> None:
+        gate = m.gate
+        text = await gate.read_image(tasks.READ_PROMPT, png) if gate else None
+        if m is not self.meeting or m.ended:
+            return
+        if text is None:
+            m.emit("task_unread", source="screenshot", url=url)
+        else:
+            m.emit("task", source="screenshot", url=url, title=title, text=text[: tasks.MAX_TEXT])
 
     async def _welcome(self, ws: ServerConnection) -> None:
         """A screen is a view of the log: a page that opens late gets the whole log first."""
@@ -729,7 +781,7 @@ class Hub:
             return connection.respond(HTTPStatus.FORBIDDEN, "unknown host\n")
         if "Upgrade" in request.headers:
             origin = request.headers.get("Origin", "")
-            if origin == f"http://{host}":
+            if origin in (f"http://{host}", tasks.EXTENSION_ORIGIN):
                 return None
             return connection.respond(HTTPStatus.FORBIDDEN, "unknown origin\n")
         if request.path not in STATIC:
@@ -762,7 +814,9 @@ class Hub:
         self.recover()
         self._resume_waiting()
         self._reindex()
-        async with serve(self._handle, host, port, process_request=self._request):
+        async with serve(
+            self._handle, host, port, process_request=self._request, max_size=tasks.MAX_MESSAGE
+        ):
             if ready:
                 ready.set()
             await self._tick()

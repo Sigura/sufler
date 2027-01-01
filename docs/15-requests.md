@@ -161,6 +161,13 @@ Before the build, answer three questions and wait:
 
 The docs list several things as not checked on Plasma 5.27 with X11 (capturing a covered window, a screenshot every 2 seconds). Write a script for each to run on the laptop, and say what output to send back. Do not start the extension. Run scripts/check.sh before each pull request and update the Progress table in docs/12-pieces.md.
 
+State on 2027-01-01. The three answers:
+- Vision: on 20 made-up code, slide, chat and task pages, 10 Russian, 9 English and 1 mixed (`scripts/measure-vision.sh`, its own pull request), Qwen3.8-27B Q6_K on the 4090 misread 0.4% of characters, GigaChat-4-37B 1.0%, GigaChat-3.5-Omni 1.6% and deepseek-flash 4.4%, the misreads mostly in 11 to 13 pt Russian text. The order for the laptop: the server's Qwen3.8-27B Q6_K, GigaChat, DeepSeek, then the smallest local build that reads well enough.
+- Checker: no Python in WebAssembly. The strongest model a profile can reach solves and checks the code (Claude, Copilot, DeepSeek, llm_coder's local DeepSeek flash last).
+- Extension: approved, and built first, since it reads the visible text, the whole code and where you work without pictures; a screenshot is taken on a hotkey only.
+
+The laptop scripts are in pull request #39 (merged). So the order became: the extension (task 13, with its screenshot hotkey), then the coding view, then following changes from the extension's events. The extension is built in src/sufler/tasks.py, the hub's `extension` client and extension/ (this pull request); tests/test_extension.py runs it in Playwright's Chromium against the real hub.
+
 ### 11. Two-language cards, after task 9 is merged
 
 To do, added on 2026-12-31. Read docs/12-pieces.md (piece 6, part 2) and docs/04-answers.md first. Build two-language cards: a card's text in the language of the call and in yours, using the translator and the Gate rules of the subtitle strip. A translation never delays a tile's size or its first line. Add scenario tests, run scripts/check.sh, open one pull request and update the Progress table. Nothing for Wayland.
@@ -178,6 +185,8 @@ Step 1, before any build: write a test page with a Monaco editor and a minimal e
 Step 2, after the result: build the extension so it sends the task text and your code to the hub as events, the same events the screenshot path writes, so the coding view does not care which source they came from. It asks for one tab only, never reads another page, and sends to the local hub only. A Private call keeps its rules.
 
 List every new dependency and wait for a yes before adding it. Add scenario tests, run scripts/check.sh, open one pull request and update the Progress table.
+
+State on 2027-01-01: built before step 1's result, by your choice, with both unknowns checked in Playwright's Chromium (Monaco's full text through a script inside the page; the bound tab read while another tab is in front). To load it in your browser: `npm run build`, then chrome://extensions, Developer mode, Load unpacked, pick the extension/ folder; start `sufler run`, start a call, open a task page and press the extension's button. Send back the `task` lines of the call's events.jsonl. Dependencies approved: monaco-editor, codemirror, @codemirror/lang-python, ace-builds and @types/chrome, all for development only.
 
 ### 14. Diagrams on cards
 

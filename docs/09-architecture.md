@@ -139,6 +139,6 @@ The hub and the window are built and tested in a devbox container with a virtual
 | Diagrams | Mermaid in the page |
 | Code checker sandbox | a WebAssembly Python runtime; SQLite in memory |
 | Window shell, only if needed | PySide6 |
-| Coding page reader | a browser extension of our own, TypeScript, optional |
+| Coding page reader | a browser extension of our own, TypeScript (approved); for its browser tests, real editors as dev dependencies: monaco-editor, codemirror with @codemirror/lang-python, ace-builds, and @types/chrome (approved) |
 
 None is added without your yes.
