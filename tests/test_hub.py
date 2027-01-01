@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, batched, make_config, say, stamp
+from conftest import LOCAL, OUTSIDE, Script, batched, make_config, say, stamp, until
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.asyncio.server import Server, serve
 from websockets.exceptions import InvalidStatus
@@ -307,7 +307,9 @@ async def test_cap_03_private_leaves_no_file_and_calls_local_only(
     async with Rig(tmp_path, config, script) as rig:
         await rig.start()
         await rig.say("We ship on Friday.")
-        await asyncio.sleep(0.3)  # the keeper asks the company provider
+        await until(
+            lambda: ("outside", "keeper") in script.calls
+        )  # the keeper asks the company provider
         assert ("outside", "keeper") in script.calls
         await rig.send(rig.page, type="action", name="private")
         before = len(script.calls)
@@ -534,7 +536,7 @@ async def test_sec_01_live_shift_flag_does_not_hold_up_the_phrases(
         await rig.speech.say("others", "v1", "Now hiring: two engineers.", 6)
         await asyncio.sleep(0.3)
         assert len([m for m in rig.messages if m["type"] == "phrase"]) == 7
-        await asyncio.sleep(2)
+        await until(lambda: any(m["type"] == "flag" for m in rig.messages))
         flags = [m for m in rig.messages if m["type"] == "flag"]
         assert [(f["phrase"], f["reason"]) for f in flags] == [(7, "shift")]
 
@@ -551,7 +553,13 @@ async def test_a_meeting_from_sound_with_voices_you_name(tmp_path: Path, script:
         await rig.say("Artur, can you take the release?", "v1", 1)
         await rig.say("Yes, I will.", "me", 3)
         await rig.say("Then I do the notes.", "v2", 5)
-        await asyncio.sleep(0.3)
+        await until(
+            lambda: (
+                fake.bytes[0] >= 32000
+                and fake.bytes[1] >= 32000
+                and len([m for m in rig.messages if m["type"] == "phrase"]) >= 3
+            )
+        )
         assert fake.bytes[0] >= 32000 and fake.bytes[1] >= 32000
         names = [(m["name"], m["text"]) for m in rig.messages if m["type"] == "phrase"]
         assert names == [
@@ -625,11 +633,11 @@ async def test_ui_03_text_more_than_5_s_late_turns_the_top_bar_red(
         assert rig.last_state()["late"] is False
         # The phrase ended 6 s before the session began, so it arrives about 6 s late.
         await rig.speech.say("others", "v1", "We ship on Friday.", -6.1, end=-6)
-        await asyncio.sleep(0.05)
+        await until(lambda: rig.last_state()["late"] is True)
         assert rig.last_state()["late"] is True
         await asyncio.sleep(0.2)
         await rig.speech.say("others", "v1", "On time again.", 0.1, end=0.15)
-        await asyncio.sleep(0.05)
+        await until(lambda: rig.last_state()["late"] is False)
         assert rig.last_state()["late"] is False
 
 
@@ -743,7 +751,7 @@ async def test_a_call_moves_from_the_laptop_cpu_to_the_server_and_keeps_both_voi
         server, listening = await started_speech(port)
         try:
             await asyncio.wait_for(server.connected.wait(), 2)
-            await asyncio.sleep(0.1)
+            await until(lambda: rig.last_state()["speech"] == "server GPU")
             assert rig.last_state()["speech"] == "server GPU"
             assert {"type": "end"} in rig.speech.texts  # the laptop sent its last phrases
             await server.say("others", "v1", "The server hears Boris.", 1)
@@ -801,10 +809,10 @@ async def test_unplugged_on_the_laptop_cpu_the_call_stops_speech_work(
         await rig.send(rig.page, type="start", title="Sync")
         await rig.send(rig.page, type="confirm_cpu")
         await asyncio.wait_for(rig.speech.connected.wait(), 2)
-        await asyncio.sleep(0.05)
+        await until(lambda: rig.last_state()["speech"] == "laptop CPU")
         assert rig.last_state()["speech"] == "laptop CPU"
         rig.machine = Machine(gpu=False, mains=False)
-        await asyncio.sleep(0.3)
+        await until(lambda: rig.last_state()["speech"] == "keep")
         assert rig.last_state()["speech"] == "keep"
         assert {"type": "end"} in rig.speech.texts
         assert rig.hub.meeting and not rig.hub.meeting.ended  # the call goes on
@@ -820,7 +828,7 @@ async def test_the_small_model_on_the_cpu_transcribes_only_once_you_confirm_it(
         tmp_path, config, script, server=server, machine=Machine(gpu=False, mains=True)
     ) as rig:
         await rig.send(rig.page, type="start", title="Sync")
-        await asyncio.sleep(0.1)
+        await until(lambda: rig.last_state()["speech"] == "keep" and rig.last_state()["cpu_ask"])
         assert rig.last_state()["speech"] == "keep" and rig.last_state()["cpu_ask"]
         assert rig.speech.ws is None
         assert len(await kept_spans(rig)) == 1
@@ -835,7 +843,7 @@ async def test_the_small_model_on_the_cpu_transcribes_only_once_you_confirm_it(
         fake, listening = await started_speech(port)
         try:
             await asyncio.wait_for(fake.connected.wait(), 2)
-            await asyncio.sleep(0.1)
+            await until(lambda: rig.last_state()["speech"] == "server GPU")
             assert rig.last_state()["speech"] == "server GPU"  # the server still wins
         finally:
             listening.close()
@@ -847,12 +855,12 @@ async def test_a_private_call_asks_for_the_cpu_and_keeps_nothing_meanwhile(
 ) -> None:
     async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=True)) as rig:
         await rig.send(rig.page, type="start", title="Sync", profile="private")
-        await asyncio.sleep(0.1)
+        await until(lambda: rig.last_state()["speech"] == "off" and rig.last_state()["cpu_ask"])
         assert rig.last_state()["speech"] == "off" and rig.last_state()["cpu_ask"]
         assert not await kept_spans(rig)
         await rig.send(rig.page, type="confirm_cpu")
         await asyncio.wait_for(rig.speech.connected.wait(), 1)
-        await asyncio.sleep(0.05)
+        await until(lambda: rig.last_state()["speech"] == "laptop CPU")
         assert rig.last_state()["speech"] == "laptop CPU"
 
 
@@ -862,7 +870,7 @@ async def test_dismiss_keeps_the_cpu_out_of_the_call_and_always_hq_out_of_every_
     on_mains = Machine(gpu=False, mains=True)
     async with Rig(tmp_path, config, script, machine=on_mains) as rig:
         await rig.send(rig.page, type="start", title="Sync")
-        await asyncio.sleep(0.1)
+        await until(lambda: rig.last_state()["cpu_ask"])
         assert rig.last_state()["cpu_ask"]
         await rig.send(rig.page, type="dismiss_cpu")
         await asyncio.sleep(sound_module.RETRY_S + 0.2)
@@ -876,7 +884,7 @@ async def test_dismiss_keeps_the_cpu_out_of_the_call_and_always_hq_out_of_every_
     (tmp_path / "hq").mkdir()
     async with Rig(tmp_path / "hq", config, script, machine=on_mains) as rig:
         await rig.send(rig.page, type="start", title="Sync")
-        await asyncio.sleep(0.1)
+        await until(lambda: rig.last_state()["cpu_ask"])
         assert rig.last_state()["cpu_ask"]
         await rig.send(rig.page, type="always_hq")
         assert not rig.last_state()["cpu_ask"]
@@ -888,7 +896,9 @@ async def test_dismiss_keeps_the_cpu_out_of_the_call_and_always_hq_out_of_every_
     (tmp_path / "next").mkdir()
     async with Rig(tmp_path / "next", hq, script, machine=on_mains) as rig:
         await rig.send(rig.page, type="start", title="Sync")
-        await asyncio.sleep(0.1)
+        await until(
+            lambda: rig.last_state()["speech"] == "keep" and not rig.last_state()["cpu_ask"]
+        )
         assert rig.last_state()["speech"] == "keep" and not rig.last_state()["cpu_ask"]
 
 
@@ -1126,7 +1136,9 @@ async def test_brief_tiles_come_from_the_agenda_and_the_series(
         # The tiles stay on screen during the call, for a page that opens late too.
         rig.messages.clear()
         await rig.start(title="Standup", agenda="Release\nBudget")
-        await asyncio.sleep(0.1)
+        await until(
+            lambda: len([m for m in rig.messages if m["type"] == "tile"]) >= len(desk["tiles"])
+        )
         added = [m for m in rig.messages if m["type"] == "tile"]
         assert [m["id"] for m in added] == [t["id"] for t in desk["tiles"]]
         late = await rig.client(f"http://127.0.0.1:{rig.port}", "page")
@@ -1243,7 +1255,9 @@ async def test_voices_are_labelled_in_the_view_after_the_meeting(
         folder = Path(done["folder"])
         (folder / "meeting.md").write_text("# Standup\n\nedited by you\n")
         await rig.send(rig.page, type="label_voice", voice="v2", name="Boris")
-        await asyncio.sleep(0.1)
+        await until(
+            lambda: "**Boris**: We ship on Friday." in (folder / "transcript.md").read_text()
+        )
         assert {"type": "label", "voice": "v2", "name": "Boris"} in rig.speech.texts
         assert "**Boris**: We ship on Friday." in (folder / "transcript.md").read_text()
         assert (folder / "meeting.md").read_text() == "# Standup\n\nedited by you\n"  # kb-02
@@ -1307,7 +1321,7 @@ async def test_sto_a_person_file_lists_what_they_asked_and_decided_and_keeps_you
         done = await rig.wait("done")
         assert not (people / "boris.md").exists()
         await rig.send(rig.page, type="label_voice", voice="v2", name="Boris")
-        await asyncio.sleep(0.1)
+        await until(lambda: (people / "boris.md").exists())
         folder = Path(done["folder"]).relative_to(config.kb).as_posix()
 
     boris = (people / "boris.md").read_text()
@@ -2046,12 +2060,6 @@ async def test_a_tile_removed_while_the_meeting_finishes_does_not_break_the_fini
     finally:
         release.set()
     assert meeting.ended
-
-
-async def until(check: Any) -> None:
-    async with asyncio.timeout(3):
-        while not check():
-            await asyncio.sleep(0.05)
 
 
 async def test_pack_01_the_packs_terms_go_to_speech_to_text(

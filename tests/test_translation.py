@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, make_config
+from conftest import LOCAL, OUTSIDE, Script, make_config, until
 
 from sufler import config as config_module
 from sufler import limits
@@ -242,7 +242,7 @@ async def test_phrases_that_come_while_a_translation_is_out_go_in_one_request(
     m = make_meeting(tmp_path, config, script, "company", realtime=True)
     script.translate_s = 0.2
     await hear(m, 0, "Раз", "ru")
-    await asyncio.sleep(0.05)
+    await until(lambda: any("translation" in kind for _, kind in script.calls))
     await hear(m, 1, "Два", "ru")
     await hear(m, 2, "Три", "ru")
     await m.finish()

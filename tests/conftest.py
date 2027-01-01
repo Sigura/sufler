@@ -134,6 +134,14 @@ def meeting(tmp_path: Path, config: Config, script: Script) -> Meeting:
     return m
 
 
+async def until(check: Callable[[], object], seconds: float = 5) -> None:
+    """Waits for a condition the hub or meeting reaches in the background, rather than for a
+    fixed time that a slow run can overrun."""
+    async with asyncio.timeout(seconds):
+        while not check():
+            await asyncio.sleep(0.05)
+
+
 def stamp(second: float) -> str:
     return f"12:{int(second // 60):02d}:{second % 60:04.1f}"
 

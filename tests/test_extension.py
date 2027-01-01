@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, make_config
+from conftest import LOCAL, OUTSIDE, Script, make_config, until
 from PIL import Image
 from test_hub import Rig
 from websockets.exceptions import InvalidStatus
@@ -73,14 +73,6 @@ def vision_config(tmp_path: Path, *providers: ProviderConfig) -> Config:
 
 def events(rig: Rig, kind: str) -> list[dict[str, Any]]:
     return [m for m in rig.messages if m.get("type") == kind]
-
-
-async def until(check: Any, seconds: float = 5) -> None:
-    for _ in range(int(seconds / 0.05)):
-        if check():
-            return
-        await asyncio.sleep(0.05)
-    raise AssertionError("timed out")
 
 
 def test_the_hub_lets_in_the_extension_the_manifest_key_names() -> None:
