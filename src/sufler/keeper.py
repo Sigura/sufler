@@ -5,9 +5,10 @@ events."""
 from __future__ import annotations
 
 import json
-import math
 import re
 from typing import Any
+
+import numpy as np
 
 from .events import Event, since
 from .outline import MAX_LEVEL, Outline, Section
@@ -95,8 +96,9 @@ def cosine(a: list[float], b: list[float]) -> float:
     """Closeness of two vectors of one model; 0 for vectors of another length or no length."""
     if len(a) != len(b):
         return 0.0
-    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
-    return sum(x * y for x, y in zip(a, b, strict=True)) / norm if norm else 0.0
+    va, vb = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    norm = float(np.linalg.norm(va) * np.linalg.norm(vb))
+    return float(va @ vb) / norm if norm else 0.0
 
 
 def shift(recent: list[list[float]], vector: list[float]) -> bool:

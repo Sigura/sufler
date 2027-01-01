@@ -58,9 +58,13 @@ STATIC = {
 }
 VIEW_EVENTS = {"phrase", "outline", "compact"}
 WORD_EVENTS = {"tile", "signal"}
-# Kept in the log but never shown: a task event alone carries up to 50k characters of page text,
-# and a page that opens late would get them all again.
-NOT_FOR_PAGE = {"task", "call", "lookup", "signal"}
+# The log events the page shows (its receive() in web/page.ts), live and in a replay. The rest
+# stays in the log: a task event alone carries up to 50k characters of page text, and the
+# transcript is shown only after the meeting.
+FOR_PAGE = {
+    "tile", "focus", "order", "translation", "details", "card_line", "divide", "pin",
+    "dismiss", "action", "voice", "alert", "store_off", "task_unread", "mark", "coding",
+}  # fmt: skip
 # A wrong microphone or output device is costly to notice late.
 NO_SPEECH_S = 20
 LATE_MS = 5000  # ui-03: text this late turns the top bar red
@@ -99,6 +103,7 @@ class Hub:
         self.pointer = self.state / "current"
         self.meeting: Meeting | None = None
         self.views_due: set[str] = set()  # the views a call_soon will send
+        self.views_sent: dict[str, str] = {}  # each view as last sent, not sent again unchanged
         # From a stop until the call's files are written, nothing else touches the call.
         self.stopping = False
         self.gate: Gate | None = None
@@ -152,6 +157,7 @@ class Hub:
         meeting.on_stream = self._broadcast
         self.last_heard = time.monotonic()
         self.speech_logged, self.debug_tile = None, None
+        self.views_sent = {}
         meeting.log.listeners.append(self._on_event)
         self.pointer.write_text(str(meeting.log.path))
 
@@ -617,7 +623,7 @@ class Hub:
         self._broadcast(self._state())
 
     def _on_event(self, event: Event) -> None:
-        if event["type"] not in NOT_FOR_PAGE:
+        if event["type"] in FOR_PAGE:
             self._broadcast(event)
         # The log tells its listeners before the meeting folds the event in: the views are
         # built once the emit is over, or they would show the state before it. A phrase brings
@@ -633,10 +639,12 @@ class Hub:
         due, self.views_due = self.views_due, set()
         if meeting is not self.meeting:
             return
-        if "outline" in due:
-            self._broadcast(_outline_view(meeting))
-        if "words" in due:
-            self._broadcast(_words_view(meeting))
+        for name, view in (("outline", _outline_view), ("words", _words_view)):
+            if name in due:
+                message = json.dumps(view(meeting), ensure_ascii=False)
+                if message != self.views_sent.get(name):
+                    self.views_sent[name] = message
+                    broadcast(self.pages, message)
 
     async def _from_page(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         kind, m = msg.get("type"), self.meeting
@@ -827,7 +835,7 @@ class Hub:
         and joining the pages, so no event falls between the replay and the live ones."""
         replay: list[dict[str, Any]] = [{"type": "reset", "replay": True}, self._state()]
         if self.meeting:
-            replay += [e for e in read_log(self.meeting.log.path) if e["type"] not in NOT_FOR_PAGE]
+            replay += [e for e in read_log(self.meeting.log.path) if e["type"] in FOR_PAGE]
             replay += [_outline_view(self.meeting), _words_view(self.meeting)]
         elif self.done:
             replay.append(self.done)

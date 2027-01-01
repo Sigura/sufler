@@ -808,9 +808,12 @@ class Meeting:
         me = event["speaker"] == "me"
         tied = self._tied(event["id"])
         for tile_id, tile_vector in list(self._tile_vectors.items()):
+            # Removed tiles keep their vectors for _siblings; a phrase is not measured to them.
+            if tile_id not in self.tiles:
+                continue
             close = keeper.cosine(tile_vector, vector)
             boost = keeper.OPEN_SECTION_BOOST if tile_id in tied else 1.0
-            if tile_id not in self.tiles or close * boost < keeper.CLOSE_ABOVE:
+            if close * boost < keeper.CLOSE_ABOVE:
                 continue
             keyed = (event["id"], tile_id) in self._keyed
             if me and keyed:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -16,6 +17,7 @@ from websockets.typing import Origin
 
 from sufler import brief, cli
 from sufler import config as config_module
+from sufler import hub as hub_module
 from sufler.config import (
     Config,
     ConfigError,
@@ -362,9 +364,11 @@ async def test_sec_01_live_shift_flag_does_not_hold_up_the_phrases(
             await rig.speech.say("others", "v1", f"The budget, part {i}.", i)
         await rig.speech.say("others", "v1", "Now hiring: two engineers.", 6)
         await asyncio.sleep(0.3)
-        assert len([m for m in rig.messages if m["type"] == "phrase"]) == 7
-        await until(lambda: any(m["type"] == "flag" for m in rig.messages))
-        flags = [m for m in rig.messages if m["type"] == "flag"]
+        assert rig.hub.meeting
+        log = rig.hub.meeting.log.path
+        assert len(logged(log, "phrase")) == 7
+        await until(lambda: logged(log, "flag"))
+        flags = logged(log, "flag")
         assert [(f["phrase"], f["reason"]) for f in flags] == [(7, "shift")]
 
 
@@ -380,15 +384,19 @@ async def test_a_meeting_from_sound_with_voices_you_name(tmp_path: Path, script:
         await rig.say("Artur, can you take the release?", "v1", 1)
         await rig.say("Yes, I will.", "me", 3)
         await rig.say("Then I do the notes.", "v2", 5)
+        assert rig.hub.meeting
+        log = rig.hub.meeting.log.path
         await until(
             lambda: (
                 fake.bytes[0] >= 32000
                 and fake.bytes[1] >= 32000
-                and len([m for m in rig.messages if m["type"] == "phrase"]) >= 3
+                and len(logged(log, "phrase")) >= 3
             )
         )
         assert fake.bytes[0] >= 32000 and fake.bytes[1] >= 32000
-        names = [(m["name"], m["text"]) for m in rig.messages if m["type"] == "phrase"]
+        names = [(m["name"], m["text"]) for m in logged(log, "phrase")]
+        # The transcript stays in the log: the page shows it only after the meeting.
+        assert not [m for m in rig.messages if m["type"] == "phrase"]
         assert names == [
             ("Person 1", "Artur, can you take the release?"),
             ("You", "Yes, I will."),
@@ -674,3 +682,12 @@ def test_the_laptop_starts_its_speech_service_again_when_it_stopped(
     )
     assert cli._serve(argparse.Namespace(role="laptop"), laptop) == 0
     assert 3 <= len(started) <= 7, started
+
+
+def test_the_hub_sends_the_page_the_log_events_it_shows() -> None:
+    page = (Path(__file__).parent.parent / "web" / "page.ts").read_text()
+    handled = set(re.findall(r'case "(\w+)":', page))
+    # Messages of the hub itself, never written to the log.
+    own = {"state", "reset", "brief", "details_text", "words_view", "rated", "replayed"}
+    own |= {"outline_view", "coding_text", "done", "debug", "report"}
+    assert handled - own == hub_module.FOR_PAGE
