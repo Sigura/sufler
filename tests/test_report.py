@@ -174,7 +174,8 @@ def test_the_numbers_of_a_scripted_call(tmp_path: Path) -> None:
     ]
     assert found["embeddings"] == {"last_minute": 3, "average": 2.0}
     assert found["searches"] == {"last_minute": 0, "average": 0.5}
-    assert found["tiles"] == {"clicked": 1, "pinned": 1, "dismissed": 1}
+    tiles = {"clicked": 1, "pinned": 1, "dismissed": 1, "diagrams": 0, "diagrams_failed": 0}
+    assert found["tiles"] == tiles  # the scripted call's details carry no diagram
     assert found["lookups"] == [{"t": "12:00:41.0", "results": [0.82], "tile": "store-1"}]
     tile = found["tile"]
     assert [s["why"] for s in tile["signals"]] == ["click"]

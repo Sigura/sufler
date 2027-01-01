@@ -41,6 +41,7 @@ from sufler.kb import KB, Scope, index
 from sufler.meeting import Meeting
 from sufler.provider import Gate, ProviderError
 from sufler.replay import replay, score
+from sufler.report import numbers
 
 
 def free_port() -> int:
@@ -1911,6 +1912,65 @@ async def test_win_02_03_details_are_written_once_from_your_note(
     assert [stage for _, stage in script.calls].count("details") == 2
     again = await replay(read_log(meeting.log.path), tmp_path / "again.jsonl", config)
     assert again.tiles["ab"]["details"] == meeting.tiles["ab"]["details"]
+
+
+FLOW = "flowchart LR\n  A[Request] --> B[Cache]\n  B --> C[Database]"
+
+
+async def test_a_diagram_comes_with_the_details_and_replays(
+    tmp_path: Path, config: Config, meeting: Meeting, script: Script
+) -> None:
+    add_tile(meeting, "cache", ["cache"])
+    add_tile(meeting, "long", ["budget"])
+    # A %% line may carry a directive that changes the renderer's settings: it is dropped.
+    directive = '%%{init: {"securityLevel": "loose"}}%%\n'
+    script.details = [
+        lambda m: {"explain": "Reads go through the cache.", "diagram": directive + FLOW},
+        lambda m: {"explain": "Too long to draw.", "diagram": "flowchart LR\n" + "A-->B\n" * 400},
+    ]
+    meeting.focus("cache", "12:00:01.0")
+    await asyncio.gather(*meeting._details)
+    meeting.focus("long", "12:00:02.0")
+    await meeting.finish()
+    details = {e["tile"]: e for e in read_log(meeting.log.path) if e["type"] == "details"}
+    assert details["cache"]["diagram"] == FLOW
+    assert "diagram" not in details["long"]
+    assert numbers(read_log(meeting.log.path))["tiles"]["diagrams"] == 1
+    again = await replay(read_log(meeting.log.path), tmp_path / "again.jsonl", config)
+    assert again.tiles["cache"]["diagram"] == FLOW
+
+
+async def test_a_diagram_that_does_not_parse_is_logged_once_and_counted(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    script.details = [
+        lambda m: {"explain": "Reads go through the cache.", "diagram": "flowchart ->"}
+    ]
+    pack = config.kb / "packs" / "call"
+    pack.mkdir(parents=True)
+    (pack / "agenda.md").write_text("# Agenda\n- Cache\n- Budget\n")
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start()
+        tile = next(m for m in rig.messages if m["type"] == "tile")["id"]
+        await rig.send(rig.page, type="focus", tile=tile)
+        sent = await rig.wait("details")
+        assert sent["diagram"] == "flowchart ->" and sent["explain"]
+        # The page could not draw it, and a page that opens later fails on it again.
+        for _ in range(2):
+            await rig.send(
+                rig.page, type="diagram_failed", tile=tile, error="Parse error on line 1"
+            )
+        # A tile with no diagram logs nothing.
+        other = [m for m in rig.messages if m["type"] == "tile"][1]["id"]
+        await rig.send(rig.page, type="diagram_failed", tile=other, error="made up")
+        await asyncio.sleep(0.2)
+        m = rig.hub.meeting
+        assert m is not None
+        failed = [e for e in read_log(m.log.path) if e["type"] == "diagram_failed"]
+        assert [(e["tile"], e["error"]) for e in failed] == [(tile, "Parse error on line 1")]
+        await rig.send(rig.page, type="debug", on=True)
+        debug = await rig.wait("debug")
+        assert (debug["tiles"]["diagrams"], debug["tiles"]["diagrams_failed"]) == (1, 1)
 
 
 async def test_a_removed_tile_cancels_its_details_call(meeting: Meeting, script: Script) -> None:

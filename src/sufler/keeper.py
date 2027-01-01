@@ -67,12 +67,16 @@ phrase word for word, as short as it can be and still be understood. Never rewor
 DETAILS_PROMPT = """You explain one subject of a live meeting to a person in it who may have to \
 talk about it in a minute. You get the subject, the text of their own note on it when there is \
 one, the phrases where it came up, and a numbered list of documents. Return one JSON object and \
-nothing else: {{"explain": "...", "example": "...", "sources": [1]}}
+nothing else: {{"explain": "...", "example": "...", "diagram": "", "sources": [1]}}
 - explain: the subject in plain words, at most 3 short sentences. When there is a note, write \
 from the note first and keep its numbers, names and formulas exactly as written.
 - example: one short concrete example, at most 2 sentences; "" when none fits.
+- diagram: Mermaid source (flowchart, sequenceDiagram or a small table-like graph) only when a \
+flow, a sequence or a comparison of parts reads faster as a picture than as words; at most 12 \
+nodes, short labels, no links, no click lines, no styles; "" in every other case, which is most.
 - sources: the numbers of the listed documents you used, and nothing else.
 - Write in the language with the code "{read}"."""
+DIAGRAM_CHARS = 1500
 TITLE_PROMPT = """You get the compact forms of the sections of a meeting: title, lines and \
 exact facts. Name the meeting in at most {words} words, in the language of the talk, by what it \
 was about. Output the title only."""
@@ -292,11 +296,19 @@ def details(reply: dict[str, Any], documents: list[dict[str, str]]) -> dict[str,
     raw = reply.get("sources")
     picked = [n for n in (raw if isinstance(raw, list) else []) if isinstance(n, int)]
     sources = [documents[n - 1] for n in dict.fromkeys(picked) if 0 < n <= len(documents)]
-    return {
+    found = {
         "explain": explain.strip(),
         "example": example.strip() if isinstance(example, str) else "",
         "sources": sources,
     }
+    diagram = reply.get("diagram")
+    if isinstance(diagram, str) and diagram.strip() and len(diagram) <= DIAGRAM_CHARS:
+        # A %% line can carry a directive that changes the renderer's settings.
+        lines = [
+            line for line in diagram.strip().splitlines() if not line.lstrip().startswith("%%")
+        ]
+        found["diagram"] = "\n".join(lines)
+    return found
 
 
 def order_material(tile: Event, context: str, said: list[Event], related: list[Event]) -> str:

@@ -138,7 +138,7 @@ The hub and the window are built and tested in a devbox container with a virtual
 | Vector search over the index | numpy, for one matrix in memory (approved) |
 | Kept sound, encrypted on disk | cryptography, AES-GCM (approved) |
 | Russian word forms in full text search | snowballstemmer, the Snowball stemmer for Russian and English (approved) |
-| Diagrams | Mermaid in the page |
+| Diagrams | Mermaid in the page, shipped from the project's own build as a dev dependency, never from a CDN (approved) |
 | Code checker sandbox | a WebAssembly Python runtime; SQLite in memory |
 | Window shell, only if needed | PySide6 |
 | Coding page reader | a browser extension of our own, TypeScript (approved); for its browser tests, real editors as dev dependencies: monaco-editor, codemirror with @codemirror/lang-python, ace-builds, and @types/chrome (approved) |
