@@ -127,8 +127,8 @@ function warning(m: Message): string {
   const keptMb = Number(m.kept_mb ?? 0);
   if (keptMb > 0) parts.push(`${keptMb} MB of kept sound waits for its text.`);
   if (m.kept_notice) parts.push(String(m.kept_notice));
-  const waiting = Number(m.waiting ?? 0);
-  if (waiting) parts.push(`${waiting} ended call${waiting > 1 ? "s wait" : " waits"} for a speech service: the files are written once the kept sound has its text.`);
+  const ended = Number(m.waiting ?? 0);
+  if (ended) parts.push(`${ended} ended call${ended > 1 ? "s wait" : " waits"} for a speech service: the files are written once the kept sound has its text.`);
   if (m.late === true) parts.push("The text comes more than 5 s after the talk.");
   if (m.no_speech === true) {
     parts.push("No speech heard for 20 s. Is the right microphone and output chosen in [speech]?");
@@ -188,6 +188,12 @@ function openForm(): void {
   askBrief();
 }
 
+// An agenda the brief filled in, which your own typing replaces.
+function setAgenda(text: string): void {
+  el<HTMLTextAreaElement>("agenda").value = autoAgenda = text;
+  sizeAgenda();
+}
+
 function sizeAgenda(): void {
   const agenda = el<HTMLTextAreaElement>("agenda");
   agenda.rows = Math.min(12, Math.max(3, agenda.value.split("\n").length + 1));
@@ -224,7 +230,7 @@ function askBrief(): void {
 }
 
 function tileNode(t: Tile): HTMLElement {
-  const box = node("div", `tile g-${t.group} ${SIZES[t.size] ?? "r1"}`);
+  const box = node("div", `tile g-${t.group} ${sizeClass(t.size)}`);
   box.dataset.tile = t.id;
   box.append(node("div", "kind", GROUPS[t.group] ?? t.group), node("div", "title", t.title));
   if (t.line) box.append(node("div", "line", t.line));
@@ -237,10 +243,14 @@ function tileNode(t: Tile): HTMLElement {
   return box;
 }
 
+function sizeClass(size: string): string {
+  return SIZES[size] ?? "r1";
+}
+
 function sized(id: string, size: string): HTMLElement | undefined {
   const box = tileNodes.get(id);
   if (!box) return undefined;
-  const cls = SIZES[size] ?? "r1";
+  const cls = sizeClass(size);
   if (!box.classList.contains(cls)) {
     box.classList.remove(...Object.values(SIZES));
     box.classList.add(cls);
@@ -467,13 +477,21 @@ function orderCame(m?: Message): void {
   layout(true);
 }
 
+function setCanUndo(can: boolean): void {
+  canUndo = can;
+  showUndo();
+}
+
 function showUndo(): void {
   el("undo_dismiss").hidden = !inMeeting || !canUndo;
 }
 
+function tileAt(event: Event): string | null {
+  return (event.target as HTMLElement).closest<HTMLElement>(".tile")?.dataset.tile ?? null;
+}
+
 function clickedTile(event: MouseEvent): string | null {
-  const box = (event.target as HTMLElement).closest<HTMLElement>(".tile");
-  const id = box?.dataset.tile;
+  const id = tileAt(event);
   if (!id || !inMeeting) return null;
   // A tile that just appeared or changed size may have moved under the pointer.
   return performance.now() - (changedAt.get(id) ?? 0) < NEW_TILE_MS ? null : id;
@@ -505,8 +523,7 @@ function showBrief(m: Message): void {
   // The agenda of the pack opens its sections, unless you wrote your own.
   const agenda = el<HTMLTextAreaElement>("agenda");
   if (offer !== null && (!agenda.value.trim() || agenda.value === autoAgenda)) {
-    agenda.value = autoAgenda = list.filter((t) => t.group === "agenda").map((t) => t.title).join("\n");
-    sizeAgenda();
+    setAgenda(list.filter((t) => t.group === "agenda").map((t) => t.title).join("\n"));
   }
 }
 
@@ -1024,14 +1041,10 @@ function receive(m: Message): void {
       break;
     case "dismiss":
       dismissing = String(m.tile);
-      canUndo = true;
-      showUndo();
+      setCanUndo(true);
       break;
     case "action":
-      if (m.name === "undo_dismiss") {
-        canUndo = false;
-        showUndo();
-      }
+      if (m.name === "undo_dismiss") setCanUndo(false);
       break;
     case "voice": showVoice(m); break;
     case "alert": showAlert("Said your name", String(m.text)); break;
@@ -1189,9 +1202,8 @@ el("title").addEventListener("input", () => {
   window.clearTimeout(titleTimer);
   titleTimer = window.setTimeout(() => {
     if (inMeeting || offer === null) return; // the call started, or ended, meanwhile
-    offer = titleValue();
     presetPending = true;
-    askBrief();
+    openForm();
   }, TITLE_WAIT_MS);
 });
 el("agenda").addEventListener("input", sizeAgenda);
@@ -1199,8 +1211,7 @@ el("new_call").addEventListener("click", () => {
   el("done").classList.remove("show");
   el<HTMLInputElement>("title").value = "";
   // A new call starts from its own pack's agenda, not from the last call's.
-  el<HTMLTextAreaElement>("agenda").value = autoAgenda = "";
-  sizeAgenda();
+  setAgenda("");
   openForm();
   el("title").focus();
 });
@@ -1215,7 +1226,7 @@ for (const id of ["profile", "kind", "pack"]) el(id).addEventListener("change", 
 el("callpack").addEventListener("change", () => send({ type: "pack", pack: el<HTMLSelectElement>("callpack").value }));
 tiles.addEventListener("pointerenter", () => { pointerOver = true; });
 tiles.addEventListener("pointerover", (event) => {
-  hovered = (event.target as HTMLElement).closest<HTMLElement>(".tile")?.dataset.tile ?? null;
+  hovered = tileAt(event);
   // The panel keeps the last tile pointed at when the pointer leaves the tiles.
   if (hovered && hovered !== debugTile) {
     debugTile = hovered;
@@ -1250,10 +1261,12 @@ document.addEventListener("keydown", (event) => {
   const typing = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement;
   // Enter in the title field starts too; in the agenda it is a new line.
   if (event.key === "Enter" && offer !== null && !(event.target instanceof HTMLTextAreaElement)) start();
-  if (event.key === "Escape" && gathered) send({ type: "focus", tile: null });
+  if (event.key === "Escape") {
+    if (gathered) send({ type: "focus", tile: null });
+    el("help").hidden = true;
+  }
   if (event.key === "`" && inMeeting && !typing) setDebug(!debugOpen);
   if (event.key === "?" && !typing) toggleHelp();
-  if (event.key === "Escape") el("help").hidden = true;
   if (canUndo && inMeeting && !typing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
     undoDismiss();
   }

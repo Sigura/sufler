@@ -12,7 +12,6 @@ interface Bound {
 }
 
 let socket: WebSocket | null = null;
-let call = false;
 const waiting = new Map<string, (reply: { text?: string; error?: string }) => void>();
 
 function blocked(url: string): boolean {
@@ -31,8 +30,8 @@ function readable(url: string | undefined): url is string {
 }
 
 async function bound(): Promise<Bound | null> {
-  const { bound } = await chrome.storage.session.get("bound");
-  return (bound as Bound | undefined) ?? null;
+  const stored = await chrome.storage.session.get("bound");
+  return (stored.bound as Bound | undefined) ?? null;
 }
 
 const BADGE_COLORS: Record<string, string> = { on: "#2e9d4f", off: "#d93025", no: "#d93025" };
@@ -83,7 +82,7 @@ async function openSocket(): Promise<WebSocket> {
       return;
     }
     if (msg.type !== "status") return;
-    call = msg.call === true;
+    const call = msg.call === true;
     void bound().then((b) => {
       if (b) void badge(call ? "on" : "idle", call ? "reading this tab for the call" : `bound; ${msg.why ?? "no call running"}`, b.tab);
     });
