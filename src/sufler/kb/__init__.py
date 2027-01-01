@@ -156,8 +156,8 @@ class KB:
         rel = target.relative_to(self.root.resolve()).parts if target else ()
         if not target or len(rel) < 3 or rel[0] != "notes" or target.suffix != ".md":
             raise OutOfScope(f"{path}: notes are added as notes/<pack>/<name>.md")
-        listed = index._front(text.splitlines())[0].get("scope", "")
-        scope = index.file_scope(listed, self.scope.providers)
+        named = index._front(text.splitlines())[0].get("scope", "")
+        scope = index.file_scope(named, self.scope.providers)
         if (self.scope.pack and rel[1] != self.scope.pack) or (
             not index.in_scope(scope, self.scope.profile)
         ):

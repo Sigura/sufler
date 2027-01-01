@@ -223,9 +223,9 @@ def _read(
     rel = path.relative_to(kb)
     h1 = next((ln[2:].strip() for ln in lines[start:] if ln.startswith("# ")), "")
     title = front.get("title") or h1 or path.stem.replace("-", " ")
-    listed = front.get("scope", "")
-    scope, pack, hidden = file_scope(listed, providers or {}), "", front.get("index") == "false"
-    unshared = not scope and bool(listed.strip("[] \t"))
+    named = front.get("scope", "")
+    scope, pack, hidden = file_scope(named, providers or {}), "", front.get("index") == "false"
+    unshared = not scope and bool(named.strip("[] \t"))
     if rel.parts[0] == "notes" and len(rel.parts) > 2:
         pack = rel.parts[1]
     elif rel.parts[0] == "meetings":
@@ -408,7 +408,6 @@ class Index:
             else np.zeros((0, 0), dtype=np.float32)
         )
         self.scopes = np.array([r[2] for r in rows], dtype=str)
-        self.listed = np.array([f",{r[2]}," for r in rows], dtype=str)  # a scope list, fenced
         self.packs = np.array([r[3] for r in rows], dtype=str)
         self.shown = np.array([not r[4] for r in rows], dtype=bool)
         self.size = self.db.execute("select count(*) from parts").fetchone()[0]
@@ -454,8 +453,8 @@ class Index:
             return []
         mask = self.shown.copy()
         if scope:
-            listed = np.char.find(self.listed, f",{scope},") >= 0
-            mask &= listed | ((self.scopes == "") & (scope == UNSCOPED))
+            seen = [s for s in np.unique(self.scopes) if in_scope(str(s), scope)]
+            mask &= np.isin(self.scopes, seen)
         if pack:
             mask &= (self.packs == pack) | (self.packs == "")
         scores = (self.matrix @ _unit([vector])[0])[mask]
