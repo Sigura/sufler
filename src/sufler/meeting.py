@@ -242,6 +242,10 @@ class Meeting:
                 self.tiles[e["tile"]]["details"] = {
                     k: e[k] for k in ("explain", "example", "sources")
                 }
+                self.tiles[e["tile"]]["diagram"] = e.get("diagram", "")
+        elif kind == "diagram_failed":
+            if e["tile"] in self.tiles:
+                self.tiles[e["tile"]]["diagram_failed"] = self.tiles[e["tile"]].get("diagram")
         elif kind == "pin":
             if e["tile"] in self.tiles:
                 self.tiles[e["tile"]]["pinned"] = e["on"]
@@ -692,6 +696,13 @@ class Meeting:
             task.cancel()
             self._details.discard(task)
         self.emit("tile", t=t, op="remove", id=tile_id, **why)
+
+    def diagram_failed(self, tile_id: str, error: str, t: str | None = None) -> None:
+        """The page could not draw a tile's diagram: it shows the text only, with no retry; the
+        event lets the debug panel and the report count it, once per diagram."""
+        diagram = self.tiles.get(tile_id, {}).get("diagram")
+        if diagram and self.tiles[tile_id].get("diagram_failed") != diagram:
+            self.emit("diagram_failed", t=t, tile=tile_id, error=error)
 
     def pin(self, tile_id: str, t: str | None = None) -> None:
         """A pinned tile keeps its size for the whole call; pinning it again lets it go."""

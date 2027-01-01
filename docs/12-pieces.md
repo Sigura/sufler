@@ -55,10 +55,10 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 | 1 | 3/5 | piece 7 | capture and speech | 🟡 | microphone and monitor, silero and whisper, cut at 6 s and where the voice changes |
 | 1 | 4/5 | piece 10 | voice groups | 🟡 | Person 1, 2, 3, labels, suggestions |
 | 1 | 5/5 | exit | 5 real calls | ⬜ | waits for a run with the real models |
-| 2. Meeting helper | 1/3 | piece 3 | window, presets, cards | 🟡 | tile desk, presets, level-2 details, answers prepared (#9); no answer card yet |
+| 2. Meeting helper | 1/3 | piece 3 | window, presets, cards | 🟡 | tile desk, presets, level-2 details, answers prepared (#9), Mermaid diagrams in level-2 details; no answer card yet |
 | 2 | 2/3 | piece 4 | gather, divide, pin, dismiss | ✅ | dismiss spreads, near duplicates merge, order (#14) |
 | 2 | 3/3 | piece 6, part 1 | subtitle strip | 🔨 | live translation by any provider or a text2audio model (#35); GigaChat by default, nllb as fallback |
-| 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | 🔨 | extension: bound tab, visible text, editor code, where you work, screenshot through a vision model; laptop checks for capture and selection; no coding view yet |
+| 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | 🔨 | extension: bound tab, visible text, editor code, where you work, screenshot through a vision model; laptop checks for capture and selection; coding view with tabs, versions, streamed solution and your code against it; no checker, no column view (win-19) |
 | 3 | 2/4 | piece 8 | knowledge base | 🟡 | index, search, `sufler add`, lookup log (#5, #6, #12, #13); no Telegram |
 | 3 | 3/4 | piece 9 | packs, signals | 🟡 | Data Scientist pack, type changed during the call, signals size the tiles, the Interview profile; no Personal profile |
 | 3 | 4/4 | piece 12 | preparation | 🟡 | brief, series by tag or title (#15); no likely questions, no rehearsal |

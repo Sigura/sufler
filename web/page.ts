@@ -6,7 +6,7 @@ interface Section { id: number; title: string; level: number; open: boolean; gre
 interface Tile { id: string; group: string; size: string; title: string; line: string; points: string[]; source: string }
 interface Said { id: number; t: string; speaker: string; name: string; voice: string | null; text: string }
 interface Talk { title: string; level: number; phrases: Said[] }
-interface Details { explain: string; example: string; sources: { path: string; title: string }[] }
+interface Details { explain: string; example: string; sources: { path: string; title: string }[]; diagram?: string }
 interface Delay { last: number | null; median: number | null; worst: number | null; count: number }
 interface Rate { last_minute: number; average: number }
 interface Model { stage: string; provider: string; model: string; calls: number; errors: number; tokens: number }
@@ -357,6 +357,49 @@ function showCardLine(m: Message): void {
   line.before(say);
 }
 
+// Mermaid comes from the hub, copied from the project's own build, and loads with the first
+// diagram. Strict mode: no HTML labels, no links and no click handlers in model-written source.
+interface MermaidApi {
+  initialize(config: Record<string, unknown>): void;
+  parse(source: string): Promise<unknown>;
+  render(id: string, source: string): Promise<{ svg: string }>;
+}
+let mermaidReady: Promise<MermaidApi> | null = null;
+let diagramCount = 0;
+
+function loadMermaid(): Promise<MermaidApi> {
+  mermaidReady ??= new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "/mermaid.js";
+    script.onload = () => {
+      const api = (window as unknown as { mermaid: MermaidApi }).mermaid;
+      api.initialize({ startOnLoad: false, securityLevel: "strict", theme: "dark", htmlLabels: false,
+        flowchart: { htmlLabels: false } });
+      resolve(api);
+    };
+    script.onerror = () => reject(new Error("mermaid.js did not load"));
+    document.head.append(script);
+  });
+  return mermaidReady;
+}
+
+// A diagram that does not parse leaves the text alone; the hub logs it, with no retry.
+function drawDiagram(tile: string, part: HTMLElement, source: string): void {
+  const box = node("div", "diagram");
+  part.append(box);
+  loadMermaid()
+    .then(async (api) => {
+      await api.parse(source);
+      const { svg } = await api.render(`diagram-${++diagramCount}`, source);
+      const picture = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+      box.replaceChildren(document.importNode(picture, true));
+    })
+    .catch((error: unknown) => {
+      box.remove();
+      send({ type: "diagram_failed", tile, error: String(error).slice(0, 300) });
+    });
+}
+
 function showDetails(m: Message): void {
   const box = tileNodes.get(String(m.tile));
   if (!box) return;
@@ -367,6 +410,7 @@ function showDetails(m: Message): void {
   for (const s of d.sources) part.append(node("div", "src", s.path));
   for (const old of box.querySelectorAll(".details")) old.remove();
   box.append(part);
+  if (d.diagram) drawDiagram(String(m.tile), part, d.diagram);
 }
 
 // The explanation shows as it is written; the finished details take its place.

@@ -203,6 +203,8 @@ To do, added on 2026-12-31. Read docs/01-overview.md (cards that show a picture)
 
 Add scenario tests in the style of tests/test_hub.py, including one for a source that does not parse. Run scripts/check.sh, open one pull request and update the Progress table in docs/12-pieces.md.
 
+State on 2027-01-01: built for level-2 details (the `diagram` field of the details reply), which show only when you gather a tile, so item 5's too-big case does not arise; a card at levels 0 and 1 carries no diagram yet. `npm run build` copies mermaid's own bundle to `src/sufler/web/mermaid.js`, the hub serves it, and the page loads it with the first diagram. Lines starting with `%%` are dropped, since a directive there could change the renderer's settings. A failure is the `diagram_failed` event, once per diagram; the report's Tiles table counts diagrams and the ones not drawn.
+
 ### 15. PDF into Markdown
 
 To do, added on 2026-12-31. Read docs/08-store.md, the `sufler add` task in section 9 of this page and src/sufler/cli.py first. `sufler add` takes Markdown and text today; add PDF.
