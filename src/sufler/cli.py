@@ -251,9 +251,10 @@ def _table(rows: list[folder.Row], scope: str, pack: str) -> None:
             continue
         tags = ", ".join(row.tags + row.tags_auto) or row.front.get("tags", "")
         hidden = "  index: false" if row.hidden else ""
+        note = f"  ({row.why})" if row.why else ""
         print(
             f"{n:3}  {row.source.name}  {row.state}  {scope or '(no scope)'}  {pack}  "
-            f"{row.title or row.front.get('title', '')}  [{tags}]{hidden}"
+            f"{row.title or row.front.get('title', '')}  [{tags}]{hidden}{note}"
         )
 
 

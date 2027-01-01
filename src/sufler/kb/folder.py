@@ -8,11 +8,14 @@ import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from . import KB, index
 
 SUFFIXES = (".md", ".markdown", ".txt")
 PROPOSE_CHARS = 4000
+PDF_EXTRA = "needs the PDF extra: uv sync --extra pdf"
+NO_HEADINGS = "no headings in the PDF: added as one file"
 
 # (file name, its text) -> a title, tags and aliases, or None when no proposal came.
 Propose = Callable[[str, str], "dict[str, object] | None"]
@@ -56,6 +59,55 @@ def _title(name: str, text: str) -> str:
     return front.get("title") or h1 or Path(name).stem.replace("-", " ").replace("_", " ")
 
 
+_converter: Any = None
+_converted: dict[str, tuple[str | None, str]] = {}
+
+
+def pdf_markdown(file: Path, digest: str) -> tuple[str | None, str]:
+    """A PDF as Markdown, or None and why not. docling is an optional extra and fetches its
+    layout and table models on the first PDF. A PDF is converted once per run, since a review
+    that changes the scope scans again. A page it could not read fails the whole file, so a
+    PDF is never added half."""
+    if digest in _converted:
+        return _converted[digest]
+    global _converter
+    if _converter is None:
+        try:
+            from docling.datamodel.base_models import InputFormat
+            from docling.datamodel.pipeline_options import PdfPipelineOptions
+            from docling.document_converter import DocumentConverter, PdfFormatOption
+        except ImportError:
+            return None, PDF_EXTRA
+        # No OCR: a scanned PDF is out of scope, and OCR would fetch more models.
+        options = PdfPipelineOptions(do_ocr=False)
+        _converter = DocumentConverter(
+            format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)}
+        )
+    from docling.datamodel.base_models import ConversionStatus
+
+    try:
+        result = _converter.convert(file, raises_on_error=False)
+    except (OSError, RuntimeError) as exc:
+        # docling fetches its models from Hugging Face on first use; a failed fetch is one of
+        # these two.
+        return None, f"docling could not load its models: {exc}"
+    if result.status != ConversionStatus.SUCCESS:
+        errors = "; ".join(e.error_message for e in result.errors) or str(result.status.value)
+        found: tuple[str | None, str] = (None, f"not readable: {errors}"[:300])
+    else:
+        text = result.document.export_to_markdown()
+        if not text.strip():
+            found = (None, "no text layer (a scanned PDF?): not read")
+        else:
+            has_heading = any(ln.startswith("#") for ln in text.splitlines())
+            found = (
+                text if text.endswith("\n") else text + "\n",
+                "" if has_heading else NO_HEADINGS,
+            )
+    _converted[digest] = found
+    return found
+
+
 def scan(kb: KB, path: Path, pack: str) -> list[Row]:
     """One row per file under `path`. A file copied before is matched by its `source`: unchanged
     it is skipped, changed it replaces its copy. A new file whose content is already in the
@@ -74,17 +126,23 @@ def scan(kb: KB, path: Path, pack: str) -> list[Row]:
         data = file.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
         copy = copies.get(str(file))
-        if file.suffix.lower() == ".pdf":
-            rows.append(Row(file, "", digest, "skipped", "PDF: reading PDF text is not built yet"))
-        elif file.suffix.lower() not in SUFFIXES:
+        pdf = file.suffix.lower() == ".pdf"
+        if not pdf and file.suffix.lower() not in SUFFIXES:
             continue
-        elif copy and copy.front.get("source_hash") == digest:
+        if copy and copy.front.get("source_hash") == digest:
             rows.append(Row(file, copy.path, digest, "skipped", "unchanged since the last add"))
-        elif copy:
-            text = data.decode("utf-8", errors="replace")
-            rows.append(Row(file, copy.path, digest, "changed", text=text, front=copy.front))
-        elif digest in held:
+            continue
+        if digest in held and not copy:
             rows.append(Row(file, "", digest, "skipped", "already in the knowledge base"))
+            continue
+        read = pdf_markdown(file, digest) if pdf else (data.decode("utf-8", errors="replace"), "")
+        text, why = read
+        if text is None:
+            rows.append(Row(file, copy.path if copy else "", digest, "skipped", why))
+        elif copy:
+            rows.append(
+                Row(file, copy.path, digest, "changed", why=why, text=text, front=copy.front)
+            )
         else:
             rel = Path(file.name) if file == path else file.relative_to(path)
             target = (Path("notes") / pack / rel).with_suffix(".md")
@@ -94,10 +152,15 @@ def scan(kb: KB, path: Path, pack: str) -> list[Row]:
                 n += 1
             taken.add(target.as_posix())
             held.add(digest)
-            text = data.decode("utf-8", errors="replace")
             rows.append(
                 Row(
-                    file, target.as_posix(), digest, "new", text=text, title=_title(file.name, text)
+                    file,
+                    target.as_posix(),
+                    digest,
+                    "new",
+                    why=why,
+                    text=text,
+                    title=_title(file.name, text),
                 )
             )
     return rows

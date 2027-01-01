@@ -88,7 +88,6 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 | Who adds the `desktop` role to devbox, and when? | pieces 3 and 7 are built and tested in it, and devbox has no such role today |
 | Which findings of `llm_coder` and `burnish` carry over to the review and polish passes? | sets the reviewer's prompts, the round limit and the polish model |
 | Do documents about named colleagues, such as team self reviews, stay with local models for answers too? | they are in the company scope, which may allow an outside provider; decides whether a note needs a local only mark |
-| Which tool turns a PDF into Markdown for `sufler add`? | it is a new dependency; without it only Markdown and text are added |
 | New dependencies to approve, listed on the Architecture page | none is added without your yes |
 | Does the platform you interview on allow a browser extension? | without it, the task is read from screenshots and the selection |
 

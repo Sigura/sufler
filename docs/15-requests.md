@@ -220,6 +220,8 @@ Step 2, after the yes:
 
 Add tests with 2 or 3 small PDFs made for the test: one with headings, one with a table, one in Russian. No real documents in the repository. Run scripts/check.sh, open one pull request, and update docs/08-store.md and the dependency table in docs/09-architecture.md.
 
+State on 2027-01-01: docling chosen over PyMuPDF (AGPL), markitdown (no headings) and opendataloader-pdf (Java), and built as the optional `pdf` extra with no fallback tool and no OCR. The test PDFs are made from HTML by `tests/fixtures/pdf/make.mjs`. docling writes every heading as `##`, so heading depth is lost; the index splits the same.
+
 ### 16. Record the decisions
 
 To do, added on 2026-12-31. Read docs/12-pieces.md (Open questions), docs/09-architecture.md (Dependencies to approve) and docs/08-store.md first. Docs only, except item 5.

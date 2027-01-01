@@ -139,6 +139,7 @@ The hub and the window are built and tested in a devbox container with a virtual
 | Kept sound, encrypted on disk | cryptography, AES-GCM (approved) |
 | Russian word forms in full text search | snowballstemmer, the Snowball stemmer for Russian and English (approved) |
 | Diagrams | Mermaid in the page, shipped from the project's own build as a dev dependency, never from a CDN (approved) |
+| PDF to Markdown for `sufler add` | docling, MIT, the optional `pdf` extra: torch and about 400 MB of models, fetched once from Hugging Face; no OCR (approved 2027-01-01) |
 | Code checker sandbox | none: a model checks the code (not approved: a WebAssembly Python runtime) |
 | Window shell, only if needed | PySide6 (not approved until the browser window fails in a real call) |
 | Coding page reader | a browser extension of our own, TypeScript (approved); for its browser tests, real editors as dev dependencies: monaco-editor, codemirror with @codemirror/lang-python, ace-builds, and @types/chrome (approved) |
