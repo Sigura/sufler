@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
@@ -47,25 +48,88 @@ def limit_file(provider: ProviderConfig) -> Path:
     return state / "llm-limits" / f"{name}.log"
 
 
-def take_slot(provider: ProviderConfig) -> bool:
-    """Counts one request against the provider's `rpm`; False, counting nothing, when its key
-    has sent that many in the last minute, from this or any other tool sharing the file."""
-    if not provider.rpm:
-        return True
+@dataclass
+class _Limit:
+    """The shared limit file: the requests of the last minute, the limit learned from a 429
+    ("limit N SINCE") and the end of a pause after one ("full UNTIL")."""
+
+    sent: list[float]
+    learned: int = 0
+    since: float = 0.0
+    full_until: float = 0.0
+
+    @classmethod
+    def read(cls, text: str, now: float) -> _Limit:
+        limit = cls([])
+        for line in text.splitlines():
+            word, *rest = line.split()
+            if word == "limit":
+                limit.learned, limit.since = int(rest[0]), float(rest[1])
+            elif word == "full":
+                limit.full_until = float(rest[0])
+            elif now - float(word) < 60:
+                limit.sent.append(float(word))
+        return limit
+
+    def write(self) -> str:
+        lines = [f"{t:.3f}" for t in self.sent]
+        if self.learned:
+            lines.append(f"limit {self.learned} {self.since:.3f}")
+        if self.full_until:
+            lines.append(f"full {self.full_until:.3f}")
+        return "".join(f"{line}\n" for line in lines)
+
+    def allowed(self, rpm: int, now: float) -> int:
+        """The learned limit climbs back by one each minute without a 429, up to `rpm`."""
+        if not self.learned:
+            return rpm
+        return min(rpm, self.learned + int((now - self.since) // 60))
+
+
+@contextmanager
+def _shared_limit(provider: ProviderConfig) -> Iterator[tuple[_Limit, float]]:
     path = limit_file(provider)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         f.seek(0)
         now = time.time()
-        sent = [line for line in f.read().split() if now - float(line) < 60]
-        free = len(sent) < provider.rpm
-        if free:
-            sent.append(f"{now:.3f}")
+        limit = _Limit.read(f.read(), now)
+        yield limit, now
+        if limit.allowed(provider.rpm, now) >= provider.rpm:
+            limit.learned = 0
+        if limit.full_until <= now:
+            limit.full_until = 0.0
         f.seek(0)
         f.truncate()
-        f.write("".join(f"{line}\n" for line in sent))
+        f.write(limit.write())
+
+
+def take_slot(provider: ProviderConfig) -> bool:
+    """Counts one request against the provider's limit; False, counting nothing, when its key
+    has sent that many in the last minute, from this or any other tool sharing the file, or is
+    paused after a 429. The limit is `rpm`, or less while one learned from a 429 climbs back."""
+    if not provider.rpm:
+        return True
+    with _shared_limit(provider) as (limit, now):
+        free = now >= limit.full_until and len(limit.sent) < limit.allowed(provider.rpm, now)
+        if free:
+            limit.sent.append(now)
     return free
+
+
+def note_refused(provider: ProviderConfig, retry_after: str | None) -> None:
+    """A 429: the key allows fewer requests than were sent this minute. It rests until a
+    request of that minute ages out, or for the server's Retry-After."""
+    if not provider.rpm:
+        return
+    with _shared_limit(provider) as (limit, now):
+        allowed = limit.allowed(provider.rpm, now)
+        limit.learned, limit.since = max(1, min(allowed, len(limit.sent) - 1)), now
+        rest = min(limit.sent) + 60 if limit.sent else now + 60
+        if retry_after and retry_after.strip().isdigit():
+            rest = now + int(retry_after)
+        limit.full_until = max(limit.full_until, rest)
 
 
 def _request(provider: ProviderConfig, path: str, body: dict[str, Any]) -> urllib.request.Request:
@@ -88,6 +152,8 @@ def _reaching(provider: ProviderConfig) -> Iterator[None]:
         yield
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode(errors="replace")[:300]
+        if exc.code == 429:
+            note_refused(provider, exc.headers.get("Retry-After"))
         raise ProviderError(f"{provider.name} returned {exc.code}: {detail}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise ProviderError(f"{provider.name} unreachable at {provider.url}: {exc}") from exc

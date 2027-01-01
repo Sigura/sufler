@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +16,7 @@ from sufler import provider as provider_module
 from sufler.config import Config, ConfigError, Profile, ProviderConfig
 from sufler.events import EventLog, read_log
 from sufler.meeting import Meeting
-from sufler.provider import Gate, take_slot
+from sufler.provider import Gate, ProviderError, chat_once, take_slot
 from sufler.replay import replay
 from sufler.report import numbers
 
@@ -311,3 +313,57 @@ def test_the_limit_is_shared_through_a_file_by_every_process_of_one_key(
     assert len(path.read_text().split()) == 3
     monkeypatch.setenv("LIMIT_TEST_KEY", "k2")
     assert provider_module.limit_file(one) != path and take_slot(one)
+
+
+def test_a_429_teaches_the_key_a_lower_limit_that_climbs_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+
+    class Refuse(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(429)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Refuse)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    giga = ProviderConfig("giga", f"http://127.0.0.1:{server.server_address[1]}/v1", "m", rpm=20)
+    try:
+        # Six requests are counted, as the Gate counts each before sending; the sixth is refused.
+        for _ in range(6):
+            assert take_slot(giga)
+        with pytest.raises(ProviderError, match="returned 429"):
+            chat_once(giga, "Translate", "Hello")
+    finally:
+        server.shutdown()
+    path = provider_module.limit_file(giga)
+    lines = path.read_text().splitlines()
+    # Five requests went through this minute and the sixth was refused: the key allows five.
+    assert lines[6].startswith("limit 5 ")
+    assert float(lines[7].split()[1]) == pytest.approx(float(lines[0]) + 60, abs=0.01)
+    assert not take_slot(giga)
+    # Two minutes later the pause is over and the limit has climbed to seven.
+    past = time.time() - 120
+    path.write_text(
+        "".join(f"{past + i:.3f}\n" for i in range(3)) + f"limit 5 {past:.3f}\nfull {past:.3f}\n"
+    )
+    assert [take_slot(giga) for _ in range(8)] == [True] * 7 + [False]
+    assert path.read_text().splitlines()[-1].startswith("limit 5 ")
+    # Once it climbs back to rpm the learned limit is forgotten.
+    path.write_text(f"limit 5 {time.time() - 20 * 60:.3f}\n")
+    assert take_slot(giga)
+    assert "limit" not in path.read_text()
+
+
+def test_retry_after_sets_the_pause(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    giga = ProviderConfig("giga", "https://api.aistudio.giga.chat/v1", "m", rpm=20)
+    assert take_slot(giga)
+    provider_module.note_refused(giga, "120")
+    full = float(provider_module.limit_file(giga).read_text().split("full ")[1])
+    assert full == pytest.approx(time.time() + 120, abs=1)
