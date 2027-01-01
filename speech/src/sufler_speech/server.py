@@ -20,6 +20,7 @@ import hmac
 import json
 import os
 import struct
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -256,6 +257,17 @@ class Service:
             await ws.send(json.dumps(message, ensure_ascii=False))
 
         worker = asyncio.create_task(session.work(send))
+
+        # A model that fails (out of GPU memory, say) would leave the socket open and deaf: the
+        # hub would wait for text forever. Closed, the hub connects again.
+        async def watch() -> None:
+            try:
+                await worker
+            except Exception:
+                traceback.print_exc()
+                await ws.close(1011, "the speech models failed")
+
+        watcher = asyncio.create_task(watch())
         try:
             async for message in ws:
                 if isinstance(message, bytes):
@@ -280,6 +292,7 @@ class Service:
             pass
         # Gone without "end": nobody is left to receive what is queued.
         worker.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
 
 
 def main() -> None:

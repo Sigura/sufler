@@ -165,6 +165,31 @@ async def _end(tmp_path: Path, frames: list[bytes]) -> list[Any]:
     return got
 
 
+class Broken(Fake):
+    def transcribe(self, pcm: bytes, languages: list[str], words: list[str]) -> tuple[str, str]:
+        raise RuntimeError("CUDA out of memory")
+
+
+def test_a_model_that_fails_closes_the_socket(tmp_path: Path) -> None:
+    """Left open, the socket would take sound and never answer: the hub waits for text forever."""
+
+    async def run() -> int | None:
+        service = Service(Broken(), Labels(tmp_path / "labels.json"), "")
+        async with serve(service.handle, "127.0.0.1", 0) as server:
+            port = next(iter(server.sockets)).getsockname()[1]
+            async with connect(f"ws://127.0.0.1:{port}") as ws:
+                await ws.send(json.dumps({"hello": "hub"}))
+                await ws.send(b"\x01" + tone(2, 1000) + tone(1, QUIET))
+                try:
+                    async with asyncio.timeout(2):
+                        await ws.recv()
+                except ConnectionClosed as exc:
+                    return exc.rcvd.code if exc.rcvd else None
+        return None
+
+    assert asyncio.run(run()) == 1011
+
+
 def test_end_sends_the_phrase_still_being_said(tmp_path: Path) -> None:
     got = asyncio.run(_end(tmp_path, [b"\x01" + tone(2, 1000)]))
     assert [m["type"] for m in got] == ["phrase", "ended", "labelled"]
