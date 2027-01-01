@@ -159,7 +159,10 @@ class Meeting:
             text = await self.gate.translate(line, self.config.read, lang)
         finally:
             self._saying.discard((tile_id, lang))
-        if text and tile_id in self.tiles and not self.ended:
+        if lang != self._call_lang:
+            # The others changed language meanwhile: the card gets the current one instead.
+            self._say_card(tile_id)
+        elif text and tile_id in self.tiles and not self.ended:
             ms = int((time.monotonic() - start) * 1000)
             self.emit("card_line", tile=tile_id, lang=lang, text=text, ms=ms)
 

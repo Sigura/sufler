@@ -409,3 +409,15 @@ async def test_tr_09_a_call_in_the_language_you_read_keeps_cards_in_one_language
     await hear(meeting, 2, "Я отвечу по-русски", "ru", name="You")
     await meeting.finish()
     assert card_lines(meeting) == []
+
+
+async def test_a_card_line_in_a_language_the_others_left_is_not_shown(
+    meeting: Meeting, script: Script
+) -> None:
+    card(meeting, "prep-1", "Crash rate fell to 0.2%")
+    # The Russian wording is asked for, then the others go back to English before it comes.
+    for n, lang in enumerate(["ru", "en"], 1):
+        meeting.emit("phrase", t=f"12:00:0{n}.0", id=n, speaker="others", name="Anna", lang=lang,
+                     text="...")  # fmt: skip
+    await meeting.finish()
+    assert card_lines(meeting) == []
