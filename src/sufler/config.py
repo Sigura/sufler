@@ -129,6 +129,12 @@ class SpeechConfig:
 
 
 STAGES = ("keeper", "details", "compact", "summary", "answer", "order", "translation")
+PROFILES = ("company", "interview", "private")
+
+
+def _stores(profile: str) -> bool:
+    """A private call leaves nothing behind."""
+    return profile != "private"
 
 
 @dataclass(frozen=True)
@@ -146,11 +152,7 @@ class Config:
     names: tuple[str, ...] = ()
     read: str = "en"
     profiles: dict[str, Profile] = field(
-        default_factory=lambda: {
-            "company": Profile("company", (), True),
-            "interview": Profile("interview", (), True),
-            "private": Profile("private", (), False),
-        }
+        default_factory=lambda: {name: Profile(name, (), _stores(name)) for name in PROFILES}
     )
     speech: SpeechConfig | None = None
     settings: Settings = field(default_factory=lambda: Settings())
@@ -396,7 +398,7 @@ def load(path: Path = CONFIG_PATH) -> Config:
         name: _provider(path, name, p, local_hosts) for name, p in raw.get("providers", {}).items()
     }
     profiles: dict[str, Profile] = {}
-    for name in ("company", "interview", "private"):
+    for name in PROFILES:
         table = raw.get("profiles", {}).get(name, {})
         listed = table.get("providers", [])
         unknown = [p for p in listed if p not in providers]
@@ -406,16 +408,14 @@ def load(path: Path = CONFIG_PATH) -> Config:
         _local_only(path, name, [p.name for p in chosen if not p.local])
         stages = _stages(path, name, table, providers, listed)
         vision = _vision(path, name, table, providers)
-        profiles[name] = Profile(
-            name, chosen, store=name != "private", stages=stages, vision=vision
-        )
+        profiles[name] = Profile(name, chosen, store=_stores(name), stages=stages, vision=vision)
     speech = _speech(path, raw["speech"], local_hosts) if "speech" in raw else None
     me = raw.get("me", {})
-    kb = Path(raw.get("kb", "~/sufler-kb")).expanduser()
+    kb = Path(raw["kb"]).expanduser() if "kb" in raw else Config.kb
     return Config(
         kb=kb,
         names=tuple(me.get("names", ())),
-        read=me.get("read", "en"),
+        read=me.get("read", Config.read),
         profiles=profiles,
         speech=speech,
         settings=load_settings(kb),

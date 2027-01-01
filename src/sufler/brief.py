@@ -93,18 +93,17 @@ def brief(
     for n, folder in enumerate(series):
         tile = {"points": [], "keys": [], "source": str((folder / "summary.md").relative_to(kb))}
         date = folder.name[:10]
-        if n == 0:
-            for _, name, text, _ in summary_lines(folder / "summary.md", "Decisions"):
+        # The decisions of the last meeting only; your tasks of all, each once.
+        parts = [("Decisions", "last", "sticker")] if n == 0 else []
+        for part, group, size in [*parts, ("Tasks for me", "tasks", "card")]:
+            for _, name, text, _ in summary_lines(folder / "summary.md", part):
+                if group == "tasks":
+                    if text in seen:
+                        continue
+                    seen.add(text)
                 line = f"{name}, {date}"
                 tiles.append(
-                    tile | {"group": "last", "size": "sticker", "title": _short(text), "line": line}
-                )
-        for _, name, text, _ in summary_lines(folder / "summary.md", "Tasks for me"):
-            if text not in seen:
-                seen.add(text)
-                line = f"{name}, {date}"
-                tiles.append(
-                    tile | {"group": "tasks", "size": "card", "title": _short(text), "line": line}
+                    tile | {"group": group, "size": size, "title": _short(text), "line": line}
                 )
     return [t | {"id": f"{t['group']}-{n}"} for n, t in enumerate(tiles, 1)]
 

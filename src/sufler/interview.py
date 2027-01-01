@@ -50,8 +50,7 @@ def skills(kb: Path, pack: str) -> list[dict[str, str]]:
     for skill in sorted((folder / "skills").iterdir(), key=lambda f: f.name):
         path = skill / "SKILL.md"
         if path.is_file():
-            lines = [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines()]
-            out.append({"name": skill.name, "when": next((ln for ln in lines if ln), "")})
+            out.append({"name": skill.name, "when": next(iter(_lines(path)), "")})
     return out
 
 
@@ -60,5 +59,10 @@ def terms(kb: Path, pack: str) -> list[str]:
     folder = _pack(kb, pack)
     if folder is None or not (folder / "terms.txt").is_file():
         return []
-    lines = (ln.strip() for ln in (folder / "terms.txt").read_text(encoding="utf-8").splitlines())
+    return _lines(folder / "terms.txt")
+
+
+def _lines(path: Traversable) -> list[str]:
+    """The lines of a file that hold text, stripped."""
+    lines = (ln.strip() for ln in path.read_text(encoding="utf-8").splitlines())
     return [ln for ln in lines if ln]
