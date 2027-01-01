@@ -44,6 +44,7 @@ const outline = el<HTMLElement>("outline");
 const strip = el<HTMLDivElement>("strip");
 const subtitles = el<HTMLDivElement>("subtitles");
 const expanded = new Set<number>();
+let outlineSections: Section[] = [];
 const talk = el<HTMLDivElement>("talk");
 const alertBar = el<HTMLDivElement>("alert");
 let socket: WebSocket | null = null;
@@ -259,7 +260,7 @@ function layout(force = false): void {
   }
   layoutWaiting = false;
   if (!gathered || orderTimer) {
-    tiles.replaceChildren(...order.flatMap(withWords));
+    place(order.flatMap(withWords));
     return;
   }
   const g = gathered;
@@ -272,6 +273,12 @@ function layout(force = false): void {
   const restSize = (id: string) => (pinned.has(id) ? talkSize.get(id) ?? "sticker" : "sticker");
   tiles.replaceChildren(frame, ...rest.flatMap((id) => sized(id, restSize(id)) ?? []));
   showCount();
+}
+
+// Moving the same tiles back into place would still drop a selection or focus inside them.
+function place(boxes: HTMLElement[]): void {
+  const now = tiles.children;
+  if (boxes.length !== now.length || boxes.some((b, i) => b !== now[i])) tiles.replaceChildren(...boxes);
 }
 
 function isWord(id: string): boolean {
@@ -621,12 +628,18 @@ function showOutline(sections: Section[]): void {
     // A section that lost all its phrases to the next one, as "Opening" often does, is no history.
     .filter((g) => g !== current && !g.top.grey && [g.top, ...g.subs].some((s) => s.phrases > 0))
     .sort((a, b) => a.top.t.localeCompare(b.top.t));
-  outline.replaceChildren(
-    ...history.map((g) => {
+  outlineSections = sections;
+  const known = new Set([...outline.children].map((c) => (c as HTMLElement).dataset.part));
+  // The outline comes after every phrase: only changed rows are rebuilt, so you can stay
+  // scrolled up and a selection in a row survives.
+  patch(outline, history.map((g) => {
+    const open = g.subs.length > 0 && expanded.has(g.top.id);
+    const sig = JSON.stringify([g.top.title, g.top.lines, g.subs.length, open && g.subs.map((s) => [s.title, s.level, s.lines])]);
+    return { key: String(g.top.id), sig, make: () => {
       const row = node("div", "section");
       row.append(node("div", "title", g.top.title));
       for (const line of g.top.lines) row.append(node("div", "lines", line));
-      if (g.subs.length && expanded.has(g.top.id)) {
+      if (open) {
         for (const s of g.subs) {
           const sub = node("div", "sub", s.title);
           sub.style.paddingLeft = `${(s.level - 1) * 14}px`;
@@ -638,13 +651,13 @@ function showOutline(sections: Section[]): void {
         row.classList.add("more");
         row.addEventListener("click", () => {
           if (!expanded.delete(g.top.id)) expanded.add(g.top.id);
-          showOutline(sections);
+          showOutline(outlineSections);
         });
       }
       return row;
-    }),
-  );
-  if (history.length) outline.scrollTop = outline.scrollHeight;
+    } };
+  }));
+  if (history.some((g) => !known.has(String(g.top.id)))) outline.scrollTop = outline.scrollHeight;
   const parts: HTMLElement[] = [];
   if (current) {
     for (const s of [current.top, ...current.subs]) {
@@ -698,33 +711,40 @@ function showDebug(m: Message): void {
   const rate = (name: string, x: Rate) => [name, x.last_minute, x.average];
   const lookups = (m.lookups as Lookup[]).slice().reverse();
   const tile = m.tile as TileDebug | undefined;
-  const parts: HTMLElement[] = [];
-  const section = (title: string, body: HTMLElement) => parts.push(node("h3", "", title), body);
-  section("Delays (ms)", table(["", "Last", "Median", "Worst"], [
+  // The numbers come every second: a section is rebuilt only when its numbers changed.
+  const parts: Part[] = [];
+  const section = (title: string, sig: unknown, make: () => HTMLElement) => parts.push(
+    { key: `head:${title}`, sig: title, make: () => node("h3", "", title) },
+    { key: title, sig: JSON.stringify(sig), make },
+  );
+  const tableSection = (title: string, head: string[], rows: (string | number | null)[][]) =>
+    section(title, [head, rows], () => table(head, rows));
+  tableSection("Delays (ms)", ["", "Last", "Median", "Worst"], [
     delay("Phrase end to text", d.speech),
     delay("Text to outline", d.outline),
     delay("Click to details", d.details),
     delay("Text to translation", d.translation),
-  ]));
-  section("Speech", table(["Option", "Pieces per minute", "Pieces waiting"], [[s.option || "none", s.pieces.last_minute, s.waiting]]));
-  section("Models", table(
+  ]);
+  tableSection("Speech", ["Option", "Pieces per minute", "Pieces waiting"], [[s.option || "none", s.pieces.last_minute, s.waiting]]);
+  tableSection(
+    "Models",
     ["Stage", "Provider", "Model", "Calls", "Errors", "Tokens"],
     (m.models as Model[]).map((x) => [x.stage, x.provider, x.model, x.calls, x.errors, x.tokens]),
-  ));
-  section("Per minute", table(["", "Last minute", "Call average"], [
+  );
+  tableSection("Per minute", ["", "Last minute", "Call average"], [
     rate("Embeddings", m.embeddings as Rate),
     rate("Searches", m.searches as Rate),
-  ]));
-  section("Last lookups", lookups.length
-    ? table(["Time", "Query", "Results", "Tile"], lookups.map((l) => [
+  ]);
+  if (lookups.length) {
+    tableSection("Last lookups", ["Time", "Query", "Results", "Tile"], lookups.map((l) => [
       l.t,
       l.query,
       l.results.map((r) => `${r.path}:${r.line} ${r.close}`).join("\n"),
       l.tile ? `${l.tile} ${l.title}` : null,
-    ]))
-    : node("div", "none", "No lookup yet."));
-  section("Tile under the pointer", tile ? tileDebug(tile) : node("div", "none", "Point at a tile."));
-  debug.replaceChildren(...parts);
+    ]));
+  } else section("Last lookups", null, () => node("div", "none", "No lookup yet."));
+  section("Tile under the pointer", tile ?? null, () => (tile ? tileDebug(tile) : node("div", "none", "Point at a tile.")));
+  patch(debug, parts);
 }
 
 // The subtitle strip: the last two translated phrases of others. A late one never shows.
@@ -993,8 +1013,11 @@ function receive(m: Message): void {
     case "divide": dividing = String(m.tile); break;
     case "pin": showPin(m); break;
     case "words_view":
-      near = m.near as typeof near;
-      layout();
+      // It comes after every tile and signal event: an unchanged one would only rebuild the board.
+      if (JSON.stringify(m.near) !== JSON.stringify(near)) {
+        near = m.near as typeof near;
+        layout();
+      }
       break;
     case "dismiss":
       dismissing = String(m.tile);
