@@ -130,6 +130,11 @@ class _Worker:
             raise self._fail(str(answer.get("error", "text2audio stopped while loading")))
         return process
 
+    def load(self) -> None:
+        with self.lock:
+            if self.process is None:
+                self._start()
+
     def run(self, text: str) -> str:
         """Loads the model on the first call, which takes as long as the load."""
         with self.lock:
@@ -170,10 +175,7 @@ def local(provider: ProviderConfig, text: str, source: str, target: str) -> tupl
 
 def warm(provider: ProviderConfig, source: str, target: str) -> None:
     """Loads the model now, so the first phrase does not wait for it."""
-    worker = _worker(provider, source, target)
-    with worker.lock:
-        if worker.process is None:
-            worker._start()
+    _worker(provider, source, target).load()
 
 
 def close_all() -> None:

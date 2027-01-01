@@ -235,7 +235,7 @@ def people(kb: Path, names: list[str], scope: str) -> None:
         path = folder / f"{stem}.md"
         new = f"---\nscope: {scope}\n---\n# {name}\n\n"
         old = path.read_text(encoding="utf-8") if path.is_file() else new
-        found = _person_part(kb, stem, index._front(old.splitlines())[0].get("scope", ""))
+        found = _person_part(kb, stem, index.front_matter(old.splitlines())[0].get("scope", ""))
         if not found and path.is_file() and GENERATED not in old:
             continue
         body = found or ["", "Nothing asked or decided in the stored meetings yet."]

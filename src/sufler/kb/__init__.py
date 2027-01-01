@@ -155,7 +155,7 @@ class KB:
         rel = target.relative_to(self.root.resolve()).parts if target else ()
         if not target or len(rel) < 3 or rel[0] != "notes" or target.suffix != ".md":
             raise OutOfScope(f"{path}: notes are added as notes/<pack>/<name>.md")
-        named = index._front(text.splitlines())[0].get("scope", "")
+        named = index.front_matter(text.splitlines())[0].get("scope", "")
         scope = index.file_scope(named, self.scope.providers)
         if (self.scope.pack and rel[1] != self.scope.pack) or (
             not index.in_scope(scope, self.scope.profile)
@@ -191,7 +191,7 @@ class KB:
             if not self.scope.holds(f.scope, f.pack) or (f.hidden and not hidden):
                 continue
             text = file.read_text(encoding="utf-8", errors="replace")
-            front, start = index._front(text.splitlines())
+            front, start = index.front_matter(text.splitlines())
             # The vectors come from an index a lookup opened; reading alone never loads them all.
             store = self._index
             out.append(

@@ -44,7 +44,7 @@ def _list(items: list[str]) -> str:
 def _body(text: str) -> str:
     """The text after the front matter, as written."""
     lines = text.splitlines(keepends=True)
-    start = index._front([ln.rstrip("\r\n") for ln in lines])[1]
+    start = index.front_matter([ln.rstrip("\r\n") for ln in lines])[1]
     return "".join(lines[start:])
 
 
@@ -52,7 +52,7 @@ def _title(name: str, text: str, any_heading: bool = False) -> str:
     """The front matter's title, the first `# ` heading, or the file's name. docling writes every
     heading of a PDF as `##`, so for a PDF the first heading of any level is its title."""
     lines = text.splitlines()
-    front, start = index._front(lines)
+    front, start = index.front_matter(lines)
     mark = "#" if any_heading else "# "
     h1 = next((ln.lstrip("#").strip() for ln in lines[start:] if ln.startswith(mark)), "")
     return front.get("title") or h1 or Path(name).stem.replace("-", " ").replace("_", " ")
@@ -221,7 +221,7 @@ def note(row: Row, scope: str, pack: str) -> str:
             "source": str(row.source),
             "source_hash": row.hash,
         }
-    own = index._front(row.text.splitlines())[0]
+    own = index.front_matter(row.text.splitlines())[0]
     merged = own | {k: v for k, v in front.items() if v}
     if row.hidden:
         merged["index"] = "false"

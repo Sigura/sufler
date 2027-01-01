@@ -130,7 +130,13 @@ def in_scope(scope: str, profile: str) -> bool:
     return not profile or profile in scope.split(",") or (not scope and profile == UNSCOPED)
 
 
-def _front(lines: list[str]) -> tuple[dict[str, str], int]:
+def _stored_model(db: sqlite3.Connection) -> str | None:
+    """The model the index was built with, or None before the first build."""
+    row = db.execute("select value from meta where key = 'model'").fetchone()
+    return str(row[0]) if row else None
+
+
+def front_matter(lines: list[str]) -> tuple[dict[str, str], int]:
     """The `key: value` lines of a front matter, and the index of the first line after it."""
     if lines[:1] != ["---"] or "---" not in lines[1:]:
         return {}, 0
@@ -220,7 +226,7 @@ def _read(
     `index` of its `meeting.md`."""
     data = path.read_bytes()
     lines = data.decode("utf-8", errors="replace").splitlines()
-    front, start = _front(lines)
+    front, start = front_matter(lines)
     rel = path.relative_to(kb)
     h1 = next((ln[2:].strip() for ln in lines[start:] if ln.startswith("# ")), "")
     title = front.get("title") or h1 or path.stem.replace("-", " ")
@@ -303,8 +309,7 @@ def update(
     lists hold (`file_scope`); a change of them reaches unchanged files too."""
     db = _connect(kb)
     with db:
-        stored = db.execute("select value from meta where key = 'model'").fetchone()
-        if stored is None or stored[0] != model:
+        if _stored_model(db) != model:
             db.executescript("delete from words; delete from parts; delete from files;")
             db.execute("insert or replace into meta values ('model', ?)", (model,))
     known = {
@@ -410,8 +415,7 @@ class Index:
 
     def __init__(self, kb: Path) -> None:
         self.db = _connect(kb)
-        row = self.db.execute("select value from meta where key = 'model'").fetchone()
-        self.model = row[0] if row else ""
+        self.model = _stored_model(self.db) or ""
         # Ordered by file and line, so equal scores rank the same after a rebuild.
         rows = self.db.execute(
             "select id, vector, scope, pack, hidden from parts join files using (path) "

@@ -287,14 +287,14 @@ class Hub:
             folder, self.kept_key, path, int(self.config.settings.kept_max_mb * 1024 * 1024)
         )
 
-    def _drop_old(self, meeting: Meeting, folder: Path) -> None:
+    def _drop_old(self, meeting: Meeting, kept: Kept) -> None:
         """Kept sound older than `kept_max_days` is deleted: no speech service took it in time."""
         days = self.config.settings.kept_max_days
         cutoff = datetime.now() - timedelta(days=days)
-        old = [p for p in folder.glob("*.kept") if started(p) < cutoff]
+        old = [p for p in kept.spans() if started(p) < cutoff]
         for path in old:
             self._kept_lost(meeting, started(path), f"it was older than {days:g} days")
-            path.unlink()
+            kept.drop(path)
         if old:
             self.kept_notice = (
                 f"Kept sound older than {days:g} days was deleted: no speech service took it. "
@@ -413,13 +413,14 @@ class Hub:
                 shutil.rmtree(owner.parent)
                 continue
             meeting = Meeting.resume(path, self.config)
-            self._drop_old(meeting, owner.parent)
+            kept = self._kept(meeting)
+            self._drop_old(meeting, kept)
             meeting.gate = self._gate(meeting.profile, meeting)
             sound = Sound(
                 speech,
                 [],
                 machine=self.machine,
-                kept=self._kept(meeting),
+                kept=kept,
                 on_kept=functools.partial(self._kept_text, meeting),
                 check_s=self.config.settings.speech_check_s,
                 on_lost=functools.partial(self._kept_lost, meeting),
