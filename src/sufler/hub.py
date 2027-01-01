@@ -96,6 +96,7 @@ class Hub:
         self.private_log = self.state / "private.jsonl"
         self.pointer = self.state / "current"
         self.meeting: Meeting | None = None
+        self.views_due: set[str] = set()  # the views a call_soon will send
         # From a stop until the call's files are written, nothing else touches the call.
         self.stopping = False
         self.gate: Gate | None = None
@@ -591,17 +592,22 @@ class Hub:
         if event["type"] not in NOT_FOR_PAGE:
             self._broadcast(event)
         # The log tells its listeners before the meeting folds the event in: the views are
-        # built once the emit is over, or they would show the state before it.
-        outline, words = event["type"] in VIEW_EVENTS, event["type"] in WORD_EVENTS
-        if self.meeting and (outline or words):
-            asyncio.get_running_loop().call_soon(self._views, self.meeting, outline, words)
+        # built once the emit is over, or they would show the state before it. A phrase brings
+        # a burst of tile and signal events: each view is built once for all of them.
+        due = {"outline"} if event["type"] in VIEW_EVENTS else set()
+        due |= {"words"} if event["type"] in WORD_EVENTS else set()
+        if self.meeting and due - self.views_due:
+            if not self.views_due:
+                asyncio.get_running_loop().call_soon(self._views, self.meeting)
+            self.views_due |= due
 
-    def _views(self, meeting: Meeting, outline: bool, words: bool) -> None:
+    def _views(self, meeting: Meeting) -> None:
+        due, self.views_due = self.views_due, set()
         if meeting is not self.meeting:
             return
-        if outline:
+        if "outline" in due:
             self._broadcast(_outline_view(meeting))
-        if words:
+        if "words" in due:
             self._broadcast(_words_view(meeting))
 
     async def _from_page(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
