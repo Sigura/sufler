@@ -404,7 +404,10 @@ class Meeting:
         self.coding_space.task(t, **fields)
 
     def _remove(self, tile_id: str, t: str | None, **why: Any) -> None:
-        """A removed tile takes its details call with it: nobody is left to read the answer."""
+        """A removed tile lets go of the gather and takes its details call with it: nobody is left
+        to read the answer."""
+        if self.focused == tile_id:
+            self.focus(None, t)
         self.gathered.drop(tile_id)
         self.emit("tile", t=t, op="remove", id=tile_id, **why)
 
@@ -427,8 +430,6 @@ class Meeting:
         mine = (f"notes/{old}/", f"packs/{old}/")
         for tile_id, tile in list(self.tiles.items()):
             if tile["group"] in PACK_GROUPS and tile.get("source", "").startswith(mine):
-                if self.focused == tile_id:
-                    self.focus(None, t)
                 self._remove(tile_id, t, why="pack")
         for tile in tiles:
             self.emit("tile", t=t, op="add", **tile)
@@ -440,8 +441,6 @@ class Meeting:
         tile = self.tiles.get(tile_id)
         if not tile:
             return
-        if self.focused == tile_id:
-            self.focus(None, t)
         siblings = [i for i, o in self.tiles.items() if i != tile_id and self._siblings(tile, o)]
         group = [d["id"] for d in self.dismissed if self._siblings(d, tile)]
         mute = [*group, tile_id] if len(group) + 1 >= MUTE_AFTER else []
@@ -489,8 +488,6 @@ class Meeting:
                 after=after,
             )
             after = part
-        if self.focused == tile_id:
-            self.focus(None, t)
         self._remove(tile_id, t)
 
     def _add_tile(

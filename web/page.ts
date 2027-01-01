@@ -44,7 +44,7 @@ let replaying = false;
 const NEW_TILE_MS = 300;
 // A tile that came or grew is ringed for a while, so a glance finds what changed.
 const FRESH_MS = 4000;
-const SIZE_ORDER = ["word", "sticker", "card", "large"];
+const SIZE_ORDER = Object.keys(SIZES);
 
 function markFresh(box: HTMLElement): void {
   box.classList.add("fresh");
@@ -115,10 +115,10 @@ function warning(m: Message): string {
   if (m.kept_notice) parts.push(String(m.kept_notice));
   const ended = Number(m.waiting ?? 0);
   if (ended) parts.push(`${ended} ended call${ended > 1 ? "s wait" : " waits"} for a speech service: the files are written once the kept sound has its text.`);
-  // The hub decides it: NO_SPEECH_S in hub.py. Late text shows in the header, which turns red:
-  // a bar that comes and goes with it would push the tiles down and back.
+  // The hub decides it. Late text shows in the header, which turns red: a bar that comes and
+  // goes with it would push the tiles down and back.
   if (m.no_speech === true) {
-    parts.push("No speech heard for 20 s. Is the right microphone and output chosen in [speech]?");
+    parts.push(`No speech heard for ${String(m.no_speech_s)} s. Is the right microphone and output chosen in [speech]?`);
   }
   if (m.sound !== true) parts.push("No speech service is set: add a [speech] section to the config.");
   return parts.join(" ");
@@ -139,8 +139,7 @@ function showState(m: Message): void {
   el("dot").className = listening ? "on" : paused ? "paused" : "";
   const option = m.speech === "keep" || m.speech === "off" || stopping ? "" : String(m.speech ?? "");
   const state = stopping ? "Not listening · writing the summary…" : listening ? "Listening" : paused ? "Paused" : "Not listening";
-  // LATE_MS in hub.py.
-  const late = m.late === true ? " · text over 5 s late" : "";
+  const late = m.late === true ? ` · text over ${String(m.late_s)} s late` : "";
   el("status").textContent = (inMeeting && option ? `${state} · ${option}` : state) + late;
   const packs = (m.packs ?? {}) as Record<string, string>;
   const type = m.kind === "interview" ? ` · ${packs[String(m.pack)] ?? String(m.pack)}` : "";
@@ -367,7 +366,7 @@ function copyColumn(c: { tile: string; related: string[] }): HTMLElement {
     const copy = tileNodes.get(id)?.cloneNode(true) as HTMLElement | undefined;
     if (!copy) continue;
     copy.classList.remove(...Object.values(SIZES), "fresh");
-    copy.classList.add(id === c.tile ? "r3" : "r1");
+    copy.classList.add(sizeClass(id === c.tile ? "large" : "sticker"));
     copy.tabIndex = -1;
     copy.querySelector(".acts")?.remove();
     // A drawn diagram would repeat the ids inside its SVG.

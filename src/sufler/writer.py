@@ -212,7 +212,8 @@ def _person_part(kb: Path, stem: str, scope: str) -> list[str]:
     the calls that see the file; a file with no scope is private and takes them all."""
     out: list[str] = []
     for folder in sorted(summarized(kb), reverse=True):
-        if scope and header(folder)[1] != scope:
+        title, folder_scope, _ = header(folder)
+        if scope and folder_scope != scope:
             continue
         where = Path("..") / folder.relative_to(kb)
         rows: list[str] = []
@@ -223,9 +224,8 @@ def _person_part(kb: Path, stem: str, scope: str) -> list[str]:
                 if slug(name) == stem and row not in rows:
                     rows.append(row)
         if rows:
-            title = header(folder)[0] or folder.name
             meeting = (where / "summary.md").as_posix()
-            out += ["", f"### [{title}, {folder.name[:10]}]({meeting})", "", *rows]
+            out += ["", f"### [{title or folder.name}, {folder.name[:10]}]({meeting})", "", *rows]
     return out
 
 

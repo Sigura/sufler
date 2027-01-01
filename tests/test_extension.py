@@ -7,6 +7,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import subprocess
 import textwrap
 from dataclasses import replace
@@ -19,8 +20,8 @@ from hub_rig import Rig
 from PIL import Image
 from websockets.exceptions import InvalidStatus
 
+from sufler import cli, gathered, images, limits, tasks, writer
 from sufler import config as config_module
-from sufler import images, limits, tasks
 from sufler import provider as provider_module
 from sufler.config import Config, ConfigError, Profile, ProviderConfig
 from sufler.images import image_pieces, join_strips
@@ -491,3 +492,17 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
     assert "hidden.html?front" not in tasks_by_page  # the tab in front while the bound one changed
     assert steps["call app monaco.html"]["badge"] == "no"  # code-12
     assert not [t for t in events(rig, "task") if "meet.google.com" in t["url"]]
+
+
+def test_values_the_extension_and_the_page_share_with_the_hub_match() -> None:
+    def const(path: str, name: str) -> str:
+        found = re.search(rf"const {name}\b[^=]*= ([^;]+);", (ROOT / path).read_text())
+        assert found, f"{name} in {path}"
+        return found[1]
+
+    background = "extension/src/background.ts"
+    assert json.loads(const(background, "BLOCKED_HOSTS")) == list(tasks.BLOCKED_HOSTS)
+    assert int(const(background, "MIN_FONT_PX")) == images.MIN_FONT_PX
+    assert int(const(background, "DEFAULT_PORT")) == cli.DEFAULT_PORT
+    assert tuple(json.loads(const("web/done.ts", "MARKS"))) == writer.RATINGS
+    assert int(const("web/page.ts", "ORDER_WAIT_MS")) == round(gathered.ORDER_WAIT_S * 1000)

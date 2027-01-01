@@ -8,6 +8,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -44,18 +45,9 @@ from .sound import Kept, Sound, kept_bytes, parec, started
 from .wire import ProviderError, chat_once, embed_batch, read_image
 
 TICK_S = 0.5
-STATIC = {
-    "/": ("index.html", "text/html"),
-    "/page.js": ("page.js", "text/javascript"),
-    "/common.js": ("common.js", "text/javascript"),
-    "/coding.js": ("coding.js", "text/javascript"),
-    "/debug.js": ("debug.js", "text/javascript"),
-    "/done.js": ("done.js", "text/javascript"),
-    "/details.js": ("details.js", "text/javascript"),
-    "/outline.js": ("outline.js", "text/javascript"),
-    # Copied from the mermaid package by `npm run build`: the page never loads it from the web.
-    "/mermaid.js": ("mermaid.js", "text/javascript"),
-}
+# The page and its modules: web/*.ts built by `npm run build`, and mermaid.js copied from its
+# package, so the page never loads it from the web.
+WEB = resources.files("sufler").joinpath("web")
 VIEW_EVENTS = {"phrase", "outline", "compact"}
 WORD_EVENTS = {"tile", "signal"}
 # The log events the page shows (its receive() in web/page.ts), live and in a replay. The rest
@@ -80,7 +72,7 @@ def state_dir() -> Path:
 
 
 def data_dir() -> Path:
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "sufler"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "sufler"
 
 
 class Hub:
@@ -259,29 +251,36 @@ class Hub:
             self._log_speech()
             self._announce()
 
-        def kept(start: datetime, phrases: list[tuple[dict[str, Any], datetime]]) -> None:
-            self._kept_text(meeting, start, phrases)
-
         names = list(self.config.names)
         terms = interview.terms(self.config.kb, meeting.pack)
-        self.sound = Sound(
-            speech,
-            names + [w for w in terms if w not in names],
-            heard,
-            trouble,
-            lambda: meeting.paused,
-            self.recorder,
-            self.machine,
-            lambda: meeting.profile == "private",
-            chosen,
+        self.sound = self._sound(
+            meeting,
             None if meeting.profile == "private" else self._kept(meeting),
-            kept,
-            self.config.settings.speech_check_s,
-            self._announce,
-            self.config.settings.always_hq,
-            functools.partial(self._kept_lost, meeting),
+            words=names + [w for w in terms if w not in names],
+            on_phrase=heard,
+            on_trouble=trouble,
+            paused=lambda: meeting.paused,
+            recorder=self.recorder,
+            private=lambda: meeting.profile == "private",
+            on_option=chosen,
+            on_change=self._announce,
+            always_hq=self.config.settings.always_hq,
         )
         self.sound.start()
+
+    def _sound(self, meeting: Meeting, kept: Kept | None, **live: Any) -> Sound:
+        """The call's sound; `live` has what only a call still recording needs."""
+        assert self.config.speech
+        return Sound(
+            self.config.speech,
+            live.pop("words", []),
+            machine=self.machine,
+            kept=kept,
+            on_kept=functools.partial(self._kept_text, meeting),
+            check_s=self.config.settings.speech_check_s,
+            on_lost=functools.partial(self._kept_lost, meeting),
+            **live,
+        )
 
     def _log_speech(self) -> None:
         """A `speech` event when the option in use or the count of kept spans changes."""
@@ -438,16 +437,7 @@ class Hub:
             kept = self._kept(meeting)
             self._drop_old(meeting, kept)
             meeting.gate = self._gate(meeting.profile, meeting)
-            sound = Sound(
-                speech,
-                [],
-                machine=self.machine,
-                kept=kept,
-                on_kept=functools.partial(self._kept_text, meeting),
-                check_s=self.config.settings.speech_check_s,
-                on_lost=functools.partial(self._kept_lost, meeting),
-            )
-            self._wait_for_text(meeting, sound, None)
+            self._wait_for_text(meeting, self._sound(meeting, kept), None)
 
     async def _store(self, meeting: Meeting, gate: Gate | None) -> dict[str, str]:
         folder = meeting.log.path.parent
@@ -605,6 +595,8 @@ class Hub:
             "default_pack": interview.DEFAULT_PACK,
             "no_speech": bool(m and not m.paused and self.no_speech),
             "late": bool(m and not m.paused and self.late),
+            "no_speech_s": NO_SPEECH_S,
+            "late_s": LATE_MS // 1000,
             "sound": self.config.speech is not None,
             "sound_trouble": self.sound_trouble,
             "speech": self.speech_option if m else "",
@@ -855,10 +847,11 @@ class Hub:
             if origin in (f"http://{host}", tasks.EXTENSION_ORIGIN):
                 return None
             return connection.respond(HTTPStatus.FORBIDDEN, "unknown origin\n")
-        if request.path not in STATIC:
+        name = "index.html" if request.path == "/" else request.path[1:]
+        if not re.fullmatch(r"index\.html|\w+\.js", name) or not WEB.joinpath(name).is_file():
             return connection.respond(HTTPStatus.NOT_FOUND, "not found\n")
-        name, mime = STATIC[request.path]
-        body = resources.files("sufler").joinpath("web", name).read_bytes()
+        mime = "text/html" if name == "index.html" else "text/javascript"
+        body = WEB.joinpath(name).read_bytes()
         headers = Headers(
             {
                 "Content-Type": f"{mime}; charset=utf-8",

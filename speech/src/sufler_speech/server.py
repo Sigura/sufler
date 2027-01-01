@@ -304,7 +304,7 @@ def main() -> None:
     parser.add_argument(
         "--russian", choices=("gigaam", "whisper"), default="gigaam", help="model for Russian"
     )
-    data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "sufler-speech"
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "sufler-speech"
     parser.add_argument("--data", type=Path, default=data, help="labels and model cache")
     args = parser.parse_args()
     token = os.environ.get(TOKEN_ENV, "")

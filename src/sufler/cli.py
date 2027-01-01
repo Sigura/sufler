@@ -55,6 +55,7 @@ def _run(args: argparse.Namespace, config: config_module.Config) -> int:
     return 0
 
 
+DEFAULT_PORT = 8765  # the extension's DEFAULT_PORT too
 SPEECH_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "start-speech.sh"
 SPEECH_UP_S = 120.0
 SPEECH_RETRY_MAX_S = 600.0
@@ -369,7 +370,7 @@ def main() -> int:
     serve.add_argument("--role", choices=("laptop", "server"), required=True)
     for hub in (run, serve):
         hub.add_argument("--host", default="127.0.0.1")
-        hub.add_argument("--port", type=int, default=8765)
+        hub.add_argument("--port", type=int, default=DEFAULT_PORT)
         hub.add_argument(
             "--allow-host",
             action="append",

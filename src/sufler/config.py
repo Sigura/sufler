@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 CONFIG_PATH = (
-    Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "sufler/config.toml"
+    Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "sufler/config.toml"
 )
 
 SAMPLE = """\

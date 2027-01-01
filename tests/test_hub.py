@@ -5,6 +5,8 @@ import asyncio
 import json
 import re
 import time
+import urllib.error
+import urllib.request
 from dataclasses import replace
 from pathlib import Path
 
@@ -691,3 +693,27 @@ def test_the_hub_sends_the_page_the_log_events_it_shows() -> None:
     own = {"state", "reset", "brief", "details_text", "words_view", "rated", "replayed"}
     own |= {"outline_view", "coding_text", "done", "debug", "report"}
     assert handled - own == hub_module.FOR_PAGE
+
+
+async def test_the_hub_serves_the_page_and_its_modules_only(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    def status(url: str) -> int:
+        try:
+            with urllib.request.urlopen(url) as reply:
+                return int(reply.status)
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    async with Rig(tmp_path, config, script) as rig:
+        base = f"http://127.0.0.1:{rig.port}"
+        for path, code in [
+            ("/", 200),
+            ("/page.js", 200),
+            ("/mermaid.js", 200),
+            ("/missing.js", 404),
+            ("/../hub.py", 404),
+            ("/%2e%2e/hub.py", 404),
+            ("/page.ts", 404),
+        ]:
+            assert await asyncio.to_thread(status, base + path) == code, path
