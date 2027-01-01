@@ -52,6 +52,7 @@ STATIC = {
     "/debug.js": ("debug.js", "text/javascript"),
     "/done.js": ("done.js", "text/javascript"),
     "/details.js": ("details.js", "text/javascript"),
+    "/outline.js": ("outline.js", "text/javascript"),
     # Copied from the mermaid package by `npm run build`: the page never loads it from the web.
     "/mermaid.js": ("mermaid.js", "text/javascript"),
 }
@@ -60,7 +61,6 @@ WORD_EVENTS = {"tile", "signal"}
 # Kept in the log but never shown: a task event alone carries up to 50k characters of page text,
 # and a page that opens late would get them all again.
 NOT_FOR_PAGE = {"task", "call", "lookup", "signal"}
-RATINGS = ("used", "not useful")
 # A wrong microphone or output device is costly to notice late.
 NO_SPEECH_S = 20
 LATE_MS = 5000  # ui-03: text this late turns the top bar red
@@ -378,6 +378,9 @@ class Hub:
             meeting.log.path.unlink()
         self.pointer.unlink(missing_ok=True)
         self.meeting = self.gate = None
+        # Between calls no translation model is needed; the next call loads its own at its
+        # first phrase.
+        translate.close_all()
         self._broadcast(self.done)
         self._announce()
 
@@ -646,27 +649,7 @@ class Hub:
             tiles = self._brief(title, profile, pack)
             await _send(ws, tiles)
         elif kind == "start" and not m and self.config.speech:
-            agenda = [line.strip("-*• \t") for line in str(msg.get("agenda", "")).splitlines()]
-            agenda = [line for line in agenda if line]
-            title = str(msg.get("title", ""))[:200]
-            chosen = {"kind": call_kind, "pack": str(msg.get("pack") or ""), "profile": profile}
-            # Started before the page offered the title's last preset, with nothing chosen by
-            # hand: the preset applies all the same (win-11).
-            if msg.get("remembered"):
-                chosen |= brief.preset(self.config.kb, title) or {}
-            if chosen["kind"] == "interview":
-                chosen["profile"] = "interview"
-            if chosen["profile"] in self.config.profiles:
-                if self.last_sound:
-                    await self.last_sound.close()
-                    self.last_sound = None
-                self.start(
-                    chosen["profile"],
-                    agenda,
-                    title,
-                    chosen["kind"] if chosen["kind"] in ("meeting", "interview") else "meeting",
-                    chosen["pack"],
-                )
+            await self._start_from_page(msg, call_kind, profile)
         elif kind == "confirm_cpu" and m and self.sound:
             self.sound.confirm_cpu()
             self._announce()
@@ -678,17 +661,8 @@ class Hub:
         elif kind == "pack" and isinstance(msg.get("pack"), str):
             self.change_pack(msg["pack"])
         elif kind == "label_voice":
-            voice, label = str(msg.get("voice", "")), str(msg.get("name", "")).strip()[:60]
-            if not voice or voice == "me" or not label:
-                return
-            if m:
-                m.emit("voice", voice=voice, name=label)
-                # A private meeting leaves nothing behind, a label included.
-                if self.sound and self.config.profile(m.profile).store:
-                    await self.sound.label(voice, label)
-            elif self.last:
-                await self._label_after(voice, label)
-        elif kind == "rate" and not m and self.last and msg.get("mark") in RATINGS:
+            await self._label_voice(str(msg.get("voice", "")), str(msg.get("name", "")))
+        elif kind == "rate" and not m and self.last and msg.get("mark") in writer.RATINGS:
             await self._rate_after(str(msg.get("id", ""))[:100], str(msg["mark"]))
         elif kind == "debug":
             if msg.get("on") is True:
@@ -718,6 +692,43 @@ class Hub:
                 if name == "pause":
                     self.last_heard, self.no_speech = time.monotonic(), False
                 self._announce()
+
+    async def _start_from_page(self, msg: dict[str, Any], call_kind: str, profile: str) -> None:
+        agenda = [line.strip("-*• \t") for line in str(msg.get("agenda", "")).splitlines()]
+        agenda = [line for line in agenda if line]
+        title = str(msg.get("title", ""))[:200]
+        chosen = {"kind": call_kind, "pack": str(msg.get("pack") or ""), "profile": profile}
+        # Started before the page offered the title's last preset, with nothing chosen by
+        # hand: the preset applies all the same (win-11).
+        if msg.get("remembered"):
+            chosen |= brief.preset(self.config.kb, title) or {}
+        if chosen["kind"] == "interview":
+            chosen["profile"] = "interview"
+        if chosen["profile"] not in self.config.profiles:
+            return
+        if self.last_sound:
+            await self.last_sound.close()
+            self.last_sound = None
+        self.start(
+            chosen["profile"],
+            agenda,
+            title,
+            chosen["kind"] if chosen["kind"] in ("meeting", "interview") else "meeting",
+            chosen["pack"],
+        )
+
+    async def _label_voice(self, voice: str, name: str) -> None:
+        label = name.strip()[:60]
+        if not voice or voice == "me" or not label:
+            return
+        m = self.meeting
+        if m:
+            m.emit("voice", voice=voice, name=label)
+            # A private meeting leaves nothing behind, a label included.
+            if self.sound and self.config.profile(m.profile).store:
+                await self.sound.label(voice, label)
+        elif self.last:
+            await self._label_after(voice, label)
 
     async def _handle(self, ws: ServerConnection) -> None:
         role = None
@@ -809,18 +820,17 @@ class Hub:
     async def _welcome(self, ws: ServerConnection) -> None:
         """A screen is a view of the log: a page that opens late gets the whole log first. The
         reset goes first, so the state then finds a cleared page and offers the form; `replayed`
-        tells it the log is over and live events follow."""
-        await _send(ws, {"type": "reset"})
-        await _send(ws, self._state())
+        tells it the log is over and live events follow. Nothing awaits between reading the log
+        and joining the pages, so no event falls between the replay and the live ones."""
+        replay: list[dict[str, Any]] = [{"type": "reset", "replay": True}, self._state()]
         if self.meeting:
-            for event in read_log(self.meeting.log.path):
-                if event["type"] not in NOT_FOR_PAGE:
-                    await _send(ws, event)
-            await _send(ws, _outline_view(self.meeting))
-            await _send(ws, _words_view(self.meeting))
+            replay += [e for e in read_log(self.meeting.log.path) if e["type"] not in NOT_FOR_PAGE]
+            replay += [_outline_view(self.meeting), _words_view(self.meeting)]
         elif self.done:
-            await _send(ws, self.done)
-        await _send(ws, {"type": "replayed"})
+            replay.append(self.done)
+        replay.append({"type": "replayed"})
+        for message in replay:
+            broadcast([ws], json.dumps(message, ensure_ascii=False))
         self.pages.add(ws)
 
     def _request(self, connection: ServerConnection, request: Request) -> Response | None:

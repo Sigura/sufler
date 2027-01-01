@@ -14,7 +14,8 @@ from .kb import KB, scope_for
 if TYPE_CHECKING:
     from .meeting import Meeting
 
-# A gather waits this long for the stronger model to order the related tiles.
+# A gather waits this long for the stronger model to order the related tiles; ORDER_WAIT_MS in
+# web/page.ts is the same wait on the page.
 ORDER_WAIT_S = 0.3
 
 
@@ -32,12 +33,15 @@ class Gathered:
             task.cancel()
             self.tasks.discard(task)
 
+    def will_order(self, tile_id: str | None, related: list[str]) -> bool:
+        """The page waits ORDER_WAIT_S for an order only when one is asked for."""
+        return bool(tile_id and self.meeting.gate and len(related) > 1)
+
     def order_later(self, tile_id: str | None, related: list[str]) -> None:
-        m = self.meeting
         if self.ordering:
             self.ordering.cancel()
         self.ordering = None
-        if tile_id and m.gate and len(related) > 1:
+        if tile_id and self.will_order(tile_id, related):
             self.ordering = asyncio.create_task(self._order(tile_id, related))
 
     async def _order(self, tile_id: str, related: list[str]) -> None:

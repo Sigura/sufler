@@ -218,7 +218,7 @@ class _File:
     unshared: bool = False  # it lists scopes it may not share, so it is private
 
 
-def _read(
+def read_file(
     kb: Path, path: Path, meetings: dict[Path, dict[str, str]], providers: Providers | None = None
 ) -> _File:
     """A file with its scope: a note takes `scope`, `index` and its title from its front matter
@@ -321,7 +321,7 @@ def update(
     unchanged = 0
     unshared: list[str] = []
     for path in _files(kb):
-        f = _read(kb, path, meetings, providers)
+        f = read_file(kb, path, meetings, providers)
         seen.add(f.path)
         if f.unshared:
             unshared.append(f.path)
@@ -382,6 +382,27 @@ def embedding_provider(config: Config) -> ProviderConfig | None:
     embedding model. That profile lists local providers only, so no note of any scope leaves
     your own network to be indexed."""
     return next((p for p in config.profile("private").providers if p.embed_model), None)
+
+
+def no_model_reason(config: Config, model: str) -> str:
+    """Why the index's model has no provider."""
+    configured = embedding_provider(config)
+    now = configured.embed_model if configured else ""
+    if not model:
+        return "the index was built without embeddings" + (
+            f": run `sufler index` to embed it with {now}"
+            if now
+            else "; give a provider of the private profile an embed_model and run `sufler index`"
+        )
+    if not now:
+        return (
+            f"the index was embedded with {model}, and no provider of the private profile has "
+            "an embedding model"
+        )
+    return (
+        f"the index was embedded with {model}, the private profile embeds with {now}: "
+        "run `sufler index`"
+    )
 
 
 def embeds_on_battery(provider: ProviderConfig | None, machine: Machine) -> bool:

@@ -21,6 +21,7 @@ from .index import (
     embedder,
     embedding_provider,
     embeds_on_battery,
+    no_model_reason,
     providers_of,
     query_provider,
     update,
@@ -39,6 +40,7 @@ __all__ = [
     "embedder",
     "embedding_provider",
     "embeds_on_battery",
+    "no_model_reason",
     "providers_of",
     "query_provider",
     "scope_for",
@@ -145,7 +147,7 @@ class KB:
         """The file at `path`, or the Markdown files under the folder at `path`, newest first, at
         most `limit` of them when it is set. Files outside the scope and files marked
         `index: false` are left out."""
-        return self._docs(path, hidden=False, limit=limit)
+        return self.docs(path, hidden=False, limit=limit)
 
     def add(self, path: str, text: str) -> None:
         """Writes one note whole. Refused out of scope: a path outside `notes/`, a note of another
@@ -161,7 +163,7 @@ class KB:
             not index.in_scope(scope, self.scope.profile)
         ):
             raise OutOfScope(f"{path}: outside {self.scope}")
-        if target.exists() and not self._docs(path):
+        if target.exists() and not self.docs(path):
             raise OutOfScope(f"{path}: the file there belongs to another scope")
         write_whole(target, text)
 
@@ -174,7 +176,7 @@ class KB:
             return None
         return found
 
-    def _docs(self, path: str, hidden: bool = True, limit: int = 0) -> list[Doc]:
+    def docs(self, path: str, hidden: bool = True, limit: int = 0) -> list[Doc]:
         found = self._inside(path)
         if found is None:
             return []
@@ -187,7 +189,7 @@ class KB:
         meetings: dict[Path, dict[str, str]] = {}
         out = []
         for file in files:
-            f = index._read(root, file, meetings, self.scope.providers)
+            f = index.read_file(root, file, meetings, self.scope.providers)
             if not self.scope.holds(f.scope, f.pack) or (f.hidden and not hidden):
                 continue
             text = file.read_text(encoding="utf-8", errors="replace")

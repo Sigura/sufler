@@ -5,24 +5,21 @@
 import { closeDebug, pointedAt, resetDebug, showDebug, toggleDebug } from "./debug.js";
 import { resetDone, showDone, showRated, showVoice } from "./done.js";
 import { showCardLine, showDetails, streamDetails, writingPart } from "./details.js";
+import { clearOutline, resetOutline, showOutline, showTranslation } from "./outline.js";
+import type { Section } from "./outline.js";
 import { codingKey, inCodingView, onViewChange, resetCoding, showCodeButtons, showCoding, streamCoding } from "./coding.js";
-import { el, inMeeting, node, patch, send, setInMeeting, setSocket, underHeader } from "./common.js";
+import { el, inMeeting, node, send, setInMeeting, setSocket, underHeader } from "./common.js";
 import type { Message } from "./common.js";
 
-interface Section { id: number; title: string; level: number; open: boolean; grey: boolean; t: string; phrases: number; lines: string[] }
 interface Tile { id: string; group: string; size: string; title: string; line: string; points: string[]; source: string }
 
 const ALERT_MS = 8000;
 const ACTIONS = ["pause", "new_section", "undo_section", "private", "stop"];
+// The sizes of board.SIZES and the groups the hub gives tiles; index.html styles .r0-.r3 and .g-*.
 const SIZES: Record<string, string> = { word: "r0", sticker: "r1", card: "r2", large: "r3" };
 const GROUPS: Record<string, string> = { agenda: "Agenda", last: "Last time", tasks: "Your task", prep: "Prepared", store: "From your notes", talk: "From the talk" };
 
 const tiles = el<HTMLDivElement>("tiles");
-const outline = el<HTMLElement>("outline");
-const strip = el<HTMLDivElement>("strip");
-const subtitles = el<HTMLDivElement>("subtitles");
-const expanded = new Set<number>();
-let outlineSections: Section[] = [];
 const alertBar = el<HTMLDivElement>("alert");
 let offer: string | null = null;
 let alertTimer = 0;
@@ -61,7 +58,8 @@ let dismissing: string | null = null;
 // One undo for the last dismiss: the tile comes back where it was.
 let canUndo = false;
 let undoAt: { id: string; index: number } | null = null;
-// A gather waits up to ORDER_WAIT_MS for the hub to order the related tiles; sizes never wait.
+// A gather the hub will order (the focus event says so) waits up to ORDER_WAIT_MS for it; sizes
+// never wait. ORDER_WAIT_S in gathered.py is the same wait in the hub.
 const ORDER_WAIT_MS = 300;
 let orderTimer = 0;
 
@@ -75,6 +73,16 @@ let waiting: string[] = [];
 let hovered: string | null = null;
 // The hub places each tile at the size of a word beside the larger tile closest to it.
 let near: Record<string, { above: string[]; below: string[] }> = {};
+// Each word's host in `near`, built once per words view rather than searched per tile and layout.
+let hostOf = new Map<string, string>();
+
+function setNear(next: typeof near): void {
+  near = next;
+  hostOf = new Map();
+  for (const [h, n] of Object.entries(near)) {
+    for (const w of [...n.above, ...n.below]) if (!hostOf.has(w)) hostOf.set(w, h);
+  }
+}
 const wordHost = new Map<string, string>();
 // Phrases marked as a question to you: their tile from the talk goes first.
 const asked = new Set<number>();
@@ -413,7 +421,7 @@ const nearNodes = new Map<string, { group: HTMLElement; above: HTMLElement; belo
 
 function withWords(id: string): HTMLElement[] {
   const inColumn = gathered && !orderTimer ? [gathered.tile, ...gathered.related] : [];
-  const host = Object.keys(near).find((h) => [...near[h].above, ...near[h].below].includes(id));
+  const host = hostOf.get(id);
   if (isWord(id) && host && !isWord(host)) return [];
   const box = sized(id, talkSize.get(id) ?? "sticker");
   if (!box) return [];
@@ -461,8 +469,11 @@ function showTile(m: Message): void {
   if (m.op === "add") {
     const box = liveTile(m as unknown as Tile);
     tileNodes.set(id, box);
-    // A tile back from an undo brings the details written for it: the hub writes them once.
+    // A tile back from an undo brings what it had: the hub writes details and the line to say
+    // once, and keeps its pin.
     if (m.details) showDetails(box, { ...(m.details as Message), diagram: m.diagram, tile: id, type: "details" });
+    if (m.call_line) showCardLine(box, { type: "card_line", text: m.call_line, lang: m.call_lang });
+    if (m.pinned === true) showPin({ type: "pin", tile: id, on: true });
     if (gathered && dividing === null) waiting.push(id);
     changedAt.set(id, performance.now());
     const after = typeof m.after === "string" ? order.indexOf(m.after) : -1;
@@ -522,7 +533,7 @@ function showFocus(m: Message): void {
   chainFocus(m);
   if (!gathered) waiting = [];
   stopOrderTimer();
-  if (gathered && gathered.related.length > 1) orderTimer = window.setTimeout(orderCame, ORDER_WAIT_MS);
+  if (gathered && m.order === true) orderTimer = window.setTimeout(orderCame, ORDER_WAIT_MS);
   // The hub writes the details of a tile once; until they come the tile says it waits.
   const box = gathered ? tileNodes.get(gathered.tile) : undefined;
   if (box && !replaying && !box.querySelector(".details:not(.failed)")) writingPart(box);
@@ -633,79 +644,14 @@ function showAlert(label: string, text: string, info = false): void {
   alertTimer = window.setTimeout(() => alertBar.classList.remove("show"), ALERT_MS);
 }
 
-// The left column is the history: top-level sections the talk has left, each with its compact
-// lines; a click shows its subsections. The open section and its subsections are a strip of
-// titles above the tiles, followed by the agenda items nobody has talked about yet.
-function showOutline(sections: Section[]): void {
-  sectionCount = sections.length;
-  showUndoSection();
-  const tops: { top: Section; subs: Section[] }[] = [];
-  for (const s of sections) {
-    if (s.level === 1 || !tops.length) tops.push({ top: s, subs: [] });
-    else tops[tops.length - 1].subs.push(s);
-  }
-  const current = tops.find((g) => g.top.open || g.subs.some((s) => s.open));
-  const history = tops
-    // A section that lost all its phrases to the next one, as "Opening" often does, is no history.
-    .filter((g) => g !== current && !g.top.grey && [g.top, ...g.subs].some((s) => s.phrases > 0))
-    .sort((a, b) => a.top.t.localeCompare(b.top.t));
-  outlineSections = sections;
-  const known = new Set([...outline.children].map((c) => (c as HTMLElement).dataset.part));
-  // The outline comes after every phrase: only changed rows are rebuilt, so you can stay
-  // scrolled up and a selection in a row survives.
-  patch(outline, history.map((g) => {
-    const open = g.subs.length > 0 && expanded.has(g.top.id);
-    const sig = JSON.stringify([g.top.title, g.top.lines, g.subs.length, open && g.subs.map((s) => [s.title, s.level, s.lines])]);
-    return { key: String(g.top.id), sig, make: () => {
-      const row = node("div", "section");
-      row.append(node("div", "title", g.top.title));
-      for (const line of g.top.lines) row.append(node("div", "lines", line));
-      if (open) {
-        for (const s of g.subs) {
-          const sub = node("div", "sub", s.title);
-          sub.style.paddingLeft = `${(s.level - 1) * 14}px`;
-          row.append(sub);
-          for (const line of s.lines) row.append(node("div", "lines", line));
-        }
-      }
-      if (g.subs.length) {
-        row.classList.add("more");
-        row.addEventListener("click", () => {
-          if (!expanded.delete(g.top.id)) expanded.add(g.top.id);
-          showOutline(outlineSections);
-        });
-      }
-      return row;
-    } };
-  }));
-  if (history.some((g) => !known.has(String(g.top.id)))) outline.scrollTop = outline.scrollHeight;
-  const parts: HTMLElement[] = [];
-  if (current) {
-    for (const s of [current.top, ...current.subs]) {
-      if (parts.length) parts.push(node("span", "sep", s.level > 1 ? "›" : "·"));
-      parts.push(node("span", s.open ? "open" : "", s.title));
-    }
-  }
-  for (const g of tops.filter((g) => g !== current && g.top.grey)) parts.push(node("span", "later", g.top.title));
-  strip.replaceChildren(...parts);
-}
-
-// The subtitle strip: the last two translated phrases of others. A late one never shows.
-function showTranslation(m: Message): void {
-  if (m.late || !m.text) return;
-  const line = node("div", "line");
-  line.append(node("span", "who", String(m.name ?? "")), node("span", "", String(m.text)));
-  subtitles.append(line);
-  while (subtitles.childElementCount > 2) subtitles.firstElementChild?.remove();
-}
-
 function receive(m: Message): void {
   switch (m.type) {
     case "state": showState(m); break;
     case "reset":
-      replaying = true;
+      // Only the welcome's reset is followed by a replay and its "replayed"; a new call's is not.
+      replaying = m.replay === true;
       clearLive();
-      expanded.clear();
+      resetOutline();
       tileNodes.clear();
       order = [];
       talkSize.clear();
@@ -716,7 +662,7 @@ function receive(m: Message): void {
       undoAt = null;
       pinned.clear();
       waiting = [];
-      near = {};
+      setNear({});
       wordHost.clear();
       nearNodes.clear();
       asked.clear();
@@ -743,7 +689,7 @@ function receive(m: Message): void {
     case "words_view":
       // It comes after every tile and signal event: an unchanged one would only rebuild the board.
       if (JSON.stringify(m.near) !== JSON.stringify(near)) {
-        near = m.near as typeof near;
+        setNear(m.near as typeof near);
         layout();
       }
       break;
@@ -766,7 +712,10 @@ function receive(m: Message): void {
     case "mark":
       if (m.mark === "question_to_me") asked.add(Number(m.phrase));
       break;
-    case "outline_view": showOutline(m.sections as Section[]); break;
+    case "outline_view":
+      sectionCount = showOutline(m.sections as Section[]);
+      showUndoSection();
+      break;
     case "coding": showCoding(m); break;
     case "coding_text": streamCoding(m); break;
     case "done":
@@ -807,7 +756,8 @@ function connect(): void {
 }
 
 function clearLive(): void {
-  for (const area of [tiles, outline, strip, subtitles, columns]) area.replaceChildren();
+  for (const area of [tiles, columns]) area.replaceChildren();
+  clearOutline();
   document.querySelector("main")?.classList.remove("columns");
   window.clearTimeout(holdTimer);
   held.hidden = true;

@@ -257,12 +257,18 @@ def people(kb: Path, names: list[str], scope: str) -> None:
             write_whole(path, text)
 
 
+# MARKS in web/done.ts names the same marks.
+RATINGS = USED, NOT_USEFUL = ("used", "not useful")
+
+
 def ratings(events: list[Event]) -> list[dict[str, Any]]:
     """The tiles that were a card or larger and the coding tabs of a call, each marked used or
     not useful: a click or pin counts as used and a dismiss as not useful, until you mark it
     yourself in the view after the meeting. None is still unmarked."""
     titles: dict[str, str] = {}
     out: dict[str, dict[str, Any]] = {}
+    # Kept for every tile: a click makes a sticker a card only after its focus event.
+    marks: dict[str, str] = {}
     for e in events:
         kind = e["type"]
         if kind == "tile" and e.get("op") == "add":
@@ -271,10 +277,10 @@ def ratings(events: list[Event]) -> list[dict[str, Any]]:
             out.setdefault(e["id"], {"id": e["id"], "kind": "tile", "title": titles[e["id"]]})
         elif kind == "coding" and e.get("op") == "tab":
             out[e["tab"]] = {"id": e["tab"], "kind": "tab", "title": e.get("title", "")}
-        elif kind in ("focus", "pin") and e.get("tile") in out and e.get("on", True):
-            out[e["tile"]].setdefault("mark", "used")
-        elif kind == "dismiss" and e.get("tile") in out:
-            out[e["tile"]].setdefault("mark", "not useful")
-        elif kind == "rate" and e.get("id") in out:
-            out[e["id"]]["mark"] = e["mark"]
-    return [item | {"mark": item.get("mark")} for item in out.values()]
+        elif kind in ("focus", "pin") and e.get("tile") and e.get("on", True):
+            marks.setdefault(e["tile"], USED)
+        elif kind == "dismiss" and e.get("tile"):
+            marks.setdefault(e["tile"], NOT_USEFUL)
+        elif kind == "rate" and e.get("id"):
+            marks[e["id"]] = e["mark"]
+    return [item | {"mark": marks.get(item["id"])} for item in out.values()]

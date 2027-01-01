@@ -664,11 +664,13 @@ def test_the_laptop_starts_its_speech_service_again_when_it_stopped(
     plugged = config_module.Machine(gpu=False, mains=True)
     monkeypatch.setattr(config_module, "this_machine", lambda: plugged)
     monkeypatch.setattr(cli.subprocess, "Popen", Crashed)
-    monkeypatch.setattr(cli, "_run", lambda args, config: time.sleep(0.3) or 0)
+    # A service that dies at once waits 0.05, 0.1, 0.2, 0.4 s between starts: about 5 starts
+    # in 1.2 s, where a retry every check would make 24.
+    monkeypatch.setattr(cli, "_run", lambda args, config: time.sleep(1.2) or 0)
     laptop = replace(
         config,
         speech=SpeechConfig("ws://127.0.0.1:8790"),
         settings=replace(config.settings, power_check_s=0.05),
     )
     assert cli._serve(argparse.Namespace(role="laptop"), laptop) == 0
-    assert len(started) >= 3
+    assert 3 <= len(started) <= 7, started

@@ -126,16 +126,15 @@ class Kept:
 
     def read(self, path: Path) -> Iterator[bytes]:
         """Each chunk as the stream's byte and its samples. A hub killed in the middle of a
-        write leaves a cut last record: it is skipped."""
-        data = path.read_bytes()
-        at = 0
-        while at + 16 <= len(data):
-            size = int.from_bytes(data[at : at + 4], "big")
-            nonce, sealed = data[at + 4 : at + 16], data[at + 16 : at + 16 + size]
-            if len(sealed) < size:
-                return
-            yield self.aead.decrypt(nonce, sealed, path.name.encode())
-            at += 16 + size
+        write leaves a cut last record: it is skipped. Read record by record: an hour of both
+        streams is about 230 MB."""
+        with path.open("rb") as file:
+            while len(head := file.read(16)) == 16:
+                size = int.from_bytes(head[:4], "big")
+                sealed = file.read(size)
+                if len(sealed) < size:
+                    return
+                yield self.aead.decrypt(head[4:], sealed, path.name.encode())
 
     def forget(self) -> None:
         self.close_span()
@@ -346,6 +345,22 @@ class Sound:
         self.drains.add(task)
         task.add_done_callback(self.drains.discard)
 
+    async def _kept_text(
+        self,
+        ws: ClientConnection,
+        start: datetime,
+        session: int,
+        phrases: list[tuple[dict[str, Any], datetime]],
+    ) -> bool:
+        """The phrases of one kept span as the service writes them; True once it is over."""
+        async for raw in ws:
+            msg = json.loads(raw)
+            if msg.get("type") == "phrase":
+                phrases.append(self._phrase(msg, start, session))
+            elif msg.get("type") == "ended":
+                return True
+        return False
+
     async def _send_kept(self, url: str) -> bool:
         """Sends each kept span to the service at `url` in a session of its own and hands its
         text to `on_kept`; a span is deleted once its text is there. A span that cannot be
@@ -360,17 +375,14 @@ class Sound:
             self.sessions += 1
             session, start = self.sessions, started(path)
             phrases: list[tuple[dict[str, Any], datetime]] = []
+            # Replies are read while the span is still sent: unread ones would fill the socket
+            # on a long span and hold the service.
+            receiving = asyncio.create_task(self._kept_text(ws, start, session, phrases))
             try:
                 for record in self.kept.read(path):
                     await ws.send(record)
                 await ws.send(json.dumps({"type": "end"}))
-                async for raw in ws:
-                    msg = json.loads(raw)
-                    if msg.get("type") == "phrase":
-                        phrases.append(self._phrase(msg, start, session))
-                    elif msg.get("type") == "ended":
-                        break
-                else:
+                if not await receiving:
                     return False
             except (OSError, ConnectionClosed):
                 return False
@@ -379,6 +391,9 @@ class Sound:
                 self.kept.drop(path)
                 continue
             finally:
+                receiving.cancel()
+                # Its failure, if any, is the one handled above.
+                await asyncio.gather(receiving, return_exceptions=True)
                 await ws.close()
             self.on_kept(start, phrases)
             self.kept.drop(path)
@@ -444,6 +459,12 @@ class Sound:
                 self.kept.write(stream, data)
                 if self.kept.full != was:
                     self.on_change()
+        # parec ended on its own (the sound server restarted, the device went away): say so, or
+        # the stream would fall silent with no sign.
+        if not self.stopping:
+            code = await proc.wait()
+            what = "microphone" if stream == MIC else "speakers' sound"
+            self.on_trouble(f"The recorder of the {what} stopped (exit code {code}).")
 
     async def label(self, voice: str, name: str) -> None:
         """Only the service that still holds the voice's group can keep its label."""

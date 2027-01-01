@@ -238,19 +238,27 @@
     timer = setTimeout(() => void read(), wait) as unknown as number;
   }
 
-  new MutationObserver(soon).observe(document.body, {
-    subtree: true,
-    childList: true,
-    characterData: true,
-    attributes: true,
-  });
-  for (const type of ["input", "keyup", "selectionchange", "focusin", "mouseup", "scroll", "visibilitychange"]) {
-    document.addEventListener(type, soon, true);
+  const observer = new MutationObserver(soon);
+  const EVENTS = ["input", "keyup", "selectionchange", "focusin", "mouseup", "scroll", "visibilitychange"];
+  function listen(): void {
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    for (const type of EVENTS) document.addEventListener(type, soon, true);
   }
+  // Unbound, the tab is not read at all: each read walks the whole page.
+  g.suflerStop = () => {
+    observer.disconnect();
+    for (const type of EVENTS) document.removeEventListener(type, soon, true);
+    clearTimeout(timer);
+    timer = undefined;
+    waitingSince = 0;
+  };
   g.suflerRestart = () => {
+    (g.suflerStop as () => void)();
     first = null;
     sent = "";
+    listen();
     void read();
   };
+  listen();
   void read();
 })();

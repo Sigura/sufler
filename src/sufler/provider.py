@@ -172,7 +172,8 @@ class Gate:
         return await self._attempt("translation", provider, call, phrases=len(texts))
 
     async def warm(self, sources: list[str], target: str) -> None:
-        """Loads the text2audio translation models of the profile before the first phrase."""
+        """Loads the text2audio translation models of the profile for every language of the call,
+        at the first phrase that needs one."""
         for provider in self.for_stage("translation"):
             if provider.kind != "text2audio":
                 continue

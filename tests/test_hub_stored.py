@@ -287,17 +287,21 @@ async def test_after_the_call_tiles_and_tabs_are_marked_used_or_not_useful(
         await rig.start(title="Sync")
         m = rig.hub.meeting
         assert m
-        for tile_id in ("clicked", "dismissed", "open", "small"):
-            add_tile(m, tile_id, [tile_id], size="sticker" if tile_id == "small" else "card")
+        for tile_id in ("clicked", "dismissed", "open", "small", "grown"):
+            small = tile_id in ("small", "grown")
+            add_tile(m, tile_id, [tile_id], size="sticker" if small else "card")
         m.emit("coding", op="tab", tab="code-1", title="Two sum", source="extension", text="x")
         m.pin("clicked")
         m.dismiss("dismissed")
+        # The click that makes a sticker a card is logged before the card size.
+        m.focus("grown")
         done = await rig.stop()
         assert [(r["id"], r["kind"], r["mark"]) for r in done["ratings"]] == [
             ("clicked", "tile", "used"),
             ("dismissed", "tile", "not useful"),
             ("open", "tile", None),
             ("code-1", "tab", None),
+            ("grown", "tile", "used"),
         ]
         await rig.send(rig.page, type="rate", id="open", mark="not useful")
         await rig.send(rig.page, type="rate", id="clicked", mark="nonsense")

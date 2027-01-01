@@ -8,7 +8,7 @@ interface Said { id: number; t: string; speaker: string; name: string; voice: st
 interface Talk { title: string; level: number; phrases: Said[] }
 interface Rated { id: string; kind: string; title: string; mark: string | null }
 
-const MARKS = ["used", "not useful"];
+const MARKS = ["used", "not useful"]; // writer.RATINGS in the hub
 
 const talk = el<HTMLDivElement>("talk");
 

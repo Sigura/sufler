@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .board import Penalties
-from .events import Event, clock, read_log, since
+from .events import Event, clock, elapsed, read_log, since
 from .kb import write_whole
 
 LAST_LOOKUPS = 10
@@ -265,3 +265,36 @@ def write(log: Path, full: bool = False) -> Path:
     out = log.parent / ("report-full.md" if full else "report.md")
     write_whole(out, markdown(found, full))
     return out
+
+
+def load(said: list[str], embeds: list[dict[str, Any]], searches: int) -> dict[str, Any]:
+    """How much embedding and searching the call took, per phrase and per minute of talk:
+    `said` holds the phrases' times, `embeds` the embedding calls."""
+    minutes = elapsed(said[0], said[-1]) / 60 if len(said) > 1 else 0.0
+    done = [e for e in embeds if "error" not in e]
+    why: dict[str, int] = {}
+    for e in done:
+        why[e.get("why", "")] = why.get(e.get("why", ""), 0) + 1
+
+    def rate(n: int, per: float) -> float:
+        return round(n / per, 2) if per else 0.0
+
+    return {
+        "phrases": len(said),
+        "minutes": round(minutes, 2),
+        "embeds": len(done),
+        "embed_texts": sum(int(e.get("texts", 1)) for e in done),
+        "embed_errors": len(embeds) - len(done),
+        "embed_ms": sum(int(e.get("ms", 0)) for e in embeds),
+        "embed_chars": sum(int(e["chars"]) for e in embeds),
+        "embeds_by_why": why,
+        "searches": searches,
+        "per_phrase": {
+            "embeds": rate(len(done), len(said)),
+            "searches": rate(searches, len(said)),
+        },
+        "per_minute": {
+            "embeds": rate(len(done), minutes),
+            "searches": rate(searches, minutes),
+        },
+    }

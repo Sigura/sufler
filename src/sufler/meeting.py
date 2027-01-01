@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import coding, keeper
+from . import coding, keeper, report
 from .board import (
     CARD,
     LARGE,
@@ -23,7 +23,7 @@ from .compactor import Compactor
 from .config import Config
 from .events import Event, EventLog, elapsed, read_log, since, spawn
 from .gathered import Gathered
-from .kb import KB, Hit, embedding_provider, query_provider, scope_for
+from .kb import KB, Hit, no_model_reason, query_provider, scope_for
 from .names import NameAlert
 from .outline import Outline
 from .provider import Gate
@@ -391,7 +391,8 @@ class Meeting:
             if tile_id
             else []
         )
-        self.emit("focus", t=t, tile=tile_id, related=related)
+        order = {"order": True} if self.gathered.will_order(tile_id, related) else {}
+        self.emit("focus", t=t, tile=tile_id, related=related, **order)
         for i in [tile_id, *related] if tile_id else []:
             self.emit("signal", t=t, tile=i, phrase=None, why="click", **self._lookup_of(i))
             self._grow(t, i, CARD)
@@ -711,7 +712,9 @@ class Meeting:
         model = self.store.model
         provider = query_provider(self.config, model)
         found = (
-            await self.gate.embed_by(provider, [query], why) if provider else _no_model(self, model)
+            await self.gate.embed_by(provider, [query], why)
+            if provider
+            else no_model_reason(self.config, model)
         )
         if isinstance(found, str):
             if not self._store_off and not self.ended:
@@ -965,61 +968,9 @@ class Meeting:
         if self.store:
             self.store.close()
             self.store = None
-        self.emit("load", t=t, **self._load())
-        self.emit("end", t=t)
-
-    def _load(self) -> dict[str, Any]:
-        """How much embedding and searching the call took, per phrase and per minute of talk."""
         said = [self.phrases[i]["t"] for i in sorted(self.phrases)]
-        minutes = elapsed(said[0], said[-1]) / 60 if len(said) > 1 else 0.0
-        done = [e for e in self._embeds if "error" not in e]
-        why: dict[str, int] = {}
-        for e in done:
-            why[e.get("why", "")] = why.get(e.get("why", ""), 0) + 1
-
-        def rate(n: int, per: float) -> float:
-            return round(n / per, 2) if per else 0.0
-
-        return {
-            "phrases": len(said),
-            "minutes": round(minutes, 2),
-            "embeds": len(done),
-            "embed_texts": sum(int(e.get("texts", 1)) for e in done),
-            "embed_errors": len(self._embeds) - len(done),
-            "embed_ms": sum(int(e.get("ms", 0)) for e in self._embeds),
-            "embed_chars": sum(int(e["chars"]) for e in self._embeds),
-            "embeds_by_why": why,
-            "searches": self._lookup_count,
-            "per_phrase": {
-                "embeds": rate(len(done), len(said)),
-                "searches": rate(self._lookup_count, len(said)),
-            },
-            "per_minute": {
-                "embeds": rate(len(done), minutes),
-                "searches": rate(self._lookup_count, minutes),
-            },
-        }
-
-
-def _no_model(meeting: Meeting, model: str) -> str:
-    """Why the index's model has no provider."""
-    configured = embedding_provider(meeting.config)
-    now = configured.embed_model if configured else ""
-    if not model:
-        return "the index was built without embeddings" + (
-            f": run `sufler index` to embed it with {now}"
-            if now
-            else "; give a provider of the private profile an embed_model and run `sufler index`"
-        )
-    if not now:
-        return (
-            f"the index was embedded with {model}, and no provider of the private profile has "
-            "an embedding model"
-        )
-    return (
-        f"the index was embedded with {model}, the private profile embeds with {now}: "
-        "run `sufler index`"
-    )
+        self.emit("load", t=t, **report.load(said, self._embeds, self._lookup_count))
+        self.emit("end", t=t)
 
 
 def _vector(store: KB, path: str) -> list[float] | None:

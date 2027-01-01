@@ -158,9 +158,19 @@ for (const name of ["monaco", "codemirror", "ace"]) {
   await sleep(1500);
   await bind(url); // the same tab again unbinds it
   await sleep(500);
+  // Unbound, the page is not read: a change sends the worker nothing.
+  await worker.evaluate(() => {
+    globalThis.suflerTasks = 0;
+    chrome.runtime.onMessage.addListener((m) => {
+      if (m?.type === "task") globalThis.suflerTasks += 1;
+    });
+  });
+  await page.evaluate(() => document.body.append("Changed while unbound."));
+  await sleep(1500);
+  const unboundReads = await worker.evaluate(() => globalThis.suflerTasks);
   await bind(url);
   await sleep(1500);
-  say("rebound", { url });
+  say("rebound", { url, unboundReads });
   await page.close();
 }
 

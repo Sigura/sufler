@@ -74,6 +74,10 @@ class Subtitles:
         if not m.gate:
             return
         read = m.config.read
+        if event.get("speaker") != "others" or event.get("lang", "en") == read:
+            return
+        # Loaded at the first phrase that needs it: a call all in your language loads no
+        # model. That phrase may come late; the next ones find the model ready.
         if not self._warmed:
             self._warmed = True
             languages = (m.config.speech or SpeechConfig("")).languages
@@ -82,8 +86,6 @@ class Subtitles:
                 self._warming = asyncio.create_task(m.gate.warm(sources, read))
             else:
                 await m.gate.warm(sources, read)
-        if event.get("speaker") != "others" or event.get("lang", "en") == read:
-            return
         if not m.realtime:
             await self._translate(event)
             return

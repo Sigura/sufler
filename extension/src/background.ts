@@ -196,6 +196,20 @@ async function inject(tabId: number, nonce: string): Promise<void> {
 async function unbind(tabId: number): Promise<void> {
   await chrome.storage.session.remove("bound");
   await badge("", "bind this tab", tabId);
+  await stopReading(tabId);
+}
+
+// A page that left the site or was closed takes no script, and its reader went with it.
+async function stopReading(tabId: number): Promise<void> {
+  await chrome.scripting
+    .executeScript({
+      target: { tabId },
+      func: () => {
+        const stop = (globalThis as { suflerStop?: () => void }).suflerStop;
+        if (stop) stop();
+      },
+    })
+    .catch((e: Error) => console.info(`Sufler: no reader to stop in tab ${tabId}: ${e.message}`));
 }
 
 async function bind(tab: chrome.tabs.Tab): Promise<void> {
@@ -209,8 +223,11 @@ async function bind(tab: chrome.tabs.Tab): Promise<void> {
     await badge("no", "this page is not read", tab.id);
     return;
   }
-  // Only one tab is bound: the one bound before loses its badge.
-  if (current) await badge("", "bind this tab", current.tab);
+  // Only one tab is bound: the one bound before loses its badge and its reader.
+  if (current) {
+    await badge("", "bind this tab", current.tab);
+    await stopReading(current.tab);
+  }
   const nonce = crypto.randomUUID();
   const b: Bound = { tab: tab.id, origin: new URL(tab.url).origin, nonce };
   await chrome.storage.session.set({ bound: b });

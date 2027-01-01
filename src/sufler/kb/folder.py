@@ -114,7 +114,7 @@ def scan(kb: KB, path: Path, pack: str) -> list[Row]:
     path = path.resolve()
     found = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
     found = [p for p in found if not index.dotted(p, path)]
-    notes = kb._docs("notes")
+    notes = kb.docs("notes")
     mine = [d for d in notes if d.path.startswith(f"notes/{pack}/")]
     copies = {d.front["source"]: d for d in mine if d.front.get("source")}
     held = {d.front["source_hash"] for d in notes if d.front.get("source_hash")}

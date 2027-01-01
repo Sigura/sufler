@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from .events import Event
 
+# web/page.ts maps these to its .r0-.r3 classes.
 SIZES = ("word", "sticker", "card", "large")
 # The groups of tiles that come with an interview pack: another pack swaps them.
 PACK_GROUPS = ("prep", "agenda")

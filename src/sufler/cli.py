@@ -6,10 +6,12 @@ import argparse
 import asyncio
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -38,6 +40,9 @@ def _run(args: argparse.Namespace, config: config_module.Config) -> int:
             webbrowser.open(f"http://127.0.0.1:{args.port}")
         await server
 
+    # A service stop sends SIGTERM, whose default ends Python without its finally blocks: the
+    # speech service and the translators would go on holding their models and ports.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
@@ -46,6 +51,8 @@ def _run(args: argparse.Namespace, config: config_module.Config) -> int:
 
 
 SPEECH_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "start-speech.sh"
+SPEECH_UP_S = 120.0
+SPEECH_RETRY_MAX_S = 600.0
 
 
 def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
@@ -63,15 +70,26 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
     url = speech.url
     child: list[subprocess.Popen[bytes]] = []
     stop = threading.Event()
+    # Each start loads the speech models; one that dies soon after (port taken, out of memory)
+    # waits twice as long before the next try, up to SPEECH_RETRY_MAX_S.
+    started = retry_at = 0.0
+    wait = 0.0
 
     def follow_power() -> None:
+        nonlocal started, retry_at, wait
         # On battery with no GPU the laptop's CPU does no speech work: the service runs only
         # while it may.
         allowed = not config_module.on_battery_cpu(url, config_module.machine_for(config))
         if child and (code := child[0].poll()) is not None:
             child.pop()
-            print(f"The speech service stopped (exit code {code}).", file=sys.stderr)
-        if allowed and not child:
+            quick = time.monotonic() - started < SPEECH_UP_S
+            wait = min(max(wait * 2, config.settings.power_check_s), SPEECH_RETRY_MAX_S)
+            wait = wait if quick else 0.0
+            retry_at = time.monotonic() + wait
+            again = f"; next try in {wait:.0f} s" if wait else ""
+            print(f"The speech service stopped (exit code {code}){again}.", file=sys.stderr)
+        if allowed and not child and time.monotonic() >= retry_at:
+            started = time.monotonic()
             child.append(subprocess.Popen([str(SPEECH_SCRIPT)], env=env))
         elif not allowed and child:
             proc = child.pop()

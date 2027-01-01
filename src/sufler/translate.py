@@ -3,9 +3,11 @@ on this machine, each kept loaded in a process of text2audio's own environment."
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import signal
 import subprocess
 import threading
 from collections import deque
@@ -15,6 +17,8 @@ from .config import ProviderConfig
 from .wire import ProviderError
 
 LANGUAGES = {"en": "English", "ru": "Russian"}
+# The default translation_wait_s in config.py: how long a subtitle may wait for its text.
+BUSY_WAIT_S = 3.0
 
 # Run by text2audio's Python: one translator stays loaded and answers one JSON line per line.
 # Its own output goes to stderr, so stdout carries the answers only.
@@ -115,13 +119,16 @@ class _Worker:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                # `uv run` starts python as its child: the kill goes to both, by their group.
+                start_new_session=True,
             )
         except OSError as exc:
             raise self._fail(f"cannot start text2audio in {self.provider.dir}: {exc}") from exc
         assert process.stdout and process.stderr
         threading.Thread(target=self._read_errors, args=(process.stderr,), daemon=True).start()
-        first = process.stdout.readline()
+        # Set before the load, so close_all can kill a model that is still loading.
         self.process = process
+        first = process.stdout.readline()
         try:
             answer = json.loads(first) if first else {}
         except ValueError:
@@ -136,8 +143,12 @@ class _Worker:
                 self._start()
 
     def run(self, text: str) -> str:
-        """Loads the model on the first call, which takes as long as the load."""
-        with self.lock:
+        """Loads the model on the first call, which takes as long as the load. A phrase that
+        waits behind a load or a hung model for longer than BUSY_WAIT_S gives up: the subtitle
+        would be dropped as late anyway, and the waiting thread would hold a pool slot."""
+        if not self.lock.acquire(timeout=BUSY_WAIT_S):
+            raise ProviderError(f"{self.provider.name}: busy loading or translating")
+        try:
             process = self.process or self._start()
             assert process.stdin and process.stdout
             try:
@@ -147,12 +158,15 @@ class _Worker:
                 return str(json.loads(line)["texts"][0])
             except (OSError, ValueError, KeyError, IndexError) as exc:
                 raise self._fail("text2audio stopped") from exc
+        finally:
+            self.lock.release()
 
     def close(self) -> None:
         # Taken first: close_all runs outside the lock, and a failing run may close meanwhile.
         process, self.process = self.process, None
         if process:
-            process.kill()
+            with contextlib.suppress(ProcessLookupError):  # the group is gone already
+                os.killpg(process.pid, signal.SIGKILL)
             process.wait()
 
 
