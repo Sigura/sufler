@@ -4,11 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sufler</title>
+<link rel="icon" href="data:,">
 <style>
   :root { color-scheme: dark; --bg: #111317; --panel: #181b21; --raised: #20242c; --line: #2a2f38;
           --text: #e6e8eb; --dim: #8a929f; --faint: #5d6470; --accent: #6cb6ff; --me: #8fd19e;
           --red: #ff5d5d; --amber: #ffc857; --violet: #c4a7ff; --teal: #5fd4c4; --radius: 8px; }
   * { box-sizing: border-box; }
+  /* a rule that sets display must not bring back what the page hides */
+  [hidden] { display: none !important; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, sans-serif;
          display: flex; flex-direction: column; }
@@ -32,16 +35,30 @@
   button.primary { background: var(--accent); color: #0b1016; border-color: var(--accent); font-weight: 600; }
   #stop { color: var(--red); border-color: rgb(255 93 93 / 45%); }
   #stop:hover { background: rgb(255 93 93 / 12%); border-color: var(--red); }
+  header button.confirm { background: var(--red); color: #fff; border-color: var(--red); }
+  body.offline main, body.offline #done, body.offline #offer { opacity: 0.45; pointer-events: none; }
+  body.offline #status { color: var(--amber); }
+  #help { position: fixed; top: 52px; right: 16px; z-index: 6; width: min(420px, calc(100% - 32px)); padding: 12px 16px;
+          background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); font-size: 0.85em;
+          box-shadow: 0 8px 24px rgb(0 0 0 / 35%); }
+  #help table { border-collapse: collapse; width: 100%; }
+  #help td { padding: 3px 0; vertical-align: top; }
+  #help td:first-child { color: var(--accent); white-space: nowrap; padding-right: 14px; }
   #alert { display: none; padding: 10px 16px; background: var(--red); color: #fff; font-weight: 600; }
-  #alert.show { display: block; animation: flash 0.5s 4; }
+  #alert.show { display: block; }
+  #alert.show:not(.info) { animation: flash 0.5s 4; }
+  #alert.info { background: rgb(255 200 87 / 14%); color: var(--amber); border-bottom: 1px solid var(--line); }
+  #alert .label { font-weight: 400; opacity: 0.85; margin-right: 8px; }
   @keyframes flash { 50% { background: #7a1f1f; } }
   @media (prefers-reduced-motion: reduce) { #alert.show { animation: none; } button { transition: none; } }
   header.late { background: rgb(255 93 93 / 18%); border-bottom-color: var(--red); }
   #warn { padding: 7px 16px; color: var(--amber); background: rgb(255 200 87 / 8%);
           border-bottom: 1px solid var(--line); font-size: 0.85em; }
-  #launch, #offer, #done { width: min(720px, calc(100% - 32px)); margin: 16px auto 0; }
-  #launch .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: var(--dim); }
-  #launch input { flex: 1; min-width: 12em; }
+  #offer, #done { width: min(720px, calc(100% - 32px)); margin: 16px auto 0; }
+  #offer .call { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+  #offer .call input { flex: 1; min-width: 12em; }
+  #offer-note { color: var(--amber); font-size: 0.85em; margin: 8px 0 0; }
+  #offer-note:empty { display: none; }
   #offer, #done { display: none; padding: 16px 18px; background: var(--panel);
            border: 1px solid var(--line); border-radius: var(--radius); }
   #offer.show, #done.show { display: block; }
@@ -54,7 +71,15 @@
   #offer:not(.interview) .for-interview { display: none; }
   #offer.interview .for-meeting { display: none; }
   header select { font-size: 0.85em; padding: 4px 8px; }
-  #done pre { white-space: pre-wrap; font: inherit; margin: 0; color: var(--text); }
+  #done-text h3 { margin: 14px 0 4px; font-size: 1em; color: var(--dim); }
+  #done-text h3:first-child { margin-top: 0; }
+  #done-text p { margin: 4px 0; }
+  #done-text ul { margin: 4px 0; padding-left: 1.2em; }
+  #done .where { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; color: var(--dim); font-size: 0.85em; }
+  #done .where span { overflow-wrap: anywhere; }
+  #done-title { display: flex; align-items: baseline; gap: 12px; }
+  #done-title #new_call { margin-left: auto; font-weight: 400; }
+  .phrase .name input { width: 100%; padding: 0 4px; font-weight: 600; }
   #talk-title { margin: 18px 0 4px; color: var(--faint); font-size: 0.75em; font-weight: 600;
                 letter-spacing: 0.08em; text-transform: uppercase; }
   main { flex: 1; display: flex; min-height: 0; }
@@ -184,18 +209,23 @@
 <header>
   <span id="dot"></span><span id="status">Connecting</span><span id="meta"></span>
   <select id="callpack" title="Interview type: another pack, the outline and tiles stay" hidden></select>
-  <button id="pause" hidden>Pause</button>
-  <button id="new_section" hidden>New section</button>
-  <button id="undo_section" hidden>Undo section</button>
+  <button id="pause" hidden title="Stop listening for a moment; nothing said meanwhile is heard">Pause</button>
+  <button id="new_section" hidden title="Start a section at the next phrase">New section</button>
+  <button id="undo_section" hidden title="Join the open section to the one before it">Undo section</button>
   <button id="undo_dismiss" hidden title="Bring back the last tile you dismissed (Ctrl+Z)">Undo dismiss</button>
-  <button id="private" hidden>Private</button>
-  <button id="stop" hidden>Stop</button>
+  <button id="private" hidden title="From now on only local models are called, and nothing of this call is kept, what was kept so far included. Cannot be undone.">Private</button>
+  <button id="stop" hidden title="End the call and write its files">Stop</button>
   <button id="debug_open" hidden title="Debug panel (`)">Debug</button>
+  <button id="help_open" title="Keys and clicks (?)">?</button>
 </header>
 <div id="alert" role="alert"></div>
 <div id="warn" role="status" hidden><span id="warn-text"></span> <span id="cpu_buttons" hidden><button id="confirm_cpu" title="Transcribe this call on the laptop's CPU">Start</button> <button id="dismiss_cpu" title="Not in this call: the sound waits for the server">Dismiss</button> <button id="always_hq" title="Never offer the small model: written to settings.json">Always HQ</button></span></div>
 <section id="offer">
-  <div id="offer-title"></div>
+  <div id="offer-title">New call: Sufler listens to your microphone and speakers once you start</div>
+  <div class="call">
+    <label for="title">Call</label>
+    <input id="title" placeholder="title, e.g. Standup; left empty, it is named from the talk" size="40">
+  </div>
   <label for="agenda">Agenda, one item per line (optional)</label>
   <textarea id="agenda"></textarea>
   <div class="row">
@@ -207,23 +237,19 @@
     <select id="profile" class="for-meeting"><option value="company">Company</option><option value="private">Private</option></select>
     <button id="start" class="primary">Start (Enter)</button>
   </div>
+  <p id="offer-note"></p>
 </section>
 <section id="done">
-  <div id="done-title"></div><pre id="done-text"></pre>
+  <div id="done-title"><span id="done-head"></span><button id="new_call" title="Prepare the next call">New call</button></div>
+  <div class="where" id="done-where" hidden><span id="done-folder"></span><button id="copy_folder">Copy path</button></div>
+  <div id="done-text"></div>
   <div class="report" id="report-row" hidden>
     <button id="report" title="Numbers only, into report.md of the meeting folder">Report</button>
     <button id="report_full" title="With queries, file paths and tile titles, into report-full.md">Full report</button>
     <span id="report-path"></span>
   </div>
-  <div id="talk-title" hidden>Transcript · click a name to label the voice</div>
+  <div id="talk-title" hidden>Transcript · click a name to name the voice</div>
   <div id="talk"></div>
-</section>
-<section id="launch">
-  <div class="row">
-    <label for="title">Call</label>
-    <input id="title" placeholder="title, e.g. Standup" size="40">
-    <button id="sound" title="Your microphone and what your speakers play">Listen to sound</button>
-  </div>
 </section>
 <main>
   <nav id="outline" aria-label="Earlier sections"></nav>
@@ -234,6 +260,18 @@
   </div>
 </main>
 <aside id="debug" aria-label="Debug" hidden></aside>
+<aside id="help" aria-label="Keys and clicks" hidden>
+  <table>
+    <tr><td>Click a tile</td><td>gather it with its related tiles; Esc or a second click lets go</td></tr>
+    <tr><td>Double click</td><td>divide a tile into one tile per point</td></tr>
+    <tr><td>× or Delete</td><td>dismiss the tile under the pointer: a wrong tile</td></tr>
+    <tr><td>Pin or P</td><td>keep the tile under the pointer at its size</td></tr>
+    <tr><td>Ctrl+Z</td><td>bring back the last dismissed tile</td></tr>
+    <tr><td>Enter</td><td>start the call you are preparing</td></tr>
+    <tr><td>`</td><td>the debug panel, during a call</td></tr>
+    <tr><td>?</td><td>this list</td></tr>
+  </table>
+</aside>
 <script type="module" src="/page.js"></script>
 </body>
 </html>

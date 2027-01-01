@@ -84,6 +84,18 @@ const wordHost = new Map<string, string>();
 const debug = el<HTMLElement>("debug");
 let debugOpen = false;
 let debugTile: string | null = null;
+// Phrases marked as a question to you: their tile from the talk goes first.
+const asked = new Set<number>();
+// The agenda the page filled in from the pack, as opposed to one you wrote.
+let autoAgenda = "";
+// Stop and Private cannot be undone: the first click arms them, a second within CONFIRM_MS acts.
+const CONFIRM_MS = 3000;
+const CONFIRM: Record<string, string> = { stop: "End call?", private: "Make private?" };
+let armed: { id: string; timer: number } | null = null;
+let sectionCount = 0;
+let soundReady = false;
+let titleTimer = 0;
+const TITLE_WAIT_MS = 400;
 
 function send(message: object): void {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -115,7 +127,7 @@ let keptBefore = 0;
 
 function showState(m: Message): void {
   const keptNow = Number(m.kept_mb ?? 0);
-  if (keptBefore > 0 && keptNow === 0) showAlert({ type: "alert", name: "Kept sound", text: "transcribed and deleted" });
+  if (keptBefore > 0 && keptNow === 0) showAlert("Kept sound", "transcribed and deleted", true);
   keptBefore = keptNow;
   const listening = m.listening === true;
   const paused = m.paused === true;
@@ -133,18 +145,36 @@ function showState(m: Message): void {
   callPack.value = String(m.pack ?? "");
   callPack.hidden = !inMeeting || m.kind !== "interview";
   for (const id of ACTIONS) el(id).hidden = !inMeeting;
+  el("undo_section").hidden = !inMeeting || sectionCount < 2;
   el("debug_open").hidden = !inMeeting;
   if (!inMeeting && debugOpen) setDebug(false);
   el("private").hidden = !inMeeting || m.profile === "private";
   showUndo();
   el("pause").textContent = paused ? "Resume" : "Pause";
-  el("launch").hidden = inMeeting || m.sound !== true;
+  soundReady = m.sound === true;
+  const startButton = el<HTMLButtonElement>("start");
+  startButton.disabled = !soundReady;
+  // The warning above says why; the form stays, so you can prepare the call meanwhile.
+  el("offer-note").textContent = soundReady ? "" : "Start needs a speech service: add a [speech] section to the config (sufler init writes a sample).";
   el("warn-text").textContent = warning(m);
   el("cpu_buttons").hidden = m.cpu_ask !== true;
   el("warn").hidden = !el("warn-text").textContent;
   document.querySelector("header")?.classList.toggle("late", m.late === true);
   if (inMeeting) offer = null;
+  else if (offer === null && !el("done").classList.contains("show")) openForm();
   showOffer();
+}
+
+// The form for the next call; its brief shows the tiles you would start with.
+function openForm(): void {
+  offer = el<HTMLInputElement>("title").value.trim();
+  showOffer();
+  askBrief();
+}
+
+function sizeAgenda(): void {
+  const agenda = el<HTMLTextAreaElement>("agenda");
+  agenda.rows = Math.min(12, Math.max(3, agenda.value.split("\n").length + 1));
 }
 
 // The interview types; a choice you made stays while the list is refreshed.
@@ -170,7 +200,6 @@ function preset(): { kind: string; pack: string; profile: string } {
 
 function showOffer(): void {
   el("offer").classList.toggle("show", offer !== null);
-  if (offer !== null) el("offer-title").textContent = `${offer || "Call"}: start listening to your microphone and speakers?`;
 }
 
 function askBrief(): void {
@@ -285,7 +314,10 @@ function showTile(m: Message): void {
     // A part of a divided tile takes the place of the tile it came from.
     if (after >= 0) order.splice(after + 1, 0, id);
     else if (m.why === "undo" && undoAt?.id === id) order.splice(undoAt.index, 0, id);
-    else order.push(id);
+    else if (typeof m.phrase === "number" && asked.has(m.phrase)) {
+      order.unshift(id);
+      tiles.scrollTop = 0;
+    } else order.push(id);
   } else if (m.op === "remove") {
     if (dismissing === id) undoAt = { id, index: order.indexOf(id) };
     tileNodes.delete(id);
@@ -394,14 +426,72 @@ function showBrief(m: Message): void {
   tiles.replaceChildren(...list.map(tileNode));
   // The agenda of the pack opens its sections, unless you wrote your own.
   const agenda = el<HTMLTextAreaElement>("agenda");
-  if (offer !== null && !agenda.value.trim()) {
-    agenda.value = list.filter((t) => t.group === "agenda").map((t) => t.title).join("\n");
+  if (offer !== null && (!agenda.value.trim() || agenda.value === autoAgenda)) {
+    agenda.value = autoAgenda = list.filter((t) => t.group === "agenda").map((t) => t.title).join("\n");
+    sizeAgenda();
   }
 }
 
-function nameVoice(voice: string, suggest: string): void {
-  const label = window.prompt("Name for this voice", suggest)?.trim();
-  if (label) send({ type: "label_voice", voice, name: label });
+// The name turns into a field in place: Enter or leaving it names the voice, Esc keeps the name.
+function nameVoice(name: HTMLElement, voice: string): void {
+  if (name.querySelector("input")) return;
+  const before = name.textContent ?? "";
+  const field = document.createElement("input");
+  field.value = before.replace(/\?$/, "");
+  field.setAttribute("aria-label", "Name for this voice");
+  name.replaceChildren(field);
+  field.focus();
+  field.select();
+  let done = false;
+  const finish = (keep: boolean) => {
+    if (done) return;
+    done = true;
+    const label = field.value.trim();
+    name.textContent = before;
+    if (keep && label && label !== before) send({ type: "label_voice", voice, name: label });
+  };
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") finish(true);
+    if (event.key === "Escape") finish(false);
+    event.stopPropagation();
+  });
+  field.addEventListener("blur", () => finish(true));
+}
+
+// The summary is Markdown written by a model: headings, lists and bold are drawn, a link shows
+// its words. Everything goes in through textContent.
+function inline(text: string): Node[] {
+  const out: Node[] = [];
+  for (const part of text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").split(/(\*\*[^*]+\*\*)/)) {
+    if (!part) continue;
+    out.push(part.startsWith("**") && part.endsWith("**") ? node("strong", "", part.slice(2, -2)) : document.createTextNode(part));
+  }
+  return out;
+}
+
+function summaryNodes(markdown: string): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  let list: HTMLElement | null = null;
+  for (const raw of markdown.split("\n")) {
+    const line = raw.trim();
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    const item = line.match(/^[-*]\s+(.*)$/);
+    if (item) {
+      if (!list) out.push((list = node("ul", "")));
+      const li = node("li", "");
+      li.append(...inline(item[1]));
+      list.append(li);
+      continue;
+    }
+    list = null;
+    if (heading) out.push(node("h3", "", heading[1]));
+    else if (line) {
+      const p = node("p", "");
+      p.append(...inline(line));
+      out.push(p);
+    }
+  }
+  return out;
 }
 
 function showTalk(sections: Talk[]): void {
@@ -420,7 +510,7 @@ function showTalk(sections: Talk[]): void {
           row.dataset.voice = voice;
           name.classList.add("voice");
           name.title = "Click to name this voice";
-          name.addEventListener("click", () => nameVoice(voice, name.textContent?.replace(/\?$/, "") ?? ""));
+          name.addEventListener("click", () => nameVoice(name, voice));
         }
         row.append(node("span", "time", p.t), name, node("span", "text", p.text));
         part.append(row);
@@ -436,8 +526,10 @@ function showVoice(m: Message): void {
   }
 }
 
-function showAlert(m: Message): void {
-  alertBar.textContent = `${String(m.name)}: ${String(m.text)}`;
+// Your name said in the talk flashes red; a notice of the hub shows in amber and stays still.
+function showAlert(label: string, text: string, info = false): void {
+  alertBar.replaceChildren(node("span", "label", label), document.createTextNode(text));
+  alertBar.classList.toggle("info", info);
   alertBar.classList.remove("show");
   void alertBar.offsetWidth; // restarts the flash when alerts follow each other
   alertBar.classList.add("show");
@@ -449,6 +541,8 @@ function showAlert(m: Message): void {
 // lines; a click shows its subsections. The open section and its subsections are a strip of
 // titles above the tiles, followed by the agenda items nobody has talked about yet.
 function showOutline(sections: Section[]): void {
+  sectionCount = sections.length;
+  el("undo_section").hidden = !inMeeting || sectionCount < 2;
   const tops: { top: Section; subs: Section[] }[] = [];
   for (const s of sections) {
     if (s.level === 1 || !tops.length) tops.push({ top: s, subs: [] });
@@ -576,12 +670,17 @@ function showTranslation(m: Message): void {
 
 function showDone(m: Message): void {
   el("done").classList.add("show");
-  el("done-title").textContent = m.waiting
+  offer = null;
+  showOffer();
+  el("done-head").textContent = m.waiting
     ? "Meeting ended. Its files are written once the kept sound has its text."
     : m.folder
-      ? `Meeting ended. Files are in ${String(m.folder)}`
+      ? "Meeting ended."
       : "Private meeting ended. Nothing was stored.";
-  el("done-text").textContent = String(m.summary ?? "");
+  el("done-folder").textContent = m.folder ? `Files: ${String(m.folder)}` : "";
+  el("done-where").hidden = !m.folder;
+  el("copy_folder").textContent = "Copy path";
+  el("done-text").replaceChildren(...summaryNodes(String(m.summary ?? "")));
   // A private call has no folder, so no report.
   el("report-row").hidden = !m.folder;
   el("report-path").textContent = "";
@@ -589,6 +688,7 @@ function showDone(m: Message): void {
   el("talk-title").hidden = !talk.childElementCount;
   tiles.replaceChildren();
   outline.replaceChildren();
+  strip.replaceChildren();
   subtitles.replaceChildren();
 }
 
@@ -612,6 +712,8 @@ function receive(m: Message): void {
       waiting = [];
       near = {};
       wordHost.clear();
+      asked.clear();
+      sectionCount = 0;
       if (debugOpen) setDebug(false);
       debugTile = null;
       outline.replaceChildren();
@@ -643,8 +745,11 @@ function receive(m: Message): void {
       }
       break;
     case "voice": showVoice(m); break;
-    case "alert": showAlert(m); break;
-    case "store_off": showAlert({ type: "alert", name: "No tiles from the knowledge base", text: m.reason }); break;
+    case "alert": showAlert("Said your name", String(m.text)); break;
+    case "store_off": showAlert("No tiles from the knowledge base:", String(m.reason), true); break;
+    case "mark":
+      if (m.mark === "question_to_me") asked.add(Number(m.phrase));
+      break;
     case "outline_view": showOutline(m.sections as Section[]); break;
     case "done": showDone(m); break;
     case "debug": showDebug(m); break;
@@ -652,23 +757,62 @@ function receive(m: Message): void {
   }
 }
 
+// Without the hub a click would be lost: the page dims and its buttons wait for it.
+function setOffline(off: boolean): void {
+  document.body.classList.toggle("offline", off);
+  for (const b of document.querySelectorAll<HTMLButtonElement | HTMLSelectElement>("header button, header select")) {
+    if (b.id !== "help_open") b.disabled = off;
+  }
+  if (off) {
+    el("status").textContent = "Hub not reachable · reconnecting";
+    el("dot").className = "";
+  }
+}
+
 function connect(): void {
   socket = new WebSocket(`ws://${location.host}`);
-  socket.onopen = () => send({ hello: "page" });
+  socket.onopen = () => {
+    setOffline(false);
+    send({ hello: "page" });
+  };
   socket.onmessage = (event) => receive(JSON.parse(String(event.data)) as Message);
   socket.onclose = () => {
-    el("status").textContent = "Hub not reachable";
-    el("dot").className = "";
+    setOffline(true);
     window.setTimeout(connect, 1000);
   };
 }
 
 function start(): void {
-  if (offer === null) return;
+  if (offer === null || !soundReady) return;
+  window.clearTimeout(titleTimer);
+  offer = el<HTMLInputElement>("title").value.trim();
   send({ type: "start", title: offer, agenda: el<HTMLTextAreaElement>("agenda").value, ...preset() });
 }
 
-for (const id of ACTIONS) el(id).addEventListener("click", () => send({ type: "action", name: id }));
+function disarm(): void {
+  if (!armed) return;
+  window.clearTimeout(armed.timer);
+  const button = el(armed.id);
+  button.classList.remove("confirm");
+  button.textContent = armed.id === "stop" ? "Stop" : "Private";
+  armed = null;
+}
+
+for (const id of ACTIONS) {
+  el(id).addEventListener("click", () => {
+    if (id in CONFIRM && armed?.id !== id) {
+      disarm();
+      const button = el(id);
+      button.classList.add("confirm");
+      button.textContent = CONFIRM[id];
+      armed = { id, timer: window.setTimeout(disarm, CONFIRM_MS) };
+      return;
+    }
+    disarm();
+    send({ type: "action", name: id });
+  });
+}
+el("help_open").addEventListener("click", () => { el("help").hidden = !el("help").hidden; });
 for (const id of ["confirm_cpu", "dismiss_cpu", "always_hq"]) el(id).addEventListener("click", () => send({ type: id }));
 el("undo_dismiss").addEventListener("click", () => send({ type: "action", name: "undo_dismiss" }));
 el("start").addEventListener("click", start);
@@ -676,12 +820,33 @@ el("debug_open").addEventListener("pointerdown", (event) => event.preventDefault
 el("debug_open").addEventListener("click", () => setDebug(!debugOpen));
 el("report").addEventListener("click", () => send({ type: "report", full: false }));
 el("report_full").addEventListener("click", () => send({ type: "report", full: true }));
-el("sound").addEventListener("click", () => {
-  // An untitled call is named from its talk after it ends.
-  offer = el<HTMLInputElement>("title").value.trim();
-  presetPending = true;
-  showOffer();
-  askBrief();
+// A title you used before brings its last preset once you stop typing (win-11); an untitled
+// call is named from its talk after it ends.
+el("title").addEventListener("input", () => {
+  window.clearTimeout(titleTimer);
+  titleTimer = window.setTimeout(() => {
+    if (inMeeting || offer === null) return; // the call started, or ended, meanwhile
+    offer = el<HTMLInputElement>("title").value.trim();
+    presetPending = true;
+    askBrief();
+  }, TITLE_WAIT_MS);
+});
+el("agenda").addEventListener("input", sizeAgenda);
+el("new_call").addEventListener("click", () => {
+  el("done").classList.remove("show");
+  el<HTMLInputElement>("title").value = "";
+  // A new call starts from its own pack's agenda, not from the last call's.
+  el<HTMLTextAreaElement>("agenda").value = autoAgenda = "";
+  sizeAgenda();
+  openForm();
+  el("title").focus();
+});
+el("copy_folder").addEventListener("click", () => {
+  const path = (el("done-folder").textContent ?? "").replace(/^Files: /, "");
+  navigator.clipboard.writeText(path).then(
+    () => { el("copy_folder").textContent = "Copied"; },
+    () => { el("copy_folder").textContent = "Could not copy"; },
+  );
 });
 for (const id of ["profile", "kind", "pack"]) el(id).addEventListener("change", askBrief);
 el("callpack").addEventListener("change", () => send({ type: "pack", pack: el<HTMLSelectElement>("callpack").value }));
@@ -720,9 +885,12 @@ tiles.addEventListener("dblclick", (event) => {
 });
 document.addEventListener("keydown", (event) => {
   const typing = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement;
-  if (event.key === "Enter" && offer !== null && !typing) start();
+  // Enter in the title field starts too; in the agenda it is a new line.
+  if (event.key === "Enter" && offer !== null && !(event.target instanceof HTMLTextAreaElement)) start();
   if (event.key === "Escape" && gathered) send({ type: "focus", tile: null });
   if (event.key === "`" && inMeeting && !typing) setDebug(!debugOpen);
+  if (event.key === "?" && !typing) el("help").hidden = !el("help").hidden;
+  if (event.key === "Escape") el("help").hidden = true;
   if (canUndo && inMeeting && !typing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
     send({ type: "action", name: "undo_dismiss" });
   }
