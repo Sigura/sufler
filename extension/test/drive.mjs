@@ -90,7 +90,8 @@ for (const name of ["monaco", "codemirror", "ace"]) {
   const page = await open(url);
   say("bound", { url, badge: await bind(url) });
   await sleep(1500);
-  // Another tab in front: the bound one is still read, without a new click.
+  // Another tab in front, without a new click. A real browser pauses the hidden tab's reads until
+  // it shows again; Playwright keeps every tab visible, so here the edits arrive at once.
   const other = await context.newPage();
   await other.goto(`${base}/hidden.html?front`);
   await other.bringToFront();

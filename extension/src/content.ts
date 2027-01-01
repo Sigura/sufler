@@ -203,6 +203,7 @@
   async function read(): Promise<void> {
     timer = undefined;
     waitingSince = 0;
+    if (document.hidden) return;
     const { text, hidden } = pageText();
     const found = (await editorCode()) ?? plainField();
     const code = found?.code ?? "";
@@ -227,7 +228,9 @@
     if ((await chrome.runtime.sendMessage(msg)) !== true && sent === key) sent = "";
   }
 
+  // A hidden tab is not read: reading walks the whole page. It is read once when it shows again.
   function soon(): void {
+    if (document.hidden) return;
     const now = Date.now();
     if (!waitingSince) waitingSince = now;
     if (timer !== undefined) clearTimeout(timer);
@@ -241,7 +244,7 @@
     characterData: true,
     attributes: true,
   });
-  for (const type of ["input", "keyup", "selectionchange", "focusin", "mouseup", "scroll"]) {
+  for (const type of ["input", "keyup", "selectionchange", "focusin", "mouseup", "scroll", "visibilitychange"]) {
     document.addEventListener(type, soon, true);
   }
   g.suflerRestart = () => {
