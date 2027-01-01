@@ -195,6 +195,18 @@
   .divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
   .part:first-child .divider { margin-top: 0; }
   /* the debug panel: a drawer over the tiles, which keep their place */
+  /* win-09: one line under the camera: the state, then the largest tile */
+  #compact-tile { display: none; }
+  body.compact #compact-tile { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 8px 16px;
+                               font-size: 1.05em; }
+  body.compact main, body.compact #warn, body.compact #offer, body.compact #done, body.compact #debug { display: none; }
+  body.compact header > :not(#dot, #status, #compact_open, #stop) { display: none; }
+  body.compact header { min-height: 0; padding: 4px 16px; }
+  #compact-tile .title { font-weight: 600; font-size: 1.15em; }
+  #compact-tile .line { color: var(--dim); }
+  #compact-tile .point::before { content: "· "; color: var(--faint); }
+  #compact-tile .none { color: var(--faint); }
+  #compact_open.on { color: var(--accent); border-color: var(--accent); }
   #debug_open { color: var(--dim); }
   #debug_open.on { color: var(--accent); border-color: var(--accent); }
   #debug { position: fixed; right: 0; bottom: 0; width: 33vw; min-width: 320px; z-index: 5;
@@ -278,9 +290,11 @@
   <button id="undo_dismiss" hidden title="Bring back the last tile you dismissed (Ctrl+Z)">Undo dismiss</button>
   <button id="private" hidden title="From now on only local models are called, and nothing of this call is kept, what was kept so far included. Cannot be undone.">Private</button>
   <button id="stop" hidden title="End the call and write its files">Stop</button>
+  <button id="compact_open" hidden title="Compact: a narrow strip to put under the camera (K)">Compact</button>
   <button id="debug_open" hidden title="Debug panel (`)">Debug</button>
   <button id="help_open" title="Keys and clicks (?)">?</button>
 </header>
+<div id="compact-tile" aria-live="polite"></div>
 <div id="alert" role="alert"></div>
 <div id="warn" role="status" hidden><span id="warn-text"></span> <span id="cpu_buttons" hidden><button id="confirm_cpu" title="Transcribe this call on the laptop's CPU">Start</button> <button id="dismiss_cpu" title="Not in this call: the sound waits for the server">Dismiss</button> <button id="always_hq" title="Never offer the small model: written to settings.json">Always HQ</button></span></div>
 <section id="offer">
@@ -340,6 +354,7 @@
     <tr><td>C or Code</td><td>the coding view, with a tab per task; Sufler never switches to it by itself</td></tr>
     <tr><td>N</td><td>the next coding tab, in the coding view</td></tr>
     <tr><td>W</td><td>close the coding tab in front; Undo close brings the closed tabs back, the last first</td></tr>
+    <tr><td>K or Compact</td><td>a narrow strip with the largest tile, to put under the camera; the same again returns</td></tr>
     <tr><td>`</td><td>the debug panel, during a call</td></tr>
     <tr><td>?</td><td>this list</td></tr>
   </table>

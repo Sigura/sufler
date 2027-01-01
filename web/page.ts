@@ -149,6 +149,8 @@ function showState(m: Message): void {
   showCodeButtons();
   showUndoSection();
   el("debug_open").hidden = !inMeeting;
+  el("compact_open").hidden = !inMeeting;
+  if (!inMeeting && document.body.classList.contains("compact")) toggleCompact();
   if (!inMeeting) closeDebug();
   el("private").hidden = !inMeeting || m.profile === "private";
   showUndo();
@@ -251,8 +253,32 @@ function showCount(): void {
   if (count) count.textContent = waiting.length ? `${waiting.length} new` : "";
 }
 
+// win-09: the compact strip under the camera shows the state and the largest tile only: the
+// gathered one, or else the first of the largest size.
+function showCompact(): void {
+  const box = el("compact-tile");
+  const rank = (id: string) => SIZE_ORDER.indexOf(talkSize.get(id) ?? "");
+  const top = gathered?.tile ?? order.reduce<string | null>((best, id) => (best === null || rank(id) > rank(best) ? id : best), null);
+  const tile = top ? tileNodes.get(top) : undefined;
+  if (!tile) {
+    box.replaceChildren(node("span", "none", "No tile yet"));
+    return;
+  }
+  const part = (cls: string) => tile.querySelector(`:scope > .${cls}`)?.textContent ?? "";
+  box.replaceChildren(node("span", "title", part("title")));
+  if (part("line")) box.append(node("span", "line", part("line")));
+  for (const point of tile.querySelectorAll(":scope > ul > li")) box.append(node("span", "point", point.textContent ?? ""));
+}
+
+function toggleCompact(): void {
+  const on = document.body.classList.toggle("compact");
+  el("compact_open").classList.toggle("on", on);
+  if (on) showCompact();
+}
+
 function layout(force = false): void {
   if (replaying) return;
+  if (document.body.classList.contains("compact")) showCompact();
   if (pointerOver && !force) {
     layoutWaiting = true;
     held.hidden = false;
@@ -893,6 +919,7 @@ for (const id of ACTIONS) {
 }
 
 el("help_open").addEventListener("click", toggleHelp);
+el("compact_open").addEventListener("click", toggleCompact);
 for (const id of ["confirm_cpu", "dismiss_cpu", "always_hq"]) el(id).addEventListener("click", () => send({ type: id }));
 el("undo_dismiss").addEventListener("click", undoDismiss);
 el("start").addEventListener("click", start);
@@ -983,6 +1010,7 @@ document.addEventListener("keydown", (event) => {
     el("help").hidden = true;
   }
   if (event.key === "`" && inMeeting && !typing) toggleDebug();
+  if ((event.key === "k" || event.key === "K") && inMeeting && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) toggleCompact();
   if (event.key === "?" && !typing) toggleHelp();
   if (canUndo && inMeeting && !typing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
     undoDismiss();
