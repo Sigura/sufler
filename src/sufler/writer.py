@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .events import Event, elapsed
-from .kb import KB, Doc, Providers, Scope, index, write_whole
+from .kb import KB, PACK_NAME, Doc, Providers, Scope, index, write_whole
 from .meeting import Meeting
 from .provider import Gate
 
@@ -28,7 +28,6 @@ TITLE_WORDS = 12
 POINTS = 3
 DESK_NOTES = 30
 DEFAULT_PACK = "data-scientist"
-PACK_NAME = re.compile(r"^[\w-]+$")
 TAG = re.compile(r"(?<!\w)#(\w[\w-]*)")
 
 
@@ -229,14 +228,10 @@ def _note_tile(doc: Doc) -> dict[str, Any]:
 def _header(folder: Path) -> tuple[str, str, list[str]]:
     """Title, profile and tags of a stored meeting, from its `meeting.md`. A tag left in the
     heading counts as one; `tags_auto` is not read."""
-
-    def field(name: str) -> str:
-        return next((ln[len(name) :].strip() for ln in lines if ln.startswith(name)), "")
-
-    lines = (folder / "meeting.md").read_text(encoding="utf-8").splitlines()
-    title, inline = title_tags(lines[0].removeprefix("# ").strip() if lines else "")
-    tags = [t.strip().lstrip("#").lower() for t in field("- tags:").split(",")]
-    return title, field("- profile:"), [t for t in tags if t] or inline
+    found = index.meeting_fields(folder)
+    title, inline = title_tags(found.get("title", ""))
+    tags = [t.strip().lstrip("#").lower() for t in found.get("tags", "").split(",")]
+    return title, found.get("profile", ""), [t for t in tags if t] or inline
 
 
 def _summary_lines(path: Path, part: str) -> list[tuple[str, str, str, str]]:

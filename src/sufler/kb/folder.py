@@ -37,10 +37,6 @@ class Row:
     front: dict[str, str] = field(default_factory=dict)  # of the copy written before
 
 
-def _listed(value: str) -> list[str]:
-    return [k.strip(" \t'\"") for k in value.strip().strip("[]").split(",") if k.strip(" \t'\"")]
-
-
 def _list(items: list[str]) -> str:
     return f"[{', '.join(items)}]" if items else ""
 
@@ -211,7 +207,7 @@ def note(row: Row, scope: str, pack: str) -> str:
 
 def tagged(row: Row) -> bool:
     keys = (row.front.get(k, "") for k in ("tags", "tags_auto", "aliases"))
-    return bool(row.tags or row.tags_auto or row.aliases or any(_listed(k) for k in keys))
+    return bool(row.tags or row.tags_auto or row.aliases or any(index.listed(k) for k in keys))
 
 
 def write(kb: KB, rows: list[Row]) -> None:

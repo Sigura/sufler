@@ -105,14 +105,17 @@ def providers_of(config: Config) -> Providers:
     }
 
 
+def listed(value: str) -> list[str]:
+    return [k.strip(" \t'\"") for k in value.strip().strip("[]").split(",") if k.strip(" \t'\"")]
+
+
 def file_scope(value: str, providers: Providers) -> str:
     """The scopes a file is seen in, from its `scope:` line, comma separated. A note may list
     several, `scope: [company, interview]`: the first is its own, and every other listed profile
     must call only providers the first may call, so company text never reaches a provider the
     company profile does not allow. A list that breaks this, or one naming a profile that stores
     no calls, makes the file private. With no providers known only the first scope counts."""
-    names = list(dict.fromkeys(n.strip(" \t'\"") for n in value.strip().strip("[]").split(",")))
-    names = [n for n in names if n]
+    names = list(dict.fromkeys(listed(value)))
     if len(names) <= 1 or not providers:
         return names[0] if names else ""
     home = providers.get(names[0])
@@ -139,10 +142,7 @@ def _front(lines: list[str]) -> tuple[dict[str, str], int]:
 
 
 def _keys(front: dict[str, str]) -> list[str]:
-    out = []
-    for name in KEYS:
-        out += [k.strip(" \t'\"") for k in front.get(name, "").strip("[]").split(",")]
-    return [k for k in out if k]
+    return [k for name in KEYS for k in listed(front.get(name, ""))]
 
 
 def parts(lines: list[str], start: int) -> list[Part]:
@@ -184,7 +184,7 @@ def parts(lines: list[str], start: int) -> list[Part]:
     return out
 
 
-def _meeting(folder: Path) -> dict[str, str]:
+def meeting_fields(folder: Path) -> dict[str, str]:
     """The `- key: value` lines of a stored meeting's `meeting.md`, and its title."""
     path = folder / "meeting.md"
     if not path.is_file():
@@ -230,7 +230,7 @@ def _read(
         pack = rel.parts[1]
     elif rel.parts[0] == "meetings":
         if path.parent not in meetings:
-            meetings[path.parent] = _meeting(path.parent)
+            meetings[path.parent] = meeting_fields(path.parent)
         meeting = meetings[path.parent]
         scope, unshared = meeting.get("profile", scope), False
         pack = meeting.get("pack", "")
