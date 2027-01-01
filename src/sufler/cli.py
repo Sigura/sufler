@@ -19,8 +19,9 @@ from .events import read_log
 from .hub import Hub, embeds_on_battery
 from .kb import folder
 from .meeting import Meeting
-from .provider import Gate, ProviderError, chat_once
+from .provider import Gate
 from .replay import load_marks, replay, score
+from .wire import ProviderError, chat_once
 
 
 def _run(args: argparse.Namespace, config: config_module.Config) -> int:

@@ -20,10 +20,12 @@ from test_hub import Rig
 from websockets.exceptions import InvalidStatus
 
 from sufler import config as config_module
+from sufler import images, limits, tasks
 from sufler import provider as provider_module
-from sufler import tasks
 from sufler.config import Config, ConfigError, Profile, ProviderConfig
-from sufler.provider import Gate, ProviderError, image_pieces, join_strips
+from sufler.images import image_pieces, join_strips
+from sufler.provider import Gate
+from sufler.wire import ProviderError
 
 ROOT = Path(__file__).parent.parent
 PAGES = ROOT / "extension/test/pages"
@@ -226,7 +228,7 @@ async def test_more_strips_than_the_providers_rpm_wait_for_a_slot_each(
 ) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     clock = iter(range(1_000_000, 2_000_000, 5))  # each look at the limit file 5 s later
-    monkeypatch.setattr(provider_module.time, "time", lambda: float(next(clock)))
+    monkeypatch.setattr(limits.time, "time", lambda: float(next(clock)))
     monkeypatch.setattr(provider_module, "SLOT_WAIT_S", 0.01)
     giga = replace(VISION_OUTSIDE, rpm=2, max_image_pixels=1_000_000)
     profile = Profile("company", (giga,), True, vision=(giga, VISION_LOCAL))
@@ -419,7 +421,7 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
     """code-13, code-16, code-17 and the hidden-text filter, with the real extension and editors."""
     eyes = Eyes()
     # The pictures as the extension sends them, not as the hub fits them to a provider.
-    monkeypatch.setattr(provider_module, "image_pieces", lambda png, pixels, font: [png])
+    monkeypatch.setattr(images, "image_pieces", lambda png, pixels, font: [png])
     async with Rig(tmp_path, vision_config(tmp_path, VISION_LOCAL), script) as rig:
         rig.hub.see = eyes
         await rig.start(title="Interview")

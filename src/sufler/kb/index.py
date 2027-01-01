@@ -15,7 +15,7 @@ import numpy as np
 import snowballstemmer
 
 from ..config import Config, ProviderConfig
-from ..provider import embed_many
+from ..wire import embed_many
 
 INDEX_DIR = ".index"
 DB_NAME = "index.sqlite"

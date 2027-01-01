@@ -39,9 +39,10 @@ from sufler.events import read_log
 from sufler.hub import Hub
 from sufler.kb import KB, Scope, index
 from sufler.meeting import Meeting
-from sufler.provider import Gate, ProviderError
+from sufler.provider import Gate
 from sufler.replay import replay, score
 from sufler.report import numbers
+from sufler.wire import ProviderError
 
 
 def free_port() -> int:

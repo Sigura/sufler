@@ -25,7 +25,8 @@ from sufler.config import Config, Profile, ProviderConfig
 from sufler.events import EventLog, elapsed, read_log
 from sufler.kb import KB, OutOfScope, Scope, folder, index, write_whole
 from sufler.meeting import Meeting
-from sufler.provider import Gate, ProviderError
+from sufler.provider import Gate
+from sufler.wire import ProviderError
 
 CONCEPTS = (("rollback", "откат", "revert"), ("release", "релиз", "ship"), ("budget", "money"))
 
@@ -453,7 +454,7 @@ def test_sto_01_store_50_lookups_find_the_right_section_in_the_top_5(tmp_path: P
 
 
 def test_the_kb_module_imports_nothing_from_the_hub_or_the_meeting_code() -> None:
-    allowed = {"sufler.config", "sufler.provider"}
+    allowed = {"sufler.config", "sufler.wire"}
     for path in (Path(kb_module.__file__).parent).glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.ImportFrom) and node.level == 2:

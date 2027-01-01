@@ -16,8 +16,9 @@ from sufler import config as config_module
 from sufler.config import ConfigError, Profile, ProviderConfig
 from sufler.events import read_log
 from sufler.meeting import Meeting
-from sufler.provider import Gate, ProviderError, chat_once
+from sufler.provider import Gate
 from sufler.replay import replay
+from sufler.wire import ProviderError, chat_once
 
 
 def add_tile(meeting: Meeting, tile_id: str) -> None:

@@ -40,8 +40,9 @@ from .events import Event, EventLog, clock, read_log, spawn
 from .kb import index as kb_index
 from .kb import write_whole
 from .meeting import Meeting
-from .provider import Chat, Embed, Gate, ProviderError, See, chat_once, embed_batch, read_image
+from .provider import Chat, Embed, Gate, See
 from .sound import Kept, Sound, parec, started
+from .wire import ProviderError, chat_once, embed_batch, read_image
 
 TICK_S = 0.5
 STATIC = {

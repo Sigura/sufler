@@ -11,8 +11,8 @@ import threading
 from collections import deque
 from typing import IO
 
-from . import provider as _provider
 from .config import ProviderConfig
+from .wire import ProviderError
 
 LANGUAGES = {"en": "English", "ru": "Russian"}
 
@@ -69,7 +69,7 @@ def split_numbered(provider: str, reply: str, count: int) -> list[str]:
         if match:
             found[int(match[1])] = match[2].strip()
     if sorted(found) != list(range(1, count + 1)):
-        raise _provider.ProviderError(
+        raise ProviderError(
             f"{provider}: the reply to {count} numbered phrases had the numbers {sorted(found)}"
         )
     return [found[i] for i in range(1, count + 1)]
@@ -84,10 +84,10 @@ class _Worker:
         self.process: subprocess.Popen[str] | None = None
         self.errors: deque[str] = deque(maxlen=5)  # the last lines text2audio wrote to stderr
 
-    def _fail(self, what: str) -> _provider.ProviderError:
+    def _fail(self, what: str) -> ProviderError:
         self.close()
         tail = " | ".join(line.strip() for line in self.errors)[-300:]
-        return _provider.ProviderError(f"{self.provider.name}: {what} {tail}".strip())
+        return ProviderError(f"{self.provider.name}: {what} {tail}".strip())
 
     def _read_errors(self, stream: IO[str]) -> None:
         for line in stream:
