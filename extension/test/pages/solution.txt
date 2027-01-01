@@ -1,0 +1,124 @@
+def step_1(values):
+    return [v + 1 for v in values]
+def step_2(values):
+    return [v + 2 for v in values]
+def step_3(values):
+    return [v + 3 for v in values]
+def step_4(values):
+    return [v + 4 for v in values]
+def step_5(values):
+    return [v + 5 for v in values]
+def step_6(values):
+    return [v + 6 for v in values]
+def step_7(values):
+    return [v + 7 for v in values]
+def step_8(values):
+    return [v + 8 for v in values]
+def step_9(values):
+    return [v + 9 for v in values]
+def step_10(values):
+    return [v + 10 for v in values]
+def step_11(values):
+    return [v + 11 for v in values]
+def step_12(values):
+    return [v + 12 for v in values]
+def step_13(values):
+    return [v + 13 for v in values]
+def step_14(values):
+    return [v + 14 for v in values]
+def step_15(values):
+    return [v + 15 for v in values]
+def step_16(values):
+    return [v + 16 for v in values]
+def step_17(values):
+    return [v + 17 for v in values]
+def step_18(values):
+    return [v + 18 for v in values]
+def step_19(values):
+    return [v + 19 for v in values]
+def step_20(values):
+    return [v + 20 for v in values]
+def step_21(values):
+    return [v + 21 for v in values]
+def step_22(values):
+    return [v + 22 for v in values]
+def step_23(values):
+    return [v + 23 for v in values]
+def step_24(values):
+    return [v + 24 for v in values]
+def step_25(values):
+    return [v + 25 for v in values]
+def step_26(values):
+    return [v + 26 for v in values]
+def step_27(values):
+    return [v + 27 for v in values]
+def step_28(values):
+    return [v + 28 for v in values]
+def step_29(values):
+    return [v + 29 for v in values]
+def step_30(values):
+    return [v + 30 for v in values]
+def step_31(values):
+    return [v + 31 for v in values]
+def step_32(values):
+    return [v + 32 for v in values]
+def step_33(values):
+    return [v + 33 for v in values]
+def step_34(values):
+    return [v + 34 for v in values]
+def step_35(values):
+    return [v + 35 for v in values]
+def step_36(values):
+    return [v + 36 for v in values]
+def step_37(values):
+    return [v + 37 for v in values]
+def step_38(values):
+    return [v + 38 for v in values]
+def step_39(values):
+    return [v + 39 for v in values]
+def step_40(values):
+    return [v + 40 for v in values]
+def step_41(values):
+    return [v + 41 for v in values]
+def step_42(values):
+    return [v + 42 for v in values]
+def step_43(values):
+    return [v + 43 for v in values]
+def step_44(values):
+    return [v + 44 for v in values]
+def step_45(values):
+    return [v + 45 for v in values]
+def step_46(values):
+    return [v + 46 for v in values]
+def step_47(values):
+    return [v + 47 for v in values]
+def step_48(values):
+    return [v + 48 for v in values]
+def step_49(values):
+    return [v + 49 for v in values]
+def step_50(values):
+    return [v + 50 for v in values]
+def step_51(values):
+    return [v + 51 for v in values]
+def step_52(values):
+    return [v + 52 for v in values]
+def step_53(values):
+    return [v + 53 for v in values]
+def step_54(values):
+    return [v + 54 for v in values]
+def step_55(values):
+    return [v + 55 for v in values]
+def step_56(values):
+    return [v + 56 for v in values]
+def step_57(values):
+    return [v + 57 for v in values]
+def step_58(values):
+    return [v + 58 for v in values]
+def step_59(values):
+    return [v + 59 for v in values]
+def step_60(values):
+    return [v + 60 for v in values]
+
+def solve(nums, k):
+    best = len(nums) + 1
+    return best if best <= len(nums) else -1

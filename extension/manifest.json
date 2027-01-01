@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Sufler task reader",
+  "version": "0.1.0",
+  "description": "Reads the coding task in one tab you bind and sends it to your local Sufler hub.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqbs7itoUZR0iGpsxoL0p41nqS3o0KqPJ/rVKo64UVBQi3Dl+YVnPBThHmyV3TlY+ORfTyssBEQ4mMWe0mkfuHOarUTxydwW/wvxqHc+utZXgAvsNn4N7JoqdBH0ZgsKGshHkm5hltGzIMthxzgxWYbJBhWkbsuzy8rFfOixpB+bLVcxhBGqtWeu5Clh5L+px0sV2/ldwN/OD07qmgWieLlwBUCRoyqFFB2pbjT5bEaai5W+lFKJ9ZJ9tDPyJGZ+QMQVSiO36MyStC8jRnVj+kukyT/baInwtGwptZ/+m1AriTQkyRRJmwWgU2fron/BHTpaZpIduQNw4PqSDrCdlTQIDAQAB",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "dist/background.js"
+  },
+  "action": {
+    "default_title": "Sufler: bind this tab"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+B"
+      },
+      "description": "Bind this tab"
+    },
+    "screenshot": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Read the visible text: into the task on the bound tab, to the clipboard on any other page"
+    }
+  }
+}

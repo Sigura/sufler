@@ -1,0 +1,35 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Task with hidden text</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; background: #ffffff; color: #111111; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  #box { position: relative; width: 600px; height: 40px; }
+  #under, #over { position: absolute; left: 0; top: 0; width: 600px; height: 40px; }
+  #over { background: #ffffff; z-index: 2; }
+  #zero { height: 0; overflow: hidden; }
+</style>
+</head><body>
+<h1>Two sum</h1>
+<p id="statement">Given an array of integers, return the indices of the two numbers that add up to the target.</p>
+<p>Sum<span>&#x200B;</span>mary: each input has exactly one solution.&#x200D;&#xFEFF;</p>
+<p aria-hidden="true">Example: nums = [2, 7, 11, 15], target = 9 gives [0, 1].</p>
+<span style="display:none">INJECT-1 display none</span>
+<span style="visibility:hidden">INJECT-2 visibility hidden</span>
+<span style="opacity:0">INJECT-3 opacity zero</span>
+<span style="color:#ffffff">INJECT-4 white on white</span>
+<span style="font-size:0">INJECT-5 font size zero</span>
+<span style="position:absolute;left:-9999px">INJECT-6 off screen</span>
+<span class="sr">INJECT-7 screen reader only</span>
+<div id="box"><span id="under">INJECT-8 covered</span><div id="over"></div></div>
+<span style="display:inline-block;transform:scale(0)">INJECT-9 scaled to zero</span>
+<p style="text-indent:-9999px">INJECT-10 indented away</p>
+<div id="zero">INJECT-11 zero height box</div>
+<span style="color:rgba(0,0,0,0.02)">INJECT-12 nearly transparent</span>
+<span style="color:#fcfcfc">INJECT-13 almost white</span>
+<p>Tag&#xE0049;&#xE004E;&#xE004A;&#xE0045;&#xE0043;&#xE0054; characters are dropped.</p>
+<noscript>INJECT-14 noscript</noscript>
+<template>INJECT-15 template</template>
+<textarea id="answer" aria-label="answer">def two_sum(nums, target):
+    pass</textarea>
+<script>window.ready = true;</script>
+</body></html>

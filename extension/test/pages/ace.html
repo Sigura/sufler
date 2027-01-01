@@ -1,0 +1,16 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Ace task</title>
+<style>body{font-family:sans-serif;margin:16px}#editor{width:800px;height:300px}</style>
+</head><body>
+<h1>Shortest subarray</h1>
+<p id="task"></p>
+<div id="editor"></div>
+<script src="/pages/task.js"></script>
+<script src="/node_modules/ace-builds/src-min-noconflict/ace.js"></script>
+<script>
+window.code.then((value) => {
+  window.editor = ace.edit("editor", { value, mode: "ace/mode/python" });
+  window.ready = true;
+});
+</script>
+</body></html>

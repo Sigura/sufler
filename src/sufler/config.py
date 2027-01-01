@@ -29,6 +29,7 @@ read = "en"
 # model = "local"
 # embed_model = "bge-m3"  # optional: the topic-shift flag; in the private profile, the index
 # local = true            # allowed only for a loopback or private address, or a host in local_hosts
+# vision_model = "local"  # optional: reads screenshots of a task; a llama-server with --mmproj
 
 # [providers.deepseek]
 # url = "https://api.deepseek.com"
@@ -53,6 +54,9 @@ read = "en"
 # local_hosts = ["gpu.lan"]
 
 # A profile calls only the providers it lists, in this order. Private always uses local ones only.
+# A screenshot goes to the listed providers with a vision_model, in the same order, or to the
+# profile's own `vision` list, which may also name providers used for nothing else:
+# vision = ["gpu-vision", "gigachat", "laptop-vision", "deepseek"]
 [profiles.company]
 providers = []
 # A stage can name one of the profile's providers, and a model of it; that stage then calls only
@@ -98,6 +102,7 @@ class ProviderConfig:
     kind: str = "openai"  # one of KINDS
     dir: str = ""  # the text2audio checkout of a text2audio provider
     rpm: int = 0  # requests a minute the key allows, shared by providers of one url and key; 0: any
+    vision_model: str = ""  # reads screenshots; none means this provider gets no image
 
     @property
     def can_chat(self) -> bool:
@@ -127,6 +132,7 @@ class Profile:
     providers: tuple[ProviderConfig, ...]
     store: bool
     stages: dict[str, ProviderConfig] = field(default_factory=dict)
+    vision: tuple[ProviderConfig, ...] = ()  # where screenshots go, in order; () means providers
 
 
 @dataclass(frozen=True)
@@ -298,6 +304,29 @@ def _stages(
     return stages
 
 
+def _vision(
+    path: Path, profile: str, raw: dict[str, object], providers: dict[str, ProviderConfig]
+) -> tuple[ProviderConfig, ...]:
+    """The profile's own order for screenshots. It may name any provider with a vision model,
+    listed in `providers` or not; the private profile only local ones."""
+    named = raw.get("vision", [])
+    if not isinstance(named, list):
+        raise ConfigError(f"{path}: profiles.{profile}.vision must be a list of provider names")
+    unknown = [n for n in named if n not in providers]
+    if unknown:
+        raise ConfigError(f"{path}: profile '{profile}' vision names unknown providers: {unknown}")
+    blind = [n for n in named if not providers[n].vision_model]
+    if blind:
+        raise ConfigError(
+            f"{path}: profile '{profile}' vision names providers without a vision_model: {blind}"
+        )
+    if profile == "private" and (outside := [n for n in named if not providers[n].local]):
+        raise ConfigError(
+            f"{path}: the private profile may list local providers only, not {outside}"
+        )
+    return tuple(providers[n] for n in named)
+
+
 def load(path: Path = CONFIG_PATH) -> Config:
     if not path.exists():
         return Config(settings=load_settings(Config().kb))
@@ -326,6 +355,7 @@ def load(path: Path = CONFIG_PATH) -> Config:
                     p.get("embed_model", ""),
                     kind,
                     rpm=p.get("rpm", 0),
+                    vision_model=p.get("vision_model", ""),
                 )
         except KeyError as exc:
             raise ConfigError(f"{path}: provider '{name}' has no {exc}") from exc
@@ -352,7 +382,10 @@ def load(path: Path = CONFIG_PATH) -> Config:
                     f"{path}: the private profile may list local providers only, not {outside}"
                 )
         stages = _stages(path, name, raw.get("profiles", {}).get(name, {}), providers, listed)
-        profiles[name] = Profile(name, chosen, store=name != "private", stages=stages)
+        vision = _vision(path, name, raw.get("profiles", {}).get(name, {}), providers)
+        profiles[name] = Profile(
+            name, chosen, store=name != "private", stages=stages, vision=vision
+        )
     speech = None
     if "speech" in raw:
         sp = raw["speech"]
