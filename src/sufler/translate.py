@@ -144,10 +144,11 @@ class _Worker:
                 raise self._fail("text2audio stopped") from exc
 
     def close(self) -> None:
-        if self.process:
-            self.process.kill()
-            self.process.wait()
-            self.process = None
+        # Taken first: close_all runs outside the lock, and a failing run may close meanwhile.
+        process, self.process = self.process, None
+        if process:
+            process.kill()
+            process.wait()
 
 
 _workers: dict[tuple[str, str, str], _Worker] = {}
@@ -180,8 +181,5 @@ def close_all() -> None:
     late may still hold it, waiting on the process; the kill ends that wait too."""
     with _workers_lock:
         for worker in _workers.values():
-            process = worker.process
-            if process:
-                process.kill()
-                process.wait()
+            worker.close()
         _workers.clear()
