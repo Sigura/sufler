@@ -301,7 +301,7 @@ Run scripts/check.sh and open one pull request.
   - Sends each change to the hub over the local WebSocket. Marks where my code differs from the checked solution.
 - Company profile: never send a screenshot to an outside provider. Answer from the selection, or from the talk and the knowledge base, showing the line "no selection; the screen was not read". Never block, never ask (cap-08).
 - No-help rule: a written rule pauses Sufler when it is in text the extension read or in a screenshot.
-- Not built yet: the coding view (win-18, win-19). It needs the page extension first.
+- The coding view is built in an interview (win-18): `Code` with a count and a badge, a tab per task (the same task marks its tab, a changed one is a new version with its difference, another one is a new tab), `Next task`, closing with `Undo close`, and the solution from the `answer` stage as it is written. A task heard while nothing was read opens a tab from the phrase. Not built yet: the column view on a tile click (win-19), the checker, and comparing your code with the solution.
 
 ## 8. Architecture, docs, packaging
 

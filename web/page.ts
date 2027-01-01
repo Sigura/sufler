@@ -95,6 +95,16 @@ let armed: { id: string; timer: number } | null = null;
 let sectionCount = 0;
 let soundReady = false;
 let titleTimer = 0;
+// The coding space: a tab per task, in the order they came; one is in front.
+interface CodeTab { id: string; title: string; source: string; text: string; versions: number; changes: string[];
+  solution: string; streaming: string; unsolved: boolean; marked: number; size: string }
+const codeTabs = new Map<string, CodeTab>();
+let codeOrder: string[] = [];
+let frontTab: string | null = null;
+let codingView = false;
+const unseen = new Set<string>();
+let lastClosed: string | null = null;
+const closedTabs = new Map<string, CodeTab>();
 const TITLE_WAIT_MS = 400;
 
 function send(message: object): void {
@@ -692,6 +702,113 @@ function showDone(m: Message): void {
   subtitles.replaceChildren();
 }
 
+// A block's type size is chosen once, from its length, in 3 steps, and never changes after.
+function sizeFor(text: string): string {
+  return text.length < 300 ? "size-l" : text.length < 1500 ? "size-m" : "size-s";
+}
+
+// A solution is text with fenced code blocks: the code goes in <pre>, all through textContent.
+function solutionNodes(text: string): HTMLElement[] {
+  return text.split(/```[\w+-]*\n?/).map((part, i) => {
+    if (i % 2) {
+      const pre = node("pre", "");
+      pre.append(node("code", "", part.replace(/\n$/, "")));
+      return pre;
+    }
+    return node("p", "", part.trim());
+  }).filter((n) => n.textContent);
+}
+
+function showCodeButtons(): void {
+  const open = codeOrder.filter((id) => codeTabs.has(id));
+  const button = el("code_view");
+  button.hidden = !inMeeting || codeTabs.size === 0;
+  button.textContent = codingView ? "Questions" : "Code";
+  button.append(node("span", "count", codingView || !open.length ? "" : String(open.length)));
+  button.classList.toggle("badge", !codingView && unseen.size > 0);
+  el("next_task").hidden = !codingView || open.length < 2;
+  el("undo_close").hidden = !codingView || lastClosed === null;
+  document.querySelector("main")?.classList.toggle("coding", codingView && inMeeting);
+}
+
+function showCode(): void {
+  const open = codeOrder.filter((id) => codeTabs.has(id));
+  if (frontTab === null || !codeTabs.has(frontTab)) frontTab = open[0] ?? null;
+  if (codingView && frontTab) unseen.delete(frontTab);
+  el("code-tabs").replaceChildren(...open.map((id) => {
+    const t = codeTabs.get(id) as CodeTab;
+    const tab = node("button", id === frontTab ? "tab front" : "tab");
+    tab.dataset.tab = id;
+    if (unseen.has(id)) tab.append(node("span", "new"));
+    tab.append(node("span", "", t.title));
+    const close = node("span", "close", "×");
+    close.dataset.close = id;
+    close.title = "Close this tab";
+    tab.append(close);
+    return tab;
+  }));
+  const body = el("code-body");
+  const t = frontTab ? codeTabs.get(frontTab) : undefined;
+  if (!t) {
+    body.replaceChildren();
+  } else {
+    const parts: HTMLElement[] = [];
+    const from = { extension: "from the bound tab", screenshot: "from a screenshot", speech: "heard", selection: "from the selection" };
+    const version = t.versions > 1 ? ` · version ${t.versions}` : "";
+    parts.push(node("div", "source", `${from[t.source as keyof typeof from] ?? t.source}${version}`));
+    if (t.marked) parts.push(node("div", "marked", `shown again ${t.marked}×`));
+    parts.push(node("div", `task ${t.size}`, t.text));
+    if (t.changes.length) {
+      const changes = node("div", "changes");
+      for (const line of t.changes) changes.append(node("div", line.startsWith("+") ? "add" : "del", line));
+      parts.push(changes);
+    }
+    const solution = node("div", "solution size-m");
+    const text = t.solution || t.streaming;
+    if (text) solution.append(...solutionNodes(text));
+    else solution.append(node("p", "waiting", t.unsolved ? "No model answered." : "Solving…"));
+    parts.push(solution);
+    body.replaceChildren(...parts);
+  }
+  showCodeButtons();
+}
+
+function showCoding(m: Message): void {
+  const id = String(m.tab);
+  const t = codeTabs.get(id);
+  if (m.op === "tab") {
+    const text = String(m.text ?? "");
+    codeTabs.set(id, { id, title: String(m.title), source: String(m.source), text, versions: 1, changes: [],
+      solution: "", streaming: "", unsolved: false, marked: 0, size: sizeFor(text) });
+    codeOrder.push(id);
+    // A new task waits behind a badge; the tab you read stays in front.
+    if (frontTab === null) frontTab = id;
+    if (!codingView || frontTab !== id) unseen.add(id);
+  } else if (!t) {
+    return;
+  } else if (m.op === "version") {
+    Object.assign(t, { text: String(m.text), versions: t.versions + 1, changes: (m.changes as string[]) ?? [],
+      solution: "", streaming: "", unsolved: false });
+    if (!codingView || frontTab !== id) unseen.add(id);
+  } else if (m.op === "same") {
+    t.marked += 1;
+  } else if (m.op === "solution") {
+    Object.assign(t, { solution: String(m.text), streaming: "" });
+  } else if (m.op === "unsolved") {
+    t.unsolved = true;
+  } else if (m.op === "close") {
+    codeTabs.delete(id);
+  }
+  showCode();
+}
+
+function streamCoding(m: Message): void {
+  const t = codeTabs.get(String(m.tab));
+  if (!t) return;
+  t.streaming = m.clear === true ? "" : t.streaming + String(m.more ?? "");
+  if (t.id === frontTab) showCode();
+}
+
 function receive(m: Message): void {
   switch (m.type) {
     case "state": showState(m); break;
@@ -714,6 +831,12 @@ function receive(m: Message): void {
       wordHost.clear();
       asked.clear();
       sectionCount = 0;
+      codeTabs.clear();
+      codeOrder = [];
+      frontTab = lastClosed = null;
+      codingView = false;
+      unseen.clear();
+      showCode();
       if (debugOpen) setDebug(false);
       debugTile = null;
       outline.replaceChildren();
@@ -751,6 +874,8 @@ function receive(m: Message): void {
       if (m.mark === "question_to_me") asked.add(Number(m.phrase));
       break;
     case "outline_view": showOutline(m.sections as Section[]); break;
+    case "coding": showCoding(m); break;
+    case "coding_text": streamCoding(m); break;
     case "done": showDone(m); break;
     case "debug": showDebug(m); break;
     case "report": el("report-path").textContent = `Wrote ${String(m.path)}`; break;
@@ -812,6 +937,43 @@ for (const id of ACTIONS) {
     send({ type: "action", name: id });
   });
 }
+el("code_view").addEventListener("click", () => {
+  codingView = !codingView;
+  showCode();
+});
+el("next_task").addEventListener("click", () => {
+  const open = codeOrder.filter((id) => codeTabs.has(id));
+  frontTab = open[(open.indexOf(frontTab ?? "") + 1) % open.length] ?? null;
+  showCode();
+});
+el("code-tabs").addEventListener("click", (event) => {
+  const target = event.target as HTMLElement;
+  const close = target.closest<HTMLElement>("[data-close]")?.dataset.close;
+  if (close) {
+    // Closed here only: the log keeps the task, and Undo close brings the tab back.
+    closedTabs.set(close, codeTabs.get(close) as CodeTab);
+    codeTabs.delete(close);
+    lastClosed = close;
+    if (frontTab === close) frontTab = null;
+    showCode();
+    return;
+  }
+  const id = target.closest<HTMLElement>("[data-tab]")?.dataset.tab;
+  if (id) {
+    frontTab = id;
+    showCode();
+  }
+});
+el("undo_close").addEventListener("click", () => {
+  const t = lastClosed ? closedTabs.get(lastClosed) : undefined;
+  if (t) {
+    codeTabs.set(t.id, t);
+    closedTabs.delete(t.id);
+    frontTab = t.id;
+  }
+  lastClosed = null;
+  showCode();
+});
 el("help_open").addEventListener("click", () => { el("help").hidden = !el("help").hidden; });
 for (const id of ["confirm_cpu", "dismiss_cpu", "always_hq"]) el(id).addEventListener("click", () => send({ type: id }));
 el("undo_dismiss").addEventListener("click", () => send({ type: "action", name: "undo_dismiss" }));
