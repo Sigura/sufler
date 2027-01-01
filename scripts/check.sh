@@ -15,8 +15,8 @@ uv run mypy
 echo "== typescript: page"
 [[ -d node_modules ]] || npm install --no-audit --no-fund
 npm run --silent build
-echo "== scenarios"
-uv run pytest -q
+echo "== scenarios (with the pdf extra: the PDF tests convert real files)"
+uv run --extra pdf pytest -q
 echo "== speech service: lint, types, tests (without the models)"
 (cd speech && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest -q)
 echo "check.sh: all passed"

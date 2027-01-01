@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import itertools
 import json
 import shutil
+import sys
 import threading
 import time
 from dataclasses import replace
@@ -21,7 +23,7 @@ from sufler import kb as kb_module
 from sufler import writer as writer_module
 from sufler.config import Config, Profile, ProviderConfig
 from sufler.events import EventLog, elapsed, read_log
-from sufler.kb import KB, OutOfScope, Scope, index, write_whole
+from sufler.kb import KB, OutOfScope, Scope, folder, index, write_whole
 from sufler.meeting import Meeting
 from sufler.provider import Gate, ProviderError
 
@@ -715,6 +717,76 @@ def test_kb_09_no_file_is_added_without_a_scope(
     # The scope set in the review is used.
     assert run_add(monkeypatch, config, src, ["scope personal", "y"], scope="") == 0
     assert "scope: personal" in (config.kb / "notes/acme/doc-0.md").read_text(encoding="utf-8")
+
+
+PDFS = Path(__file__).parent / "fixtures" / "pdf"
+
+
+def pdf_folder(tmp_path: Path) -> Path:
+    src = tmp_path / "pdfs"
+    src.mkdir()
+    for name in ("headings", "table", "russian", "plain"):
+        shutil.copy(PDFS / f"{name}.pdf", src / f"{name}.pdf")
+    # Cut short after its header: no reader can open it.
+    (src / "broken.pdf").write_bytes((PDFS / "headings.pdf").read_bytes()[:400])
+    return src
+
+
+def test_a_pdf_is_added_as_markdown_with_its_headings_and_tables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = with_personal(make_config(tmp_path))
+    monkeypatch.setattr(cli, "chat_once", lambda *a: ('{"tags": ["plan"]}', 1))
+    src = pdf_folder(tmp_path)
+    assert run_add(monkeypatch, config, src, ["y"]) == 0
+    out = capsys.readouterr().out
+    notes = config.kb / "notes" / "acme"
+    assert sorted(p.name for p in notes.glob("*.md")) == [
+        "headings.md", "plain.md", "russian.md", "table.md",
+    ]  # fmt: skip
+    # The review table says which PDF gave no headings; the unreadable one is not added half.
+    assert "plain.pdf  new" in out and folder.NO_HEADINGS in out
+    assert "skipped" in out and "broken.pdf: not readable" in out
+    headings = (notes / "headings.md").read_text(encoding="utf-8")
+    heads = [ln.lstrip("# ") for ln in headings.splitlines() if ln.startswith("#")]
+    assert heads == ["Release plan", "Rollback", "Budget"]
+    digest = hashlib.sha256((src / "headings.pdf").read_bytes()).hexdigest()
+    assert f"source: {src / 'headings.pdf'}" in headings and f"source_hash: {digest}" in headings
+    table = (notes / "table.md").read_text(encoding="utf-8")
+    assert any(
+        ln.startswith("|") and "Database" in ln and "1200 EUR" in ln and "Anna" in ln
+        for ln in table.splitlines()
+    )
+    russian = (notes / "russian.md").read_text(encoding="utf-8")
+    assert [ln.lstrip("# ") for ln in russian.splitlines() if ln.startswith("#")] == [
+        "План релиза", "Откат",
+    ]  # fmt: skip
+    assert "Старая сборка остаётся готовой неделю" in russian
+    found = KB(config.kb, Scope("personal", "acme"))
+    assert "notes/acme/russian.md" in {h.path for h in found.search("откат")}
+    found.close()
+    # The same PDFs again: skipped by their hash; a changed one is offered as changed.
+    shutil.copy(PDFS / "table.pdf", src / "headings.pdf")
+    capsys.readouterr()
+    assert run_add(monkeypatch, config, src, ["y"]) == 0
+    assert "0 added, 1 changed, 4 skipped" in capsys.readouterr().out
+
+
+def test_without_the_pdf_extra_a_pdf_is_listed_with_what_it_needs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = with_personal(make_config(tmp_path))
+    monkeypatch.setattr(cli, "chat_once", lambda *a: ("{}", 1))
+    monkeypatch.setattr(folder, "_converter", None)
+    monkeypatch.setattr(folder, "_converted", {})
+    monkeypatch.setitem(sys.modules, "docling.document_converter", None)
+    src = tmp_path / "src"
+    write(src, "note.md", "# Note\n\nText.\n")
+    shutil.copy(PDFS / "headings.pdf", src / "plan.pdf")
+    assert run_add(monkeypatch, config, src, ["y"]) == 0
+    out = capsys.readouterr().out
+    assert "1 added, 0 changed, 1 skipped" in out
+    assert f"plan.pdf: {folder.PDF_EXTRA}" in out
 
 
 def test_kb_10_proposals_come_from_a_local_model_only(
