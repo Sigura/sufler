@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from . import coding, keeper
 from .board import CARD, LARGE, SIZES, STICKER, WORD, related_tiles, tile_keys
+from .compactor import Compactor
 from .config import Config
 from .events import Event, EventLog, elapsed, read_log, since, spawn
 from .gathered import Gathered
@@ -96,8 +96,6 @@ class Meeting:
         self._last_keeper = ""
         self._hold_until = 0
         self._keeper_task: asyncio.Task[None] | None = None
-        self._compacts: set[asyncio.Task[None]] = set()
-        self._compacting: set[int] = set()
         self._vectors: dict[int, list[float]] = {}
         self._tile_vectors: dict[str, list[float]] = {}
         self._keyed: set[tuple[int, str]] = set()  # (phrase, tile) of each key word signal
@@ -128,6 +126,7 @@ class Meeting:
         self.first_picked: str | None = None  # the title of the first tile you clicked
         self.coding_space = coding.CodingSpace(self)
         self.gathered = Gathered(self)
+        self.compactor = Compactor(self)
         self.subtitles = Subtitles(self)
         # Text still being written goes to the page only, never into the log.
         self.on_stream: Callable[[dict[str, Any]], None] | None = None
@@ -910,7 +909,7 @@ class Meeting:
             for fields in keeper.decide(self.outline, parsed, batch, start, held):
                 self.emit("outline", t=t, **fields)
             self._question_over(t)
-            self._compact_closed()
+            self.compactor.closed()
         batch_phrases = {i: self.phrases[i] for i in batch}
         # The pack in use when the reply came: a type changed during the call applies at once.
         found = keeper.marks(parsed, batch_phrases, {s["name"] for s in self.skills})
@@ -957,56 +956,6 @@ class Meeting:
         self._grow(t, tile_id, SIZES.index(fields["size"]))
         self._settle(t, [tile_id])
 
-    def _compact_closed(self, include_open: bool = False) -> None:
-        if not self.gate:
-            return
-        for section in self.outline.sections.values():
-            waiting = (
-                len(section.phrases) > section.compacted and section.id not in self._compacting
-            )
-            if waiting and (include_open or section.id != self.outline.open):
-                self._compacting.add(section.id)
-                spawn(self._compact(section.id), self._compacts)
-
-    async def _compact(self, section_id: int) -> None:
-        """A closed section is frozen, so its compact form is written once. A section the talk
-        came back to gets a second part for the new phrases only; the first is never rewritten."""
-        assert self.gate
-        try:
-            section = self.outline.sections[section_id]
-            ids = section.phrases[section.compacted :]
-            phrases = {i: self.phrases[i] for i in ids}
-            reply = await self.gate.chat(
-                "compact", keeper.COMPACT_PROMPT, keeper.compact_material(list(phrases.values()))
-            )
-            parsed = keeper.parse_json(reply)
-            if parsed and section_id in self.outline.sections:
-                lines, facts = keeper.compact(parsed, phrases)
-                upto = section.compacted + len(ids)
-                self.emit("compact", section=section_id, upto=upto, lines=lines, facts=facts)
-        finally:
-            self._compacting.discard(section_id)
-
-    async def _name_from_talk(self, t: str | None) -> None:
-        """A call you did not name gets a title when it ends: the first tile you clicked, else one
-        from its talk; no title is asked of you. A title you typed is never replaced."""
-        if not self.header.get("untitled"):
-            return
-        if self.first_picked:
-            self.emit("title", t=t, title=" ".join(self.first_picked.replace("#", " ").split()))
-            return
-        compacts = self.outline.compacts()
-        if not self.gate or not compacts:
-            return
-        reply = await self.gate.chat(
-            "summary",
-            keeper.TITLE_PROMPT.format(words=keeper.TITLE_FROM_TALK_WORDS),
-            json.dumps(compacts, ensure_ascii=False),
-        )
-        words = (reply or "").replace("#", " ").strip().strip("\"'«».").split()
-        if words:
-            self.emit("title", t=t, title=" ".join(words[: keeper.TITLE_FROM_TALK_WORDS]))
-
     def action(self, name: str, t: str | None = None) -> None:
         if name == "pause":
             self.emit("action", t=t, name="pause", on=not self.paused)
@@ -1015,7 +964,7 @@ class Meeting:
             self.emit("action", t=t, name=name, phrase=start)
             self._open(t, start, title="New section", forced=True, untitled=True)
             self._question_over(t)
-            self._compact_closed()
+            self.compactor.closed()
         elif name == "undo_section":
             current, previous = self.outline.current, self.outline.previous()
             if current and previous:
@@ -1044,10 +993,7 @@ class Meeting:
         for result in await asyncio.gather(*calls, return_exceptions=True):
             if isinstance(result, Exception):
                 raise result
-        self._compact_closed(include_open=True)
-        while self._compacts:
-            await asyncio.gather(*self._compacts)
-        await self._name_from_talk(t)
+        await self.compactor.finish(t)
         if self.store:
             self.store.close()
             self.store = None
