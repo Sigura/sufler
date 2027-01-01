@@ -129,7 +129,7 @@ The hub and the window are built and tested in a devbox container with a virtual
 | Need | Candidate |
 |---|---|
 | WebSocket and page server | one small Python web library |
-| Speech to text | faster-whisper in the speech service (approved) |
+| Speech to text | GigaAM-v3 for Russian, faster-whisper for the other languages, in the speech service (approved); GigaAM's pinned model code needs hydra-core, omegaconf, sentencepiece and transformers |
 | Voice detector | silero-vad (approved) |
 | Voice groups | speechbrain ECAPA embeddings (approved) |
 | Embeddings | a multilingual model |
