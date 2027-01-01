@@ -5,12 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from collections.abc import Callable, Coroutine
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 Event = dict[str, Any]
+
+
+def ms_since(start: float) -> int:
+    """Milliseconds since `start`, a time.monotonic() reading."""
+    return int((time.monotonic() - start) * 1000)
 
 
 def clock(now: datetime | None = None) -> str:

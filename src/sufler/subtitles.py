@@ -7,7 +7,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING
 
-from .events import Event, spawn
+from .events import Event, ms_since, spawn
 
 if TYPE_CHECKING:
     from .meeting import Meeting
@@ -63,7 +63,7 @@ class Subtitles:
             # The others changed language meanwhile: the card gets the current one instead.
             self.say_card(tile_id)
         elif text and tile_id in m.tiles and not m.ended:
-            ms = int((time.monotonic() - start) * 1000)
+            ms = ms_since(start)
             m.emit("card_line", tile=tile_id, lang=lang, text=text, ms=ms)
 
     async def beside(self, event: Event) -> None:
@@ -104,7 +104,7 @@ class Subtitles:
                 m.emit("translation", phrase=event["id"], late=True, ms=int(wait * 1000))
             return
         if text and not m.ended:
-            ms = int((time.monotonic() - start) * 1000)
+            ms = ms_since(start)
             m.emit(
                 "translation",
                 phrase=event["id"],

@@ -14,6 +14,7 @@ from typing import Any, Protocol, TypeVar
 
 from . import images, translate
 from .config import Machine, Profile, ProviderConfig, on_battery_cpu, this_machine
+from .events import ms_since
 from .limits import take_slot
 from .wire import ProviderError, chat_once, embed_batch, read_image
 
@@ -198,7 +199,7 @@ class Gate:
         except ProviderError as exc:
             self._log(stage, provider, error=str(exc), **size)
             return None
-        ms = int((time.monotonic() - start) * 1000)
+        ms = ms_since(start)
         self._log(stage, provider, tokens=tokens, ms=ms, **size)
         return reply
 
@@ -257,7 +258,7 @@ class Gate:
                 if first:
                     return None
                 continue
-            ms = int((time.monotonic() - start) * 1000)
+            ms = ms_since(start)
             first_ms = int((first[0] - start) * 1000) if first else None
             self._log(stage, provider, tokens=tokens, ms=ms, first_ms=first_ms)
             return reply
@@ -335,7 +336,7 @@ class Gate:
                 return None
             if len(read) < len(pieces):
                 continue
-            ms = int((time.monotonic() - start) * 1000)
+            ms = ms_since(start)
             self._log(
                 "vision",
                 provider,
@@ -396,9 +397,9 @@ class Gate:
         try:
             vectors, tokens = await asyncio.to_thread(self._embed, provider, texts)
         except ProviderError as exc:
-            ms = int((time.monotonic() - start) * 1000)
+            ms = ms_since(start)
             self._log("embed", provider, error=str(exc), ms=ms, **size)
             return str(exc)
-        ms = int((time.monotonic() - start) * 1000)
+        ms = ms_since(start)
         self._log("embed", provider, tokens=tokens, ms=ms, **size)
         return vectors
