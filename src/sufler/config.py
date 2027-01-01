@@ -114,6 +114,8 @@ class ProviderConfig:
 
 
 KINDS = ("openai", "text2audio")
+# The settings of a provider that may be left out: the dataclass holds their defaults.
+PROVIDER_OPTIONS = ("key_env", "local", "embed_model", "rpm", "vision_model", "max_image_pixels")
 
 
 @dataclass(frozen=True)
@@ -337,7 +339,7 @@ def _local_only(path: Path, profile: str, outside: list[str]) -> None:
 def _provider(
     path: Path, name: str, p: dict[str, Any], local_hosts: tuple[str, ...]
 ) -> ProviderConfig:
-    kind = p.get("kind", "openai")
+    kind = p.get("kind", ProviderConfig.kind)
     if kind not in KINDS:
         raise ConfigError(
             f"{path}: provider '{name}' has unknown kind '{kind}'; known: {', '.join(KINDS)}"
@@ -348,18 +350,8 @@ def _provider(
             folder = str(Path(p["dir"]).expanduser())
             provider = ProviderConfig(name, "", p["model"], local=True, kind=kind, dir=folder)
         else:
-            provider = ProviderConfig(
-                name,
-                p["url"].rstrip("/"),
-                p["model"],
-                p.get("key_env", ""),
-                p.get("local", False),
-                p.get("embed_model", ""),
-                kind,
-                rpm=p.get("rpm", 0),
-                vision_model=p.get("vision_model", ""),
-                max_image_pixels=p.get("max_image_pixels", 2_000_000),
-            )
+            given = {k: p[k] for k in PROVIDER_OPTIONS if k in p}
+            provider = ProviderConfig(name, p["url"].rstrip("/"), p["model"], kind=kind, **given)
     except KeyError as exc:
         raise ConfigError(f"{path}: provider '{name}' has no {exc}") from exc
     if not isinstance(provider.rpm, int) or provider.rpm < 0:
@@ -388,14 +380,10 @@ def _speech(path: Path, sp: dict[str, Any], local_hosts: tuple[str, ...]) -> Spe
                 f"{path}: [speech] {key} {sp[key]} is not a loopback or private address and "
                 "its host is not in local_hosts"
             )
-    return SpeechConfig(
-        sp.get("url", ""),
-        sp.get("token_env", ""),
-        tuple(sp.get("languages", ("en", "ru"))),
-        sp.get("mic", "@DEFAULT_SOURCE@"),
-        sp.get("others", "@DEFAULT_MONITOR@"),
-        sp.get("server", ""),
-    )
+    given: dict[str, Any] = {k: sp[k] for k in ("token_env", "mic", "others", "server") if k in sp}
+    if "languages" in sp:
+        given["languages"] = tuple(sp["languages"])
+    return SpeechConfig(sp.get("url", ""), **given)
 
 
 def load(path: Path = CONFIG_PATH) -> Config:
