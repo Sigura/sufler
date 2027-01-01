@@ -22,7 +22,7 @@ from websockets.asyncio.server import Server, serve
 from websockets.exceptions import InvalidStatus
 from websockets.typing import Origin
 
-from sufler import brief, cli, writer
+from sufler import board, brief, cli, writer
 from sufler import config as config_module
 from sufler import meeting as meeting_module
 from sufler import sound as sound_module
@@ -1817,11 +1817,11 @@ async def test_win_15_words_sit_beside_the_tile_closest_to_them(meeting: Meeting
     add_tile(meeting, "alone", ["holiday"])
     # A sticker takes 2 words, the closest next to it on either side; a word with no close
     # tile, and words over the count, are not placed.
-    assert meeting_module.near_words(meeting.tiles, meeting.matched) == {
+    assert board.near_words(meeting.tiles, meeting.matched) == {
         "host": {"above": ["w0"], "below": ["w1"]}
     }
     meeting._resize(None, "host", 2, "signal")
-    assert meeting_module.near_words(meeting.tiles, meeting.matched) == {
+    assert board.near_words(meeting.tiles, meeting.matched) == {
         "host": {"above": ["w2", "w0"], "below": ["w1", "w3"]}
     }
 
@@ -1835,7 +1835,7 @@ async def test_win_15_a_word_that_faded_sits_by_the_tile_it_was_said_with(
     await say(meeting, 100, "What about the budget?")
     await say(meeting, 125, "Something else.")
     assert sizes(meeting) == {"budget": "large", "rollback": "word"}
-    assert meeting_module.near_words(meeting.tiles, meeting.matched) == {
+    assert board.near_words(meeting.tiles, meeting.matched) == {
         "budget": {"above": ["rollback"], "below": []}
     }
 

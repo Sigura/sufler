@@ -27,6 +27,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from . import brief, interview, report, tasks, translate, writer
+from .board import near_words
 from .config import (
     CONFIG_PATH,
     SETTINGS_NAME,
@@ -38,7 +39,7 @@ from .config import (
 from .events import Event, EventLog, clock, read_log, spawn
 from .kb import index as kb_index
 from .kb import write_whole
-from .meeting import Meeting, near_words
+from .meeting import Meeting
 from .provider import Chat, Embed, Gate, See
 from .sound import Kept, Sound, kept_bytes, parec, started
 from .wire import ProviderError, chat_once, embed_batch, read_image

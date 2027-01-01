@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from . import coding, keeper
+from .board import CARD, LARGE, SIZES, STICKER, WORD, related_tiles, tile_keys
 from .config import Config
 from .events import Event, EventLog, elapsed, end_stream, read_log, since, spawn
 from .kb import KB, Hit, embedding_provider, query_provider, scope_for
@@ -20,8 +21,6 @@ from .subtitles import Subtitles
 KEEPER_EVERY_S = 3
 KEEPER_PHRASES = 10
 HOLD_PHRASES = 5
-SIZES = ("word", "sticker", "card", "large")
-WORD, STICKER, CARD, LARGE = range(4)
 LIMITS = {LARGE: 2, CARD: 5}
 FADE_S = 120
 OUT_OF_ORDER_S = 60  # how far back a phrase of the other stream can come
@@ -296,9 +295,9 @@ class Meeting:
     def _siblings(self, a: Event, b: Event) -> bool:
         """Tiles with a shared key word that is not broad, a close meaning or the same source
         document."""
-        shared = _keys(a) & _keys(b)
+        shared = tile_keys(a) & tile_keys(b)
         if shared:
-            carriers = {t["id"]: _keys(t) for t in [*self.dismissed, *self.tiles.values()]}
+            carriers = {t["id"]: tile_keys(t) for t in [*self.dismissed, *self.tiles.values()]}
             # Dismissed tiles count, so a dismiss does not make a word rare.
             broad = self.config.settings.broad_key
             if any(sum(k in keys for keys in carriers.values()) <= broad for k in shared):
@@ -371,7 +370,7 @@ class Meeting:
         found = [
             tile_id
             for tile_id, tile in self.tiles.items()
-            if any(keeper.said_in(k, text.lower()) for k in _keys(tile))
+            if any(keeper.said_in(k, text.lower()) for k in tile_keys(tile))
         ]
         # A strong signal in the last question of the open section makes its tile the subject
         # of the talk now: large, until the next such question or the end of the section.
@@ -1037,9 +1036,9 @@ class Meeting:
         """A subject from the talk that no tile covers: same title or a shared key word. A
         subject you dismissed, or merged into another tile, counts as covered for the rest of
         the call."""
-        keys = _keys(fields)
+        keys = tile_keys(fields)
         for tile in [*self.tiles.values(), *self.dismissed, *self.merged]:
-            if tile["title"].lower() == fields["title"].lower() or keys & _keys(tile):
+            if tile["title"].lower() == fields["title"].lower() or keys & tile_keys(tile):
                 return
         tile_id = f"talk-{self._talk_count + 1}"
         self._add_tile(
@@ -1208,52 +1207,3 @@ def _vector(store: KB, path: str) -> list[float] | None:
 def _store_title(hit: Hit) -> str:
     """The deepest heading of the part, or the file's title for a part above every heading."""
     return hit.heading.rpartition(" > ")[2] or hit.title
-
-
-def related_tiles(
-    tiles: dict[str, Event], matched: dict[int, list[str]], tile_id: str
-) -> list[str]:
-    """Tiles that share a key word with this one, or got a signal from the same phrase."""
-    mine = _keys(tiles[tile_id])
-    together = {i for ids in matched.values() if tile_id in ids for i in ids}
-    return [
-        i for i, tile in tiles.items() if i != tile_id and (i in together or mine & _keys(tile))
-    ]
-
-
-def near_words(
-    tiles: dict[str, Event], matched: dict[int, list[str]]
-) -> dict[str, dict[str, list[str]]]:
-    """Where each tile at the size of a word goes: beside the larger tile closest to it,
-    2 words by a sticker, 4 by a card, 6 by a large tile. Closeness is the key words two
-    tiles share plus the phrases that gave both a signal. The closest word sits next to
-    the tile, the next one on the other side; a word with no close tile is not listed."""
-    keys = {i: _keys(t) for i, t in tiles.items()}
-    size = {i: SIZES.index(t["size"]) for i, t in tiles.items()}
-    together: dict[str, list[int]] = {}
-    for phrase, ids in matched.items():
-        for i in set(ids):
-            together.setdefault(i, []).append(phrase)
-    small = [i for i in tiles if size[i] == WORD]
-    hosts = [i for i in tiles if size[i] > WORD]
-    pairs = []
-    for w in small:
-        for h in hosts:
-            close = len(keys[w] & keys[h]) + len(
-                set(together.get(w, [])) & set(together.get(h, []))
-            )
-            if close:
-                rank = (-close, -size[h], tiles[h]["since"], small.index(w))
-                pairs.append((*rank, h, w))
-    placed: dict[str, list[str]] = {}
-    taken: set[str] = set()
-    for *_, h, w in sorted(pairs):
-        beside = placed.setdefault(h, [])
-        if w not in taken and len(beside) < 2 * size[h]:
-            beside.append(w)
-            taken.add(w)
-    return {h: {"above": beside[::2][::-1], "below": beside[1::2]} for h, beside in placed.items()}
-
-
-def _keys(tile: Event) -> set[str]:
-    return {k.lower() for k in tile.get("keys") or []}
