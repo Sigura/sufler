@@ -87,11 +87,43 @@ class Report:
     unchanged: int
     model: str
     unscoped: list[str]  # files that name no scope, so only private calls see them
+    # Files whose scope list names a profile that may call a provider their first scope may not:
+    # they are private until the list or the providers change.
+    unshared: list[str]
+
+
+Providers = dict[str, frozenset[str]]
+
+
+def providers_of(config: Config) -> Providers:
+    """The providers each profile that stores calls may call, for notes that list more than one
+    scope."""
+    return {
+        name: frozenset(p.name for p in profile.providers)
+        for name, profile in config.profiles.items()
+        if profile.store
+    }
+
+
+def file_scope(value: str, providers: Providers) -> str:
+    """The scopes a file is seen in, from its `scope:` line, comma separated. A note may list
+    several, `scope: [company, interview]`: the first is its own, and every other listed profile
+    must call only providers the first may call, so company text never reaches a provider the
+    company profile does not allow. A list that breaks this, or one naming a profile that stores
+    no calls, makes the file private. With no providers known only the first scope counts."""
+    names = list(dict.fromkeys(n.strip(" \t'\"") for n in value.strip().strip("[]").split(",")))
+    names = [n for n in names if n]
+    if len(names) <= 1 or not providers:
+        return names[0] if names else ""
+    home = providers.get(names[0])
+    if home is None or any(n not in providers or not providers[n] <= home for n in names[1:]):
+        return ""
+    return ",".join(names)
 
 
 def in_scope(scope: str, profile: str) -> bool:
     """Whether a file of `scope` is seen in a call of `profile`; with no profile, all are."""
-    return not profile or scope == profile or (not scope and profile == UNSCOPED)
+    return not profile or profile in scope.split(",") or (not scope and profile == UNSCOPED)
 
 
 def _front(lines: list[str]) -> tuple[dict[str, str], int]:
@@ -176,9 +208,12 @@ class _File:
     title: str
     keys: list[str]
     parts: list[Part]
+    unshared: bool = False  # it lists scopes it may not share, so it is private
 
 
-def _read(kb: Path, path: Path, meetings: dict[Path, dict[str, str]]) -> _File:
+def _read(
+    kb: Path, path: Path, meetings: dict[Path, dict[str, str]], providers: Providers | None = None
+) -> _File:
     """A file with its scope: a note takes `scope`, `index` and its title from its front matter
     and its pack from the folder under `notes/`; a meeting's files take the profile, the pack and
     `index` of its `meeting.md`."""
@@ -188,14 +223,16 @@ def _read(kb: Path, path: Path, meetings: dict[Path, dict[str, str]]) -> _File:
     rel = path.relative_to(kb)
     h1 = next((ln[2:].strip() for ln in lines[start:] if ln.startswith("# ")), "")
     title = front.get("title") or h1 or path.stem.replace("-", " ")
-    scope, pack, hidden = front.get("scope", ""), "", front.get("index") == "false"
+    listed = front.get("scope", "")
+    scope, pack, hidden = file_scope(listed, providers or {}), "", front.get("index") == "false"
+    unshared = not scope and bool(listed.strip("[] \t"))
     if rel.parts[0] == "notes" and len(rel.parts) > 2:
         pack = rel.parts[1]
     elif rel.parts[0] == "meetings":
         if path.parent not in meetings:
             meetings[path.parent] = _meeting(path.parent)
         meeting = meetings[path.parent]
-        scope = meeting.get("profile", scope)
+        scope, unshared = meeting.get("profile", scope), False
         pack = meeting.get("pack", "")
         hidden = hidden or meeting.get("index") == "false"
         if meeting.get("title") and rel.name != "meeting.md":
@@ -210,6 +247,7 @@ def _read(kb: Path, path: Path, meetings: dict[Path, dict[str, str]]) -> _File:
         title,
         _keys(front),
         found,
+        unshared,
     )
 
 
@@ -250,10 +288,13 @@ def _drop(db: sqlite3.Connection, path: str) -> None:
     db.execute("delete from files where path = ?", (path,))
 
 
-def update(kb: Path, embed: Embed | None = None, model: str = "") -> Report:
+def update(
+    kb: Path, embed: Embed | None = None, model: str = "", providers: Providers | None = None
+) -> Report:
     """Index the files whose content changed since the last run, and drop the deleted ones. The
     parts are embedded in batches here, never in a call. Vectors carry the name of their model:
-    another model, or none, means every file is indexed again."""
+    another model, or none, means every file is indexed again. `providers` decides which scope
+    lists hold (`file_scope`); a change of them reaches unchanged files too."""
     db = _connect(kb)
     with db:
         stored = db.execute("select value from meta where key = 'model'").fetchone()
@@ -267,9 +308,12 @@ def update(kb: Path, embed: Embed | None = None, model: str = "") -> Report:
     seen: set[str] = set()
     changed: list[_File] = []
     unchanged = 0
+    unshared: list[str] = []
     for path in _files(kb):
-        f = _read(kb, path, meetings)
+        f = _read(kb, path, meetings, providers)
         seen.add(f.path)
+        if f.unshared:
+            unshared.append(f.path)
         old = known.get(f.path)
         if old and old[0] == f.hash:
             unchanged += 1
@@ -288,9 +332,13 @@ def update(kb: Path, embed: Embed | None = None, model: str = "") -> Report:
     with db:
         for p in removed:
             _drop(db, p)
-    unscoped = [r[0] for r in db.execute("select path from files where scope = '' order by path")]
+    unscoped = [
+        r[0]
+        for r in db.execute("select path from files where scope = '' order by path")
+        if r[0] not in unshared
+    ]
     db.close()
-    return Report(len(changed), len(removed), unchanged, model, unscoped)
+    return Report(len(changed), len(removed), unchanged, model, unscoped, unshared)
 
 
 def _write(db: sqlite3.Connection, batch: list[_File], embed: Embed | None) -> None:
@@ -360,6 +408,7 @@ class Index:
             else np.zeros((0, 0), dtype=np.float32)
         )
         self.scopes = np.array([r[2] for r in rows], dtype=str)
+        self.listed = np.array([f",{r[2]}," for r in rows], dtype=str)  # a scope list, fenced
         self.packs = np.array([r[3] for r in rows], dtype=str)
         self.shown = np.array([not r[4] for r in rows], dtype=bool)
         self.size = self.db.execute("select count(*) from parts").fetchone()[0]
@@ -372,8 +421,9 @@ class Index:
         ranking. A file with no scope is private; a file with no pack is in every pack."""
         where, args = ["files.hidden = 0"], []
         if scope:
-            where.append("files.scope in (?, ?)")
-            args += [scope, "" if scope == UNSCOPED else scope]
+            # A file may list several scopes, `company,interview`.
+            where.append("(instr(',' || files.scope || ',', ?) > 0 or files.scope = ?)")
+            args += [f",{scope},", "" if scope == UNSCOPED else scope]
         if pack:
             where.append("files.pack in (?, '')")
             args.append(pack)
@@ -404,7 +454,8 @@ class Index:
             return []
         mask = self.shown.copy()
         if scope:
-            mask &= (self.scopes == scope) | ((self.scopes == "") & (scope == UNSCOPED))
+            listed = np.char.find(self.listed, f",{scope},") >= 0
+            mask &= listed | ((self.scopes == "") & (scope == UNSCOPED))
         if pack:
             mask &= (self.packs == pack) | (self.packs == "")
         scores = (self.matrix @ _unit([vector])[0])[mask]
