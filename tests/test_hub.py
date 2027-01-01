@@ -22,7 +22,7 @@ from websockets.asyncio.server import Server, serve
 from websockets.exceptions import InvalidStatus
 from websockets.typing import Origin
 
-from sufler import board, brief, cli, writer
+from sufler import board, brief, cli, gathered, writer
 from sufler import config as config_module
 from sufler import meeting as meeting_module
 from sufler import sound as sound_module
@@ -1505,14 +1505,14 @@ async def test_a_stronger_model_orders_the_gathered_tiles_and_sizes_never_wait(
     script.order, script.order_s = ["n", "made-up", "ab"], 0.0
     meeting.focus("p", stamp(1))
     assert sizes(meeting) == {"p": "card", "ab": "card", "n": "card"}
-    assert meeting._ordering
-    await meeting._ordering
+    assert meeting.gathered.ordering
+    await meeting.gathered.ordering
     orders = [e for e in read_log(meeting.log.path) if e["type"] == "order"]
     assert [(e["tile"], e["related"]) for e in orders] == [("p", ["n", "ab"])]
     # Past the wait the frame keeps the first order: the late reply is logged and not used.
-    script.order_s = meeting_module.ORDER_WAIT_S + 0.3
+    script.order_s = gathered.ORDER_WAIT_S + 0.3
     meeting.focus("ab", stamp(2))
-    await meeting._ordering
+    await meeting.gathered.ordering
     late = [e for e in read_log(meeting.log.path) if e["type"] == "order"][-1]
     assert (late["tile"], late["related"], late["late"]) == ("ab", None, True)
 
@@ -1923,7 +1923,7 @@ async def test_win_02_03_details_are_written_once_from_your_note(
 
     script.details = [written, lambda m: seen.append(m) or {"explain": "The p-value."}]
     meeting.focus("ab", "12:00:02.0")
-    await asyncio.gather(*meeting._details)
+    await asyncio.gather(*meeting.gathered.tasks)
     assert seen[0]["note"] == note.read_text()
     assert seen[0]["said"] == [{"name": "Anna", "text": "Did the A/B test reach significance?"}]
     assert [d["path"] for d in seen[0]["documents"]] == ["notes/sync/ab-test.md", "../secret.md"]
@@ -1935,7 +1935,7 @@ async def test_win_02_03_details_are_written_once_from_your_note(
     # Let go and gather again: the details show at once and are not written again.
     meeting.focus(None, "12:00:03.0")
     meeting.focus("ab", "12:00:04.0")
-    assert not meeting._details
+    assert not meeting.gathered.tasks
     # Another tile gets its own; a source outside the knowledge base is never read.
     meeting.focus("p", "12:00:05.0")
     await meeting.finish()
@@ -1960,7 +1960,7 @@ async def test_a_diagram_comes_with_the_details_and_replays(
         lambda m: {"explain": "Too long to draw.", "diagram": "flowchart LR\n" + "A-->B\n" * 400},
     ]
     meeting.focus("cache", "12:00:01.0")
-    await asyncio.gather(*meeting._details)
+    await asyncio.gather(*meeting.gathered.tasks)
     meeting.focus("long", "12:00:02.0")
     await meeting.finish()
     details = {e["tile"]: e for e in read_log(meeting.log.path) if e["type"] == "details"}
@@ -2016,9 +2016,9 @@ async def test_a_removed_tile_cancels_its_details_call(meeting: Meeting, script:
     }
     for tile_id, remove in removals.items():
         meeting.focus(tile_id, "12:00:01.0")
-        (task,) = meeting._details
+        (task,) = meeting.gathered.tasks
         remove()
-        assert tile_id not in meeting.tiles and not meeting._details
+        assert tile_id not in meeting.tiles and not meeting.gathered.tasks
         await asyncio.sleep(0)
         assert task.cancelled()
     await meeting.finish()

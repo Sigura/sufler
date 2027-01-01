@@ -11,7 +11,8 @@ from typing import Any
 from . import coding, keeper
 from .board import CARD, LARGE, SIZES, STICKER, WORD, related_tiles, tile_keys
 from .config import Config
-from .events import Event, EventLog, elapsed, end_stream, read_log, since, spawn
+from .events import Event, EventLog, elapsed, read_log, since, spawn
+from .gathered import Gathered
 from .kb import KB, Hit, embedding_provider, query_provider, scope_for
 from .names import NameAlert
 from .outline import Outline
@@ -35,8 +36,6 @@ MUTE_AFTER = 2
 # Starting values, to be tuned on real calls.
 SIBLING_CLOSE = 0.8
 DUPLICATE_CLOSE = 0.92
-# A gather waits this long for the stronger model to order the related tiles.
-ORDER_WAIT_S = 0.3
 MADE_IN_CALL = ("talk", "store")
 # Tiles that are a part of a document: the same source makes them siblings. An agenda or a
 # summary is one file of many subjects.
@@ -115,7 +114,6 @@ class Meeting:
         self._mutes: list[list[str]] = []  # each muted group, as the dismissed tiles that make it
         self._freed: set[str] = set()  # tiles a click, a pin or a question to you brought back
         self.merged: list[Event] = []  # tiles merged into a near duplicate, as they were
-        self._ordering: asyncio.Task[None] | None = None
         self._tile_order = 0
         self._talk_count = 0
         self._store_count = 0
@@ -128,9 +126,8 @@ class Meeting:
         self._last_search = ""  # the time of the phrase the last search was made for
         self.focused: str | None = None  # the gathered tile
         self.first_picked: str | None = None  # the title of the first tile you clicked
-        self._details: set[asyncio.Task[None]] = set()
-        self._detailing: dict[str, asyncio.Task[None]] = {}
         self.coding_space = coding.CodingSpace(self)
+        self.gathered = Gathered(self)
         self.subtitles = Subtitles(self)
         # Text still being written goes to the page only, never into the log.
         self.on_stream: Callable[[dict[str, Any]], None] | None = None
@@ -424,103 +421,15 @@ class Meeting:
             self.emit("signal", t=t, tile=i, phrase=None, why="click", **self._lookup_of(i))
             self._grow(t, i, CARD)
         if tile_id:
-            self._write_details(tile_id)
-        self._order_later(tile_id, related)
-
-    def _order_later(self, tile_id: str | None, related: list[str]) -> None:
-        if self._ordering:
-            self._ordering.cancel()
-        self._ordering = None
-        if tile_id and self.gate and len(related) > 1:
-            self._ordering = asyncio.create_task(self._order(tile_id, related))
-
-    async def _order(self, tile_id: str, related: list[str]) -> None:
-        """A stronger model orders the gathered tiles. Past ORDER_WAIT_S the frame keeps the
-        first order; tile sizes never wait for it."""
-        assert self.gate
-        said = [self.phrases[p] for p in sorted(self.phrases)[-keeper.SAID_PHRASES :]]
-        material = keeper.order_material(
-            self.tiles[tile_id], self._context(), said, [self.tiles[i] for i in related]
-        )
-        try:
-            reply = await asyncio.wait_for(
-                self.gate.chat("order", keeper.ORDER_PROMPT, material), ORDER_WAIT_S
-            )
-        except TimeoutError:
-            if not self.ended:
-                self.emit("order", tile=tile_id, related=None, late=True)
-            return
-        parsed = keeper.parse_json(reply)
-        if parsed and self.focused == tile_id and not self.ended:
-            self.emit("order", tile=tile_id, related=keeper.order(parsed, related))
-
-    def _write_details(self, tile_id: str) -> None:
-        """Level 2 is written once per tile: gathered again, it shows what was written. A sub
-        agent still writing for a tile you let go finishes, and its text is kept."""
-        if not self.gate or "details" in self.tiles[tile_id] or tile_id in self._detailing:
-            return
-        self._detailing[tile_id] = spawn(self._details_for(tile_id), self._details)
-
-    def _note(self, source: str) -> str:
-        """The text of a document of the knowledge base in the meeting's scope."""
-        docs = (
-            KB(self.config.kb, scope_for(self.config, self.profile, self.pack)).read(source)
-            if source
-            else []
-        )
-        return next((d.text for d in docs if d.path == source), "")[: keeper.NOTE_CHARS]
-
-    async def _details_for(self, tile_id: str) -> None:
-        assert self.gate
-        shown, written = "", False
-        try:
-            tile = self.tiles[tile_id]
-            documents = [
-                {"path": self.tiles[i]["source"], "title": self.tiles[i]["title"]}
-                for i in [tile_id, *related_tiles(self.tiles, self.matched, tile_id)]
-                if self.tiles[i].get("source")
-            ]
-            documents = list({d["path"]: d for d in documents}.values())
-            said = [self.phrases[p] for p, ids in sorted(self.matched.items()) if tile_id in ids]
-            pieces: list[str] = []
-
-            def more(piece: str) -> None:
-                nonlocal shown
-                pieces.append(piece)
-                text = keeper.explain_so_far("".join(pieces))
-                if len(text) > len(shown) and self.on_stream:
-                    self.on_stream(
-                        {"type": "details_text", "tile": tile_id, "more": text[len(shown) :]}
-                    )
-                    shown = text
-
-            reply = await self.gate.stream(
-                "details",
-                keeper.DETAILS_PROMPT.format(read=self.config.read),
-                keeper.details_material(tile, self._note(tile.get("source", "")), said, documents),
-                more,
-            )
-            parsed = keeper.parse_json(reply)
-            found = keeper.details(parsed, documents) if parsed else None
-            if found and tile_id in self.tiles and not self.ended:
-                self.emit("details", tile=tile_id, **found)
-                written = True
-        finally:
-            # A call that failed or was cancelled takes back the half the page shows.
-            clear = {"type": "details_text", "tile": tile_id, "clear": True}
-            end_stream(
-                self._detailing, tile_id, clear if shown and not written else None, self.on_stream
-            )
+            self.gathered.write(tile_id)
+        self.gathered.order_later(tile_id, related)
 
     def task(self, t: str | None = None, **fields: Any) -> None:
         self.coding_space.task(t, **fields)
 
     def _remove(self, tile_id: str, t: str | None, **why: Any) -> None:
         """A removed tile takes its details call with it: nobody is left to read the answer."""
-        task = self._detailing.pop(tile_id, None)
-        if task:
-            task.cancel()
-            self._details.discard(task)
+        self.gathered.drop(tile_id)
         self.emit("tile", t=t, op="remove", id=tile_id, **why)
 
     def diagram_failed(self, tile_id: str, error: str, t: str | None = None) -> None:
@@ -743,7 +652,7 @@ class Meeting:
         store = self._open_store()
         # The shift compares bare phrases: the same titles in front of each would hide it.
         texts, whys = [event["text"]], ["phrase"]
-        context = self._context()
+        context = self.context()
         if context and (self.tiles or store):
             texts.append(f"{context} {event['text']}")
             whys.append("context")
@@ -793,9 +702,9 @@ class Meeting:
         """A search never takes one raw phrase: the section titles, then the last phrases."""
         ids = range(last - QUERY_PHRASES + 1, last + 1)
         said = [self.phrases[i]["text"] for i in ids if i in self.phrases]
-        return " ".join(x for x in (self._context(), *said) if x)
+        return " ".join(x for x in (self.context(), *said) if x)
 
-    def _context(self) -> str:
+    def context(self) -> str:
         """The titles of the root section and of the open section: no agent remembers the call,
         the outline does. A title the keeper has not given yet says nothing and is left out."""
         section = self.outline.current
@@ -1125,13 +1034,13 @@ class Meeting:
             await self._keeper_task
         if self.gate and self._pending:
             await self._keep(t)
-        if self._ordering:
-            await asyncio.gather(self._ordering, return_exceptions=True)
+        if self.gathered.ordering:
+            await asyncio.gather(self.gathered.ordering, return_exceptions=True)
         if self.subtitles.tasks:
             await asyncio.gather(*self.subtitles.tasks)
         # A tile removed or a task solved again while this waits cancels its call: that one is
         # skipped, an error is not.
-        calls = [*self._details, *self.coding_space.tasks]
+        calls = [*self.gathered.tasks, *self.coding_space.tasks]
         for result in await asyncio.gather(*calls, return_exceptions=True):
             if isinstance(result, Exception):
                 raise result
