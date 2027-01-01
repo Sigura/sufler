@@ -288,6 +288,9 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8790)
     parser.add_argument("--whisper", default="large-v3", help="faster-whisper model")
     parser.add_argument("--device", default="cuda", help="cuda, cuda:1 or cpu")
+    parser.add_argument(
+        "--russian", choices=("gigaam", "whisper"), default="gigaam", help="model for Russian"
+    )
     data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "sufler-speech"
     parser.add_argument("--data", type=Path, default=data, help="labels and model cache")
     args = parser.parse_args()
@@ -298,7 +301,9 @@ def main() -> None:
 
     print("Loading the models...", flush=True)
     service = Service(
-        Models(args.whisper, args.device, args.data), Labels(args.data / "labels.json"), token
+        Models(args.whisper, args.device, args.data, args.russian),
+        Labels(args.data / "labels.json"),
+        token,
     )
 
     async def run() -> None:

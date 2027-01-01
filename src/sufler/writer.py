@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .events import Event, elapsed
-from .kb import KB, Doc, Scope, index, write_whole
+from .kb import KB, Doc, Providers, Scope, index, write_whole
 from .meeting import Meeting
 from .provider import Gate
 
@@ -323,7 +323,9 @@ def remember(kb: Path, title: str, chosen: dict[str, str]) -> None:
     write_whole(kb / "presets.json", json.dumps(presets, ensure_ascii=False, indent=1) + "\n")
 
 
-def brief(kb: Path, title: str, profile: str, pack: str = "") -> list[dict[str, Any]]:
+def brief(
+    kb: Path, title: str, profile: str, pack: str = "", providers: Providers | None = None
+) -> list[dict[str, Any]]:
     """The tiles before the call: the agenda and the notes of the pack, the decisions of the
     last meeting in its series and your tasks from all of them. The pack of a meeting is named
     after the call. A series is the stored meetings of the same profile, so Company and Personal
@@ -346,7 +348,7 @@ def brief(kb: Path, title: str, profile: str, pack: str = "") -> list[dict[str, 
         ]
     # The desk is bounded whatever the pack holds: the newest notes of the scope; the rest reach
     # the call through the index when the talk comes close to them.
-    notes = KB(kb, Scope(profile, pack)).read(f"notes/{pack}", DESK_NOTES)
+    notes = KB(kb, Scope(profile, pack, providers or {})).read(f"notes/{pack}", DESK_NOTES)
     tiles += [_note_tile(doc) for doc in sorted(notes, key=lambda d: d.path)]
     folders = [f.parent for f in (kb / "meetings").glob("*/*/*/summary.md")]
     series = sorted(

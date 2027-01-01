@@ -22,11 +22,23 @@ The hub records both streams on the laptop, through PulseAudio. The page does no
 | Other sound | the monitor source carries every sound the notebook plays; a notification or a video becomes text under "others", so keep other sound off |
 | Mute | Sufler cannot see the meeting app's mute button; what you say while muted is still written under "me" and stored; `Pause` stops it |
 
-A voice detector cuts each stream on pauses. Each piece goes to the best speech service within reach: the GPU server (`server` in `[speech]`), else the laptop's own service (`url`) on its GPU, else on its CPU with a smaller model while on mains power. With none of these, the sound is kept, encrypted, and transcribed as soon as a service answers; its text goes into a section `Kept sound, 14:02–14:09` at the times it was said, with no name alert, and the kept sound is deleted once its text is written. A Private call never keeps sound, and making a call Private deletes what was kept. A call stopped before its kept sound has text waits: its files are written once the text is there, another call can start meanwhile, and a hub that restarts goes on waiting. The choice is made again when a service goes, and every 10 seconds while the server may come back, so a call moves to the server without stopping; the top bar shows the option in use. Voices heard after such a move are new groups: the two services do not share them. When the same words arrive on both streams, as with loudspeakers, the microphone copy is dropped.
+A voice detector cuts each stream on pauses. Each piece goes to the best speech service within reach: the laptop's own service (`url` in `[speech]`) on its GPU, else the GPU server (`server`) while it answers, else the laptop's service on its CPU with a smaller model while on mains power. The laptop's GPU comes first: its speech models fit in about 5 GB of GPU memory, there is no network in the way, and it works offline. With none of these, the sound is kept, encrypted, and transcribed as soon as a service answers; its text goes into a section `Kept sound, 14:02–14:09` at the times it was said, with no name alert, and the kept sound is deleted once its text is written. A Private call never keeps sound, and making a call Private deletes what was kept. A call stopped before its kept sound has text waits: its files are written once the text is there, another call can start meanwhile, and a hub that restarts goes on waiting. The choice is made again when a service goes, and every 10 seconds while a better one may come back, so a call moves without stopping; the top bar shows the option in use. Voices heard after such a move are new groups: the two services do not share them. When the same words arrive on both streams, as with loudspeakers, the microphone copy is dropped.
 
 A piece is also cut after 6 seconds of unbroken speech, at the quietest point near that mark, so text, subtitles and the name alert do not wait for a long phrase. The 6 seconds is a first value to measure. A piece from the others of 2 seconds or more is also cut where the voice changes, so a quick answer with no pause gets its own voice: the voice is compared second by second, and the cut falls at the quietest point within half a second of the change.
 
 The pack's word list is given to speech to text as a hint, so names and product words are spelled right.
+
+Russian pieces go to GigaAM-v3 (Sber's open Russian model, pinned by revision and checksum), the others to faster-whisper large-v3; a piece whose language is not known yet is sent to whisper's language check first. `--russian whisper` on the speech service keeps whisper for Russian too. GigaAM writes lowercase words without punctuation and spells numbers out, and it takes no word list, so the hint reaches English pieces only. Measured on 2027-01-01 on an RTX 4090, 100 Russian audiobook clips of 4 to 7 s, each clean and with noise at 5 dB SNR in the phone band, word error rate against the subtitles:
+
+| Russian | Clean | Noisy | Median per piece | Worst |
+|---|---|---|---|---|
+| GigaAM-v3 | 10.9% | 14.1% | 0.15 s | 2.0 s |
+| GigaChat speech recognition (cloud) | 14.5% | 15.9% | 0.40 s | 13.7 s |
+| faster-whisper large-v3 | 14.9% | 20.0% | 0.55 s | 15.1 s |
+
+GigaChat's recognition takes only Russian: on English meeting phrases it had 72% word errors against whisper's 20%.
+
+Without a GPU the service uses GigaAM for Russian too, and whisper `small` for the rest (`scripts/start-speech.sh`). On 8 CPU threads a 6 s Russian piece takes 1.2 s with GigaAM, against 5.1 s with whisper `small`, which also got more words wrong. When a call may be in either language, whisper's language check adds about 3.6 s a piece on the CPU (4.8 s in all, against 8.4 s with whisper `small` before); a call in one language skips it.
 
 ## Screen and selection
 

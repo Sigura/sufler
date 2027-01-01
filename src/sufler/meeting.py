@@ -13,7 +13,7 @@ from typing import Any
 from . import keeper
 from .config import Config
 from .events import Event, EventLog, elapsed, read_log
-from .kb import KB, Hit, Scope, embedding_provider, query_provider
+from .kb import KB, Hit, embedding_provider, query_provider, scope_for
 from .names import NameAlert
 from .outline import Outline
 from .provider import Gate
@@ -483,7 +483,11 @@ class Meeting:
 
     def _note(self, source: str) -> str:
         """The text of a document of the knowledge base in the meeting's scope."""
-        docs = KB(self.config.kb, Scope(self.profile, self.pack)).read(source) if source else []
+        docs = (
+            KB(self.config.kb, scope_for(self.config, self.profile, self.pack)).read(source)
+            if source
+            else []
+        )
         return next((d.text for d in docs if d.path == source), "")[: keeper.NOTE_CHARS]
 
     async def _details_for(self, tile_id: str) -> None:
@@ -848,7 +852,7 @@ class Meeting:
     def _open_store(self) -> KB | None:
         """The index in the meeting's scope, opened once if it was built and again when the pack
         changes; a call never builds it."""
-        scope = Scope(self.profile, self.pack)
+        scope = scope_for(self.config, self.profile, self.pack)
         if self._store_opened and (self.store is None or self.store.scope == scope):
             return self.store
         if self.store:

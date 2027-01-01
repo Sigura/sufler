@@ -167,7 +167,7 @@ def _index(args: argparse.Namespace, config: config_module.Config) -> int:
     if args.rebuild:
         kb.index.path_of(config.kb).unlink(missing_ok=True)
     try:
-        report = kb.update(config.kb, embed, model)
+        report = kb.update(config.kb, embed, model, kb.providers_of(config))
     except ProviderError as exc:
         print(f"{exc}. Files indexed before it are kept; run again to go on.", file=sys.stderr)
         return 1
@@ -182,6 +182,14 @@ def _index(args: argparse.Namespace, config: config_module.Config) -> int:
         )
         for path in report.unscoped:
             print(f"  {path}")
+    if report.unshared:
+        print(
+            f"{len(report.unshared)} files list a scope whose profile may call a provider their "
+            "first scope may not, or a profile that stores no calls, so only private calls see "
+            "them:"
+        )
+        for path in report.unshared:
+            print(f"  {path}")
     return 0
 
 
@@ -195,7 +203,7 @@ def _search(args: argparse.Namespace, config: config_module.Config) -> int:
     if args.scope and args.scope not in scopes:
         print(f"--scope is one of {', '.join(scopes)}", file=sys.stderr)
         return 1
-    found = kb.KB(config.kb, kb.Scope(args.scope, args.pack))
+    found = kb.KB(config.kb, kb.scope_for(config, args.scope, args.pack))
     if not found.indexed:
         print("No index yet: run `sufler index` first.", file=sys.stderr)
         return 1
@@ -295,7 +303,9 @@ def _add(args: argparse.Namespace, config: config_module.Config) -> int:
     if not args.path.exists():
         print(f"{args.path} does not exist", file=sys.stderr)
         return 1
-    rows = folder.scan(kb.KB(config.kb, kb.Scope(args.scope, args.pack)), args.path, args.pack)
+    rows = folder.scan(
+        kb.KB(config.kb, kb.scope_for(config, args.scope, args.pack)), args.path, args.pack
+    )
     folder.propose(rows, _proposer(config))
     scope = args.scope if args.yes else _review(rows, args.scope, args.pack, scopes)
     if not scope:
@@ -312,7 +322,9 @@ def _add(args: argparse.Namespace, config: config_module.Config) -> int:
         # The copies the chosen scope holds decide again what is new, changed or skipped; what
         # you set in the review stays.
         reviewed = {r.source: r for r in rows}
-        rows = folder.scan(kb.KB(config.kb, kb.Scope(scope, args.pack)), args.path, args.pack)
+        rows = folder.scan(
+            kb.KB(config.kb, kb.scope_for(config, scope, args.pack)), args.path, args.pack
+        )
         for row in rows:
             old = reviewed.get(row.source)
             if not old:
@@ -328,7 +340,7 @@ def _add(args: argparse.Namespace, config: config_module.Config) -> int:
             if old.why == DROPPED:
                 row.state, row.why = "skipped", DROPPED
     try:
-        folder.write(kb.KB(config.kb, kb.Scope(scope, args.pack)), rows)
+        folder.write(kb.KB(config.kb, kb.scope_for(config, scope, args.pack)), rows)
     except kb.OutOfScope as exc:
         print(f"{exc}. The files before it are written.", file=sys.stderr)
         return 1

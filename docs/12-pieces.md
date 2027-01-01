@@ -58,7 +58,7 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 | 2. Meeting helper | 1/3 | piece 3 | window, presets, cards | 🟡 | tile desk, presets, level-2 details, answers prepared (#9); no answer card yet |
 | 2 | 2/3 | piece 4 | gather, divide, pin, dismiss | ✅ | dismiss spreads, near duplicates merge, order (#14) |
 | 2 | 3/3 | piece 6, part 1 | subtitle strip | 🔨 | live translation by any provider or a text2audio model (#35); GigaChat by default, nllb as fallback |
-| 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | ⬜ | `Task is here`, screenshot, tabs, checker |
+| 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | 🔨 | `Task is here`, screenshot, tabs, checker; laptop checks for capture and selection |
 | 3 | 2/4 | piece 8 | knowledge base | 🟡 | index, search, `sufler add`, lookup log (#5, #6, #12, #13); no Telegram |
 | 3 | 3/4 | piece 9 | packs, signals | 🟡 | Data Scientist pack, type changed during the call, signals size the tiles, the Interview profile; no Personal profile |
 | 3 | 4/4 | piece 12 | preparation | 🟡 | brief, series by tag or title (#15); no likely questions, no rehearsal |
@@ -74,10 +74,10 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 |---|---|---|---|---|---|
 | 1. Live transcript | 2 | 2 | | 1 | 5 |
 | 2. Meeting helper | 1 | 1 | 1 | | 3 |
-| 3. Interview helper | | 3 | | 1 | 4 |
+| 3. Interview helper | | 3 | 1 | | 4 |
 | 4. Rest | | | | 1 | 1 |
 | Next | 11 | 1 | | | 12 |
-| All | 14 | 7 | 1 | 3 | 25 |
+| All | 14 | 7 | 2 | 2 | 25 |
 
 ## Open questions
 
@@ -105,11 +105,11 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 - That Python in WebAssembly runs a typical interview solution fast enough, and that the worker can be kept without network access.
 - Everything on the Wayland page.
 - That Monaco's full text can be read from an extension. It needs a script inside the page.
-- That the primary selection holds all the code after Ctrl+A in Monaco.
-- That a window can be captured while another one covers it on Plasma 5.27.
+- That the primary selection holds all the code after Ctrl+A in Monaco. Run `scripts/laptop-check-selection.sh` on the laptop.
+- That a window can be captured while another one covers it on Plasma 5.27. Run `scripts/laptop-check-covered.sh` on the laptop; in the container a covered window was captured whole and a minimized one not at all.
 - That the test browser can map meet.google.com, teams.microsoft.com and zoom.us to the local test server.
 - That the browser's one-tab permission keeps the extension reading the bound tab while another window is active.
-- That a screenshot of the bound source can be taken and compared every 2 seconds without a delay you notice.
+- That a screenshot of the bound source can be taken and compared every 2 seconds without a delay you notice. Run `scripts/laptop-check-shot-interval.sh` on the laptop.
 - That cutting a piece at the quietest point near 6 seconds keeps words whole and the speech text as good as on full phrases.
 - That search over 10,000 files stays under 0.2 seconds on the laptop, and that the first index of them is built in an acceptable time.
 - Real delays and costs of any step.

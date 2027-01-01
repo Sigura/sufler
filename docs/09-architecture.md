@@ -20,7 +20,7 @@ Kotlin with Compose Desktop, which `patchbrush` uses, would also draw the window
 | Window and page | a browser window; shows whether Sufler listens and records nothing | hub, over a local WebSocket |
 | Browser extension, optional | the browser, in the bound coding task tab | hub, over the local WebSocket |
 | Sub agent for a focused card | hub | provider |
-| Speech service (`speech/`) | the GPU server first; the laptop on its GPU, or on its CPU while on mains power | hub, over a WebSocket; a token when not local |
+| Speech service (`speech/`) | the laptop on its GPU first; the GPU server while it answers; the laptop on its CPU while on mains power | hub, over a WebSocket; a token when not local |
 | Embeddings, local chat models, translation models | GPU server | hub, over your private network |
 | Knowledge base and index | the notebook and the GPU server, files kept in sync; each builds its own index | hub and command line, through the knowledge base module |
 | Outside providers | internet | hub |
@@ -129,7 +129,7 @@ The hub and the window are built and tested in a devbox container with a virtual
 | Need | Candidate |
 |---|---|
 | WebSocket and page server | one small Python web library |
-| Speech to text | faster-whisper in the speech service (approved) |
+| Speech to text | GigaAM-v3 for Russian, faster-whisper for the other languages, in the speech service (approved); GigaAM's pinned model code needs hydra-core, omegaconf, sentencepiece and transformers |
 | Voice detector | silero-vad (approved) |
 | Voice groups | speechbrain ECAPA embeddings (approved) |
 | Embeddings | a multilingual model |

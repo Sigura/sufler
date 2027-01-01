@@ -8,11 +8,22 @@ from __future__ import annotations
 import os
 import re
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..config import Config
 from . import index
-from .index import Embed, Hit, Report, embedder, embedding_provider, query_provider, update
+from .index import (
+    Embed,
+    Hit,
+    Providers,
+    Report,
+    embedder,
+    embedding_provider,
+    providers_of,
+    query_provider,
+    update,
+)
 
 __all__ = [
     "KB",
@@ -21,11 +32,14 @@ __all__ = [
     "Embed",
     "Hit",
     "OutOfScope",
+    "Providers",
     "Report",
     "Scope",
     "embedder",
     "embedding_provider",
+    "providers_of",
     "query_provider",
+    "scope_for",
     "update",
     "write_whole",
 ]
@@ -49,9 +63,15 @@ class Scope:
 
     profile: str = ""
     pack: str = ""
+    # The providers of each profile, for a note that lists more than one scope (`file_scope`).
+    providers: Providers = field(default_factory=dict, compare=False, repr=False)
 
     def holds(self, scope: str, pack: str) -> bool:
         return index.in_scope(scope, self.profile) and (not self.pack or pack in ("", self.pack))
+
+
+def scope_for(config: Config, profile: str, pack: str = "") -> Scope:
+    return Scope(profile, pack, providers_of(config))
 
 
 @dataclass(frozen=True)
@@ -136,7 +156,8 @@ class KB:
         rel = target.relative_to(self.root.resolve()).parts if target else ()
         if not target or len(rel) < 3 or rel[0] != "notes" or target.suffix != ".md":
             raise OutOfScope(f"{path}: notes are added as notes/<pack>/<name>.md")
-        scope = index._front(text.splitlines())[0].get("scope", "")
+        listed = index._front(text.splitlines())[0].get("scope", "")
+        scope = index.file_scope(listed, self.scope.providers)
         if (self.scope.pack and rel[1] != self.scope.pack) or (
             not index.in_scope(scope, self.scope.profile)
         ):
@@ -169,7 +190,7 @@ class KB:
         meetings: dict[Path, dict[str, str]] = {}
         out = []
         for file in files:
-            f = index._read(root, file, meetings)
+            f = index._read(root, file, meetings, self.scope.providers)
             if not self.scope.holds(f.scope, f.pack) or (f.hidden and not hidden):
                 continue
             text = file.read_text(encoding="utf-8", errors="replace")

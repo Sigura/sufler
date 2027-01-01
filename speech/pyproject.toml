@@ -11,6 +11,11 @@ dependencies = [
 # The models; the tests run without them.
 engine = [
     "faster-whisper>=1.1",
+    # GigaAM's pinned model code (engine.py) imports these.
+    "hydra-core>=1.3",
+    "omegaconf>=2.3",
+    "sentencepiece>=0.2",
+    "transformers>=4.50",
     "silero-vad>=5.1",
     "speechbrain>=1.0",
     # ctranslate2 (faster-whisper) is built for CUDA 12; torch from PyPI brings CUDA 13.
