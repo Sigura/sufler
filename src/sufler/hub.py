@@ -59,6 +59,7 @@ WORD_EVENTS = {"tile", "signal"}
 # Kept in the log but never shown: a task event alone carries up to 50k characters of page text,
 # and a page that opens late would get them all again.
 NOT_FOR_PAGE = {"task", "call", "lookup", "signal"}
+RATINGS = ("used", "not useful")
 # A wrong microphone or output device is costly to notice late.
 NO_SPEECH_S = 20
 LATE_MS = 5000  # ui-03: text this late turns the top bar red
@@ -498,6 +499,7 @@ class Hub:
             "folder": str(self.last.log.path.parent),
             "summary": self.written["summary.md"],
             "sections": writer.sections(self.last),
+            "ratings": writer.ratings(read_log(self.last.log.path)),
         }
 
     async def _label_after(self, voice: str, label: str) -> None:
@@ -520,6 +522,16 @@ class Hub:
             await self.last_sound.label(voice, label)
         self._done_view()
         self._broadcast({"type": "voice", "voice": voice, "name": label})
+
+    async def _rate_after(self, item: str, mark: str) -> None:
+        """A tile or coding tab you marked in the view after the meeting goes into the log."""
+        last = self.last
+        assert last
+        last.log = EventLog(last.log.path)
+        last.emit("rate", id=item, mark=mark)
+        last.log.close()
+        self._done_view()
+        self._broadcast({"type": "rated", "id": item, "mark": mark})
 
     def _tiles(self, title: str, profile: str, pack: str) -> list[dict[str, Any]]:
         return brief.brief(self.config.kb, title, profile, pack, kb_index.providers_of(self.config))
@@ -670,6 +682,8 @@ class Hub:
                     await self.sound.label(voice, label)
             elif self.last:
                 await self._label_after(voice, label)
+        elif kind == "rate" and not m and self.last and msg.get("mark") in RATINGS:
+            await self._rate_after(str(msg.get("id", ""))[:100], str(msg["mark"]))
         elif kind == "debug":
             if msg.get("on") is True:
                 self.debug_pages.add(ws)

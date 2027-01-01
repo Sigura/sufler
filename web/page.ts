@@ -3,7 +3,7 @@
 // (win-17): the transcript appears only in the view after the meeting.
 
 import { closeDebug, pointedAt, resetDebug, showDebug, toggleDebug } from "./debug.js";
-import { resetDone, showDone, showVoice } from "./done.js";
+import { resetDone, showDone, showRated, showVoice } from "./done.js";
 import { codingKey, resetCoding, showCodeButtons, showCoding, streamCoding } from "./coding.js";
 import { el, inMeeting, node, patch, send, setInMeeting, setSocket, underHeader } from "./common.js";
 import type { Message } from "./common.js";
@@ -680,6 +680,7 @@ function receive(m: Message): void {
       if (m.name === "undo_dismiss") setCanUndo(false);
       break;
     case "voice": showVoice(m); break;
+    case "rated": showRated(m); break;
     case "replayed":
       replaying = false;
       layout();

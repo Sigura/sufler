@@ -4,8 +4,11 @@
 import { el, node, send } from "./common.js";
 import type { Message } from "./common.js";
 
-interface Said { id: number; t: string; speaker: string; name: string; voice: string | null; text: string }
+interface Said { id: number; t: string; speaker: string; name: string; voice: string | null; text: string; line: number }
 interface Talk { title: string; level: number; phrases: Said[] }
+interface Rated { id: string; kind: string; title: string; mark: string | null }
+
+const MARKS = ["used", "not useful"];
 
 const talk = el<HTMLDivElement>("talk");
 
@@ -35,15 +38,34 @@ function nameVoice(name: HTMLElement, voice: string): void {
   field.addEventListener("blur", () => finish(true));
 }
 
-// The summary is Markdown written by a model: headings, lists and bold are drawn, a link shows
-// its words. Everything goes in through textContent.
+// The summary is Markdown written by a model: headings, lists and bold are drawn, a link to a
+// transcript line jumps to that phrase below, any other link shows its words. Everything goes in
+// through textContent.
 function inline(text: string): Node[] {
   const out: Node[] = [];
-  for (const part of text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").split(/(\*\*[^*]+\*\*)/)) {
+  for (const part of text.split(/(\*\*[^*]+\*\*|\[[^\]]*\]\([^)]*\))/)) {
     if (!part) continue;
-    out.push(part.startsWith("**") && part.endsWith("**") ? node("strong", "", part.slice(2, -2)) : document.createTextNode(part));
+    const link = part.match(/^\[([^\]]*)\]\(([^)]*)\)$/);
+    const line = link?.[2].match(/^transcript\.md#L(\d+)$/);
+    if (link && line) {
+      const jump = node("button", "jump", link[1]);
+      jump.dataset.line = line[1];
+      jump.title = "Show this phrase in the transcript";
+      out.push(jump);
+    } else if (link) out.push(document.createTextNode(link[1]));
+    else if (part.startsWith("**") && part.endsWith("**")) out.push(node("strong", "", part.slice(2, -2)));
+    else out.push(document.createTextNode(part));
   }
   return out;
+}
+
+function jumpTo(line: string): void {
+  const row = talk.querySelector<HTMLElement>(`.phrase[data-line="${CSS.escape(line)}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: "center" });
+  row.classList.remove("found");
+  void row.offsetWidth; // restarts the highlight when the same line is asked again
+  row.classList.add("found");
 }
 
 function summaryNodes(markdown: string): HTMLElement[] {
@@ -80,6 +102,7 @@ function showTalk(sections: Talk[]): void {
       part.append(head);
       for (const p of s.phrases) {
         const row = node("div", p.speaker === "me" ? "phrase me" : "phrase");
+        row.dataset.line = String(p.line);
         const name = node("span", "name", p.name);
         if (p.voice) {
           // Voices are labelled here, after the meeting: the label goes to all its phrases.
@@ -95,6 +118,38 @@ function showTalk(sections: Talk[]): void {
       return part;
     }),
   );
+}
+
+// Tiles that were a card or larger and the coding tabs: a click, pin or dismiss marked some in
+// the call; you mark the rest, and may change any.
+function showRatings(items: Rated[]): void {
+  const list = el("ratings");
+  list.replaceChildren(
+    ...items.map((r) => {
+      const row = node("div", "rated");
+      row.dataset.id = r.id;
+      row.append(node("span", "kind", r.kind === "tab" ? "Tab" : "Tile"), node("span", "title", r.title));
+      for (const mark of MARKS) {
+        const button = node("button", "", mark === "used" ? "Used" : "Not useful");
+        button.dataset.mark = mark;
+        button.setAttribute("aria-pressed", String(r.mark === mark));
+        row.append(button);
+      }
+      return row;
+    }),
+  );
+  el("ratings-title").hidden = !items.length;
+  const left = items.filter((r) => !r.mark).length;
+  el("ratings-left").textContent = left ? `${left} to mark` : "";
+}
+
+export function showRated(m: Message): void {
+  const row = el("ratings").querySelector<HTMLElement>(`.rated[data-id="${CSS.escape(String(m.id))}"]`);
+  for (const button of row?.querySelectorAll<HTMLElement>("button") ?? []) {
+    button.setAttribute("aria-pressed", String(button.dataset.mark === m.mark));
+  }
+  const left = [...el("ratings").querySelectorAll(".rated")].filter((r) => !r.querySelector('[aria-pressed="true"]')).length;
+  el("ratings-left").textContent = left ? `${left} to mark` : "";
 }
 
 export function showVoice(m: Message): void {
@@ -117,15 +172,26 @@ export function showDone(m: Message): void {
   // A private call has no folder, so no report.
   el("report-row").hidden = !m.folder;
   el("report-path").textContent = "";
+  showRatings((m.ratings as Rated[] | undefined) ?? []);
   showTalk((m.sections as Talk[] | undefined) ?? []);
   el("talk-title").hidden = !talk.childElementCount;
 }
 
 export function resetDone(): void {
   talk.replaceChildren();
+  el("ratings").replaceChildren();
   el("done").classList.remove("show");
 }
 
+el("done-text").addEventListener("click", (event) => {
+  const line = (event.target as HTMLElement).closest<HTMLElement>("button.jump")?.dataset.line;
+  if (line) jumpTo(line);
+});
+el("ratings").addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLElement>("button[data-mark]");
+  const id = button?.closest<HTMLElement>(".rated")?.dataset.id;
+  if (button && id) send({ type: "rate", id, mark: button.dataset.mark });
+});
 el("report").addEventListener("click", () => send({ type: "report", full: false }));
 el("report_full").addEventListener("click", () => send({ type: "report", full: true }));
 el("copy_folder").addEventListener("click", () => {

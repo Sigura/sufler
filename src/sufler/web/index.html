@@ -55,7 +55,7 @@
   #alert.info { background: #2b2618; color: var(--amber); border-bottom: 1px solid var(--line); }
   #alert .label { font-weight: 400; opacity: 0.85; margin-right: 8px; }
   @keyframes flash { 50% { background: #7a1f1f; } }
-  @media (prefers-reduced-motion: reduce) { #alert.show:not(.info) { animation: none; } button, .tile { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { #alert.show:not(.info) { animation: none; } button, .tile { transition: none; } .phrase.found { animation: none; outline: 1px solid var(--accent); } }
   header.late { background: rgb(255 93 93 / 18%); border-bottom-color: var(--red); }
   #warn { padding: 7px 16px; color: var(--amber); background: rgb(255 200 87 / 8%);
           border-bottom: 1px solid var(--line); font-size: 0.85em; }
@@ -87,7 +87,14 @@
   /* small headings */
   #talk-title, #outline::before, .tile .kind, .box > .label, #debug h3, #code-body .source {
     font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
-  #talk-title { margin: 18px 0 4px; color: var(--faint); font-size: 0.75em; }
+  #talk-title, #ratings-title { margin: 18px 0 4px; color: var(--faint); font-size: 0.75em; }
+  #ratings-title { font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+  #ratings-left { color: var(--amber); }
+  .rated { display: flex; align-items: center; gap: 8px; padding: 3px 8px; }
+  .rated .kind { color: var(--faint); font-size: 0.75em; width: 3em; }
+  .rated .title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .rated button { font-size: 0.8em; padding: 2px 10px; }
+  .rated button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   main { flex: 1; display: flex; min-height: 0; }
   #outline { width: 290px; flex: none; overflow-y: auto; padding: 14px 10px; background: var(--panel);
              border-right: 1px solid var(--line); }
@@ -174,6 +181,9 @@
   .phrase { display: grid; grid-template-columns: 4.6em 7.5em 1fr; column-gap: 12px; align-items: baseline;
             padding: 5px 8px; border-radius: 6px; }
   .phrase:hover { background: var(--panel); }
+  .phrase.found { animation: found 2s; }
+  @keyframes found { from { background: rgb(108 182 255 / 25%); } }
+  #done-text button.jump { padding: 0 6px; font-size: 0.85em; color: var(--accent); background: transparent; }
   .phrase .time { color: var(--faint); font-size: 0.78em; font-variant-numeric: tabular-nums; }
   .phrase .name { font-weight: 600; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .phrase .name.voice { cursor: pointer; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; }
@@ -290,6 +300,8 @@
     <button id="report_full" title="With queries, file paths and tile titles, into report-full.md">Full report</button>
     <span id="report-path"></span>
   </div>
+  <div id="ratings-title" hidden>Tiles and coding tabs · <span id="ratings-left"></span></div>
+  <div id="ratings"></div>
   <div id="talk-title" hidden>Transcript · click a name to name the voice</div>
   <div id="talk"></div>
 </section>

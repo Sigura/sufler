@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from conftest import Script, logged, say, until
-from hub_rig import Rig
+from hub_rig import Rig, add_tile
 
 from sufler import brief, writer
 from sufler.config import (
@@ -278,3 +278,35 @@ def test_a_person_file_of_a_scope_takes_only_meetings_of_that_profile(tmp_path: 
     writer.people(tmp_path, [], "company")
     anna = (tmp_path / "people/anna.md").read_text()
     assert "Ship on Friday" in anna and "Hire in March" in anna
+
+
+async def test_after_the_call_tiles_and_tabs_are_marked_used_or_not_useful(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(title="Sync")
+        m = rig.hub.meeting
+        assert m
+        for tile_id in ("clicked", "dismissed", "open", "small"):
+            add_tile(m, tile_id, [tile_id], size="sticker" if tile_id == "small" else "card")
+        m.emit("coding", op="tab", tab="code-1", title="Two sum", source="extension", text="x")
+        m.pin("clicked")
+        m.dismiss("dismissed")
+        done = await rig.stop()
+        assert [(r["id"], r["kind"], r["mark"]) for r in done["ratings"]] == [
+            ("clicked", "tile", "used"),
+            ("dismissed", "tile", "not useful"),
+            ("open", "tile", None),
+            ("code-1", "tab", None),
+        ]
+        await rig.send(rig.page, type="rate", id="open", mark="not useful")
+        await rig.send(rig.page, type="rate", id="clicked", mark="nonsense")
+        assert (await rig.wait("rated")) == {"type": "rated", "id": "open", "mark": "not useful"}
+        assert [e["id"] for e in logged(Path(done["folder"], "events.jsonl"), "rate")] == ["open"]
+        # A page that opens later sees your marks.
+        late = await rig.client(f"http://127.0.0.1:{rig.port}", "page")
+        async with asyncio.timeout(2):
+            while (view := json.loads(await late.recv()))["type"] != "done":
+                pass
+        await late.close()
+        assert {r["id"]: r["mark"] for r in view["ratings"]}["open"] == "not useful"
