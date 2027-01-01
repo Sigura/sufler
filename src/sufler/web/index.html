@@ -50,7 +50,7 @@
   #alert.info { background: rgb(255 200 87 / 14%); color: var(--amber); border-bottom: 1px solid var(--line); }
   #alert .label { font-weight: 400; opacity: 0.85; margin-right: 8px; }
   @keyframes flash { 50% { background: #7a1f1f; } }
-  @media (prefers-reduced-motion: reduce) { #alert.show { animation: none; } button { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { #alert.show:not(.info) { animation: none; } button { transition: none; } }
   header.late { background: rgb(255 93 93 / 18%); border-bottom-color: var(--red); }
   #warn { padding: 7px 16px; color: var(--amber); background: rgb(255 200 87 / 8%);
           border-bottom: 1px solid var(--line); font-size: 0.85em; }

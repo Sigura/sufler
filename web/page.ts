@@ -160,6 +160,7 @@ function showState(m: Message): void {
   callPack.value = String(m.pack ?? "");
   callPack.hidden = !inMeeting || m.kind !== "interview";
   for (const id of ACTIONS) el(id).hidden = !inMeeting;
+  showCodeButtons();
   showUndoSection();
   el("debug_open").hidden = !inMeeting;
   if (!inMeeting && debugOpen) setDebug(false);
@@ -260,26 +261,28 @@ function layout(force = false): void {
   }
   layoutWaiting = false;
   if (!gathered || orderTimer) {
-    place(order.flatMap(withWords));
+    place(tiles, order.flatMap(withWords));
     return;
   }
   const g = gathered;
-  const frame = node("div", "box");
-  const label = node("div", "label", "Gathered");
-  label.append(node("span", "count"));
-  frame.append(label);
-  frame.append(...[g.tile, ...g.related].flatMap((id) => sized(id, id === g.tile ? "large" : "card") ?? []));
+  const inFrame = [g.tile, ...g.related].flatMap((id) => sized(id, id === g.tile ? "large" : "card") ?? []);
+  place(frame, [frameLabel, ...inFrame]);
   const rest = order.filter((id) => id !== g.tile && !g.related.includes(id) && !waiting.includes(id));
   const restSize = (id: string) => (pinned.has(id) ? talkSize.get(id) ?? "sticker" : "sticker");
-  tiles.replaceChildren(frame, ...rest.flatMap((id) => sized(id, restSize(id)) ?? []));
+  place(tiles, [frame, ...rest.flatMap((id) => sized(id, restSize(id)) ?? [])]);
   showCount();
 }
 
 // Moving the same tiles back into place would still drop a selection or focus inside them.
-function place(boxes: HTMLElement[]): void {
-  const now = tiles.children;
-  if (boxes.length !== now.length || boxes.some((b, i) => b !== now[i])) tiles.replaceChildren(...boxes);
+function place(into: HTMLElement, boxes: HTMLElement[]): void {
+  const now = into.children;
+  if (boxes.length !== now.length || boxes.some((b, i) => b !== now[i])) into.replaceChildren(...boxes);
 }
+
+// The frame of the gathered tiles is one node, so laying out again keeps what is inside it.
+const frame = node("div", "box");
+const frameLabel = node("div", "label", "Gathered");
+frameLabel.append(node("span", "count"));
 
 function isWord(id: string): boolean {
   return talkSize.get(id) === "word";
@@ -1262,7 +1265,7 @@ document.addEventListener("keydown", (event) => {
     if (key === "n" && codingView) nextTask();
     if (key === "w" && codingView && frontTab) closeTab(frontTab);
   }
-  if (hovered && inMeeting && !typing && tileNodes.has(hovered)) {
+  if (hovered && inMeeting && plain && tileNodes.has(hovered)) {
     if (event.key === "p" || event.key === "P") send({ type: "pin", tile: hovered });
     if (event.key === "Delete") send({ type: "dismiss", tile: hovered });
   }
