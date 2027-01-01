@@ -125,6 +125,14 @@ class Outline:
             at = self.sections[at].parent
         return False
 
+    def compacts(self) -> list[dict[str, Any]]:
+        """The compact form of each section the talk reached, for a model to sum up the call."""
+        return [
+            {"title": s.title, "lines": s.lines, "facts": [f["text"] for f in s.facts]}
+            for s in self.sections.values()
+            if s.opened and (s.lines or s.facts)
+        ]
+
     def view(self) -> list[dict[str, Any]]:
         return [
             {

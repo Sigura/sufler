@@ -27,22 +27,20 @@ async def replay(
     config: Config,
     phrases_only: bool = False,
     speed: float = 0,
-    meeting: Meeting | None = None,
 ) -> Meeting:
     """Feed a saved log into a meeting. A full replay repeats every event and calls no model
     (arch-01). With `phrases_only` only what came from outside is fed in, the phrases, the
     agenda, the pack, the tiles of the brief, your section actions and what you did to tiles,
     and the stages run again."""
     header = next(e for e in events if e["type"] == "meeting")
-    if meeting is None:
-        meeting = Meeting(EventLog(out), config, None, realtime=speed > 0)
-        if phrases_only:
-            profile = config.profile(header["profile"])
+    meeting = Meeting(EventLog(out), config, None, realtime=speed > 0)
+    if phrases_only:
+        profile = config.profile(header["profile"])
 
-            def log_call(**fields: Any) -> None:
-                meeting.emit("call", **fields)
+        def log_call(**fields: Any) -> None:
+            meeting.emit("call", **fields)
 
-            meeting.gate = Gate(profile, log_call, machine=lambda: machine_for(config))
+        meeting.gate = Gate(profile, log_call, machine=lambda: machine_for(config))
     previous = header["t"]
     for event in events:
         # A phrase is stamped with its start, so it can come after events with a later `t`.

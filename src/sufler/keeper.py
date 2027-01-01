@@ -137,19 +137,19 @@ def keeper_material(
     phrases: list[Event],
     new: set[int],
     flagged: str | None,
-    tiles: list[str] | None = None,
-    skills: list[dict[str, str]] | None = None,
+    tiles: list[str],
+    skills: list[dict[str, str]],
 ) -> str:
     current = outline.current
     return json.dumps(
         {
-            "skills": skills or [],
+            "skills": skills,
             "outline": [
                 {k: s[k] for k in ("id", "title", "level", "open")} | {"talked": not s["grey"]}
                 for s in outline.view()
             ],
             "untitled": bool(current and current.untitled),
-            "tiles": tiles or [],
+            "tiles": tiles,
             "flag": flagged,
             "phrases": [
                 {
@@ -255,7 +255,7 @@ def marks(reply: dict[str, Any], batch: dict[int, Event], skills: set[str]) -> l
 
 
 def talk_tiles(
-    reply: dict[str, Any], batch: dict[int, Event], marks: list[dict[str, Any]]
+    reply: dict[str, Any], batch: dict[int, Event], found: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Subjects the keeper found in the new phrases, as tiles. A key word that was not said in
     its phrase is dropped, and a subject left with none is no tile: later phrases could never
@@ -274,7 +274,7 @@ def talk_tiles(
         ]
         if not keys:
             continue
-        mine = [m["mark"] for m in marks if m["phrase"] == phrase["id"]]
+        mine = [m["mark"] for m in found if m["phrase"] == phrase["id"]]
         sizes = [OPENS[m] for m in mine if m in OPENS]
         size = "large" if "large" in sizes else "card" if sizes else "sticker"
         title = " ".join(title.split()[:TILE_WORDS])

@@ -106,16 +106,21 @@ def numbers(
         "searches": rate(searches),
         "lookups": [_lookup(e, titles, full) for e in shown],
         "tiles": {
-            "clicked": sum(1 for e in events if e["type"] == "focus" and e.get("tile")),
-            "pinned": sum(1 for e in events if e["type"] == "pin" and e.get("on")),
-            "dismissed": sum(1 for e in events if e["type"] == "dismiss"),
-            "diagrams": sum(1 for e in events if e["type"] == "details" and e.get("diagram")),
-            "diagrams_failed": sum(1 for e in events if e["type"] == "diagram_failed"),
+            "clicked": _count(events, "focus", "tile"),
+            "pinned": _count(events, "pin", "on"),
+            "dismissed": _count(events, "dismiss"),
+            "diagrams": _count(events, "details", "diagram"),
+            "diagrams_failed": _count(events, "diagram_failed"),
         },
     }
     if tile is not None:
         found["tile"] = _tile(events, tile, full)
     return found
+
+
+def _count(events: list[Event], kind: str, key: str = "") -> int:
+    """Events of a kind; with `key`, only those where it is set."""
+    return sum(1 for e in events if e["type"] == kind and (not key or e.get(key)))
 
 
 def _lookup(e: Event, titles: dict[str, str], full: bool) -> dict[str, Any]:
@@ -174,66 +179,74 @@ def _cell(value: Any) -> str:
     return "" if value is None else str(value)
 
 
+def _table(heading: str, head: list[str], rows: list[list[Any]]) -> list[str]:
+    def row(cells: list[Any]) -> str:
+        return f"| {' | '.join(_cell(c) for c in cells)} |"
+
+    return [f"## {heading}", "", row(head), "|" + "---|" * len(head), *map(row, rows), ""]
+
+
 def markdown(found: dict[str, Any], full: bool) -> str:
     """The report as Markdown. It is kept out of the index: a later call never finds it."""
     rows = ["---", "index: false", "---", "", "# Report", ""]
     rows += [f"The call ran {found['minutes']} minutes.", ""]
-    rows += [
-        "## Delays (ms)",
-        "",
-        "| Delay | Last | Median | Worst | Count |",
-        "|---|---|---|---|---|",
-    ]
     names = {
         "speech": "Phrase end to text",
         "outline": "Text to outline update",
         "details": "Click to first words of details",
         "translation": "Text to translation",
     }
-    for key, name in names.items():
-        d = found["delays"][key]
-        cells = [_cell(d[k]) for k in ("last", "median", "worst", "count")]
-        rows.append(f"| {name} | {' | '.join(cells)} |")
+    delays = [
+        [name, *(found["delays"][key][k] for k in ("last", "median", "worst", "count"))]
+        for key, name in names.items()
+    ]
+    rows += _table("Delays (ms)", ["Delay", "Last", "Median", "Worst", "Count"], delays)
     s = found["speech"]
-    rows += [
-        "",
-        "## Speech",
-        "",
-        "| Options used | Pieces per minute | Pieces waiting at the end |",
-    ]
-    rows += ["|---|---|---|"]
-    rows.append(
-        f"| {', '.join(s['options']) or 'none'} | {s['pieces']['average']} | {s['waiting']} |"
+    rows += _table(
+        "Speech",
+        ["Options used", "Pieces per minute", "Pieces waiting at the end"],
+        [[", ".join(s["options"]) or "none", s["pieces"]["average"], s["waiting"]]],
     )
-    rows += ["", "## Models", "", "| Stage | Provider | Model | Calls | Errors | Tokens |"]
-    rows += ["|---|---|---|---|---|---|"]
-    for m in found["models"]:
-        cells = [m["stage"], m["provider"], m["model"], m["calls"], m["errors"], m["tokens"]]
-        rows.append(f"| {' | '.join(str(c) for c in cells)} |")
-    rows += ["", "## Per minute", "", "| Count | Last minute | Call average |", "|---|---|---|"]
-    for key, name in (("embeddings", "Embeddings"), ("searches", "Searches")):
-        rows.append(f"| {name} | {found[key]['last_minute']} | {found[key]['average']} |")
+    rows += _table(
+        "Models",
+        ["Stage", "Provider", "Model", "Calls", "Errors", "Tokens"],
+        [
+            [m[k] for k in ("stage", "provider", "model", "calls", "errors", "tokens")]
+            for m in found["models"]
+        ],
+    )
+    rows += _table(
+        "Per minute",
+        ["Count", "Last minute", "Call average"],
+        [
+            [name, found[key]["last_minute"], found[key]["average"]]
+            for key, name in (("embeddings", "Embeddings"), ("searches", "Searches"))
+        ],
+    )
     t = found["tiles"]
-    rows += ["", "## Tiles", ""]
-    rows += [
-        "| Clicked | Pinned | Dismissed | Diagrams | Diagrams not drawn |",
-        "|---|---|---|---|---|",
-    ]
-    cells = [t["clicked"], t["pinned"], t["dismissed"], t["diagrams"], t["diagrams_failed"]]
-    rows.append(f"| {' | '.join(str(c) for c in cells)} |")
-    rows += ["", "## Lookups", ""]
+    rows += _table(
+        "Tiles",
+        ["Clicked", "Pinned", "Dismissed", "Diagrams", "Diagrams not drawn"],
+        [[t[k] for k in ("clicked", "pinned", "dismissed", "diagrams", "diagrams_failed")]],
+    )
     if full:
-        rows += ["| Time | Query | Results | Tile |", "|---|---|---|---|"]
-        for lk in found["lookups"]:
-            results = ", ".join(f"{r['path']}:{r['line']} {r['close']}" for r in lk["results"])
-            tile = f"{lk['tile']} {lk['title']}" if lk["tile"] else ""
-            rows.append(f"| {lk['t']} | {_flat(lk['query'])} | {results} | {_flat(tile)} |")
+        lookups = [
+            [
+                lk["t"],
+                _flat(lk["query"]),
+                ", ".join(f"{r['path']}:{r['line']} {r['close']}" for r in lk["results"]),
+                _flat(f"{lk['tile']} {lk['title']}" if lk["tile"] else ""),
+            ]
+            for lk in found["lookups"]
+        ]
+        rows += _table("Lookups", ["Time", "Query", "Results", "Tile"], lookups)
     else:
-        rows += ["| Time | Closeness | Tile |", "|---|---|---|"]
-        for lk in found["lookups"]:
-            closeness = ", ".join(str(c) for c in lk["results"])
-            rows.append(f"| {lk['t']} | {closeness} | {_cell(lk['tile'])} |")
-    return "\n".join(rows) + "\n"
+        lookups = [
+            [lk["t"], ", ".join(str(c) for c in lk["results"]), lk["tile"]]
+            for lk in found["lookups"]
+        ]
+        rows += _table("Lookups", ["Time", "Closeness", "Tile"], lookups)
+    return "\n".join(rows[:-1]) + "\n"
 
 
 def _flat(text: str) -> str:

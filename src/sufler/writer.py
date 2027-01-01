@@ -99,11 +99,7 @@ def _marked(meeting: Meeting, mark: str) -> list[str]:
 
 async def summary(meeting: Meeting, gate: Gate | None) -> str:
     sections = [s for s in meeting.outline.sections.values() if s.opened]
-    compacts = [
-        {"title": s.title, "lines": s.lines, "facts": [f["text"] for f in s.facts]}
-        for s in sections
-        if s.lines or s.facts
-    ]
+    compacts = meeting.outline.compacts()
     lines: list[str] = []
     if gate and compacts:
         reply = await gate.chat(

@@ -1087,11 +1087,7 @@ class Meeting:
         if self.first_picked:
             self.emit("title", t=t, title=" ".join(self.first_picked.replace("#", " ").split()))
             return
-        compacts = [
-            {"title": s.title, "lines": s.lines, "facts": [f["text"] for f in s.facts]}
-            for s in self.outline.sections.values()
-            if s.opened and (s.lines or s.facts)
-        ]
+        compacts = self.outline.compacts()
         if not self.gate or not compacts:
             return
         reply = await self.gate.chat(
