@@ -9,9 +9,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .board import Penalties
 from .events import Event, clock, read_log, since
 from .kb import write_whole
-from .meeting import Penalties
 
 LAST_LOOKUPS = 10
 HISTORY = 20  # signals and size changes shown for the tile under the pointer
@@ -259,10 +259,8 @@ def private(events: list[Event]) -> bool:
     return header.get("profile") == "private" or made_private
 
 
-def write(path: Path, full: bool = False) -> Path:
-    """Writes `report.md`, or with `full` `report-full.md`, beside the log. `path` is the
-    meeting's folder or its log."""
-    log = path / "events.jsonl" if path.is_dir() else path
+def write(log: Path, full: bool = False) -> Path:
+    """Writes `report.md`, or with `full` `report-full.md`, beside the log at `log`."""
     found = numbers(read_log(log), full, lookups=None)
     out = log.parent / ("report-full.md" if full else "report.md")
     write_whole(out, markdown(found, full))

@@ -8,7 +8,17 @@ from pathlib import Path
 from typing import Any
 
 from . import coding, keeper
-from .board import CARD, LARGE, PACK_GROUPS, SIZES, STICKER, WORD, related_tiles, tile_keys
+from .board import (
+    CARD,
+    LARGE,
+    PACK_GROUPS,
+    SIZES,
+    STICKER,
+    WORD,
+    Penalties,
+    related_tiles,
+    tile_keys,
+)
 from .compactor import Compactor
 from .config import Config
 from .events import Event, EventLog, elapsed, read_log, since, spawn
@@ -28,9 +38,8 @@ OUT_OF_ORDER_S = 60  # how far back a phrase of the other stream can come
 STORE_TILES = 8  # tiles from search hits on screen at once
 STORE_HITS = 3
 QUERY_PHRASES = 3  # the last phrases in a search query, after the section titles
-# A dismiss counts on the tile's siblings too: each needs DISMISS_PENALTY more signals to grow,
-# and the MUTE_AFTER-th dismiss in one group mutes it. Starting values, tuned after real use.
-DISMISS_PENALTY = 1
+# The MUTE_AFTER-th dismiss in one group mutes it (board.DISMISS_PENALTY: what each dismiss
+# costs the siblings). A starting value, tuned after real use.
 MUTE_AFTER = 2
 # Tiles this close in meaning are siblings; this close, they say the same thing and merge.
 # Starting values, to be tuned on real calls.
@@ -40,38 +49,6 @@ MADE_IN_CALL = ("talk", "store")
 # Tiles that are a part of a document: the same source makes them siblings. An agenda or a
 # summary is one file of many subjects.
 DOCUMENT_GROUPS = ("prep", "store")
-
-
-class Penalties:
-    """Signals each tile still needs before it grows, from the dismiss of a sibling. A click, a
-    pin or a question to you that names the tile takes it away, and so does the undo."""
-
-    def __init__(self) -> None:
-        self.left: dict[str, int] = {}
-        self.matched: dict[int, list[str]] = {}  # phrase id -> tiles it gave a signal
-        self._dismissed: list[list[str]] = []  # the siblings of each dismiss, for its undo
-
-    def fold(self, e: Event) -> None:
-        kind = e["type"]
-        freed: list[str] = []
-        if kind == "signal" and e.get("phrase") is not None:
-            self.matched.setdefault(e["phrase"], []).append(e["tile"])
-        if kind == "signal" and e.get("penalty"):
-            self.left[e["tile"]] = self.left.get(e["tile"], 1) - 1
-        elif kind == "dismiss":
-            self._dismissed.append(e.get("siblings", []))
-            for tile_id in e.get("siblings", []):
-                self.left[tile_id] = DISMISS_PENALTY
-        elif kind == "action" and e.get("name") == "undo_dismiss" and self._dismissed:
-            freed = self._dismissed.pop()
-        elif kind == "focus" and e.get("tile"):
-            freed = [e["tile"], *e.get("related", [])]
-        elif kind == "pin" and e["on"]:
-            freed = [e["tile"]]
-        elif kind == "mark" and e.get("mark") == "question_to_me":
-            freed = self.matched.get(e["phrase"], [])
-        for tile_id in freed:
-            self.left.pop(tile_id, None)
 
 
 class Meeting:

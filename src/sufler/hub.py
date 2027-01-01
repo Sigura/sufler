@@ -93,6 +93,7 @@ class Hub:
         self.config = config
         self.hosts = {"127.0.0.1", "localhost", *allow_hosts}
         self.state = state or state_dir()
+        self.private_log = self.state / "private.jsonl"
         self.pointer = self.state / "current"
         self.meeting: Meeting | None = None
         # From a stop until the call's files are written, nothing else touches the call.
@@ -189,7 +190,7 @@ class Hub:
             name = f"{now:%Y-%m-%d-%H%M}-{writer.slug(title)}"
             path = self.config.kb / "meetings" / f"{now:%Y}" / f"{now:%m}" / name / "events.jsonl"
         else:
-            path = self.state / "private.jsonl"
+            path = self.private_log
         header: dict[str, Any] = {
             "date": f"{now:%Y-%m-%d}",
             "profile": profile,
@@ -327,7 +328,7 @@ class Hub:
         old = meeting.log.path
         listeners = meeting.log.listeners
         meeting.log.close()
-        new = self.state / "private.jsonl"
+        new = self.private_log
         shutil.move(old, new)
         with contextlib.suppress(OSError):  # the folder may hold files of the user: then it stays
             old.parent.rmdir()

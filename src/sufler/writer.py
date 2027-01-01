@@ -128,7 +128,7 @@ def _marked_part(meeting: Meeting) -> str:
 def relabelled(meeting: Meeting, written: dict[str, str]) -> dict[str, str]:
     """The files that carry voice names, written again after a label given in the view after
     the meeting. The summary keeps the lines the model wrote."""
-    top = written["summary.md"].split("\n## Decisions", 1)[0]
+    top = written["summary.md"].split(f"\n## {MARKED[0][1]}", 1)[0]
     return {
         "meeting.md": meeting_file(meeting),
         "transcript.md": transcript(meeting),

@@ -7,6 +7,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING
 
+from .config import SpeechConfig
 from .events import Event, ms_since, spawn
 
 if TYPE_CHECKING:
@@ -75,7 +76,7 @@ class Subtitles:
         read = m.config.read
         if not self._warmed:
             self._warmed = True
-            languages = m.config.speech.languages if m.config.speech else ("en", "ru")
+            languages = (m.config.speech or SpeechConfig("")).languages
             sources = [lang for lang in languages if lang != read]
             if m.realtime:
                 self._warming = asyncio.create_task(m.gate.warm(sources, read))
