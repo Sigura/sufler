@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import coding, keeper
-from .board import CARD, LARGE, SIZES, STICKER, WORD, related_tiles, tile_keys
+from .board import CARD, LARGE, PACK_GROUPS, SIZES, STICKER, WORD, related_tiles, tile_keys
 from .compactor import Compactor
 from .config import Config
 from .events import Event, EventLog, elapsed, read_log, since, spawn
@@ -153,6 +153,7 @@ class Meeting:
     def _fold(self, e: Event) -> None:
         kind = e["type"]
         self._penalties.fold(e)
+        tile = self.tiles.get(e.get("tile") or "")
         if kind == "meeting":
             self.header = e
             self.profile = e["profile"]
@@ -189,8 +190,8 @@ class Meeting:
         elif kind == "tile":
             self._fold_tile(e)
         elif kind == "card_line":
-            if e["tile"] in self.tiles:
-                self.tiles[e["tile"]] |= {"call_lang": e["lang"], "call_line": e["text"]}
+            if tile is not None:
+                tile |= {"call_lang": e["lang"], "call_line": e["text"]}
         elif kind == "lookup":
             self._lookup_count += 1
             # A question's search can be logged before an earlier phrase's: the time never goes
@@ -204,36 +205,34 @@ class Meeting:
             self._embeds.append(e)
         elif kind == "focus":
             self.focused = e["tile"]
-            if e["tile"] in self.tiles and self.first_picked is None:
-                self.first_picked = self.tiles[e["tile"]]["title"]
+            if tile is not None and self.first_picked is None:
+                self.first_picked = tile["title"]
             if e["tile"]:
                 self._freed.add(e["tile"])
         elif kind == "dismiss":
-            if e["tile"] in self.tiles:
-                self.dismissed.append(self.tiles[e["tile"]])
+            if tile is not None:
+                self.dismissed.append(tile)
                 self._dismisses.append(e)
                 self._can_undo = True
                 if e.get("mute"):
                     self._mutes.append(e["mute"])
         elif kind == "details":
-            if e["tile"] in self.tiles:
-                self.tiles[e["tile"]]["details"] = {
-                    k: e[k] for k in ("explain", "example", "sources")
-                }
-                self.tiles[e["tile"]]["diagram"] = e.get("diagram", "")
+            if tile is not None:
+                tile["details"] = {k: e[k] for k in ("explain", "example", "sources")}
+                tile["diagram"] = e.get("diagram", "")
         elif kind == "diagram_failed":
-            if e["tile"] in self.tiles:
-                self.tiles[e["tile"]]["diagram_failed"] = self.tiles[e["tile"]].get("diagram")
+            if tile is not None:
+                tile["diagram_failed"] = tile.get("diagram")
         elif kind == "pin":
-            if e["tile"] in self.tiles:
-                self.tiles[e["tile"]]["pinned"] = e["on"]
+            if tile is not None:
+                tile["pinned"] = e["on"]
             if e["on"]:
                 self._freed.add(e["tile"])
         elif kind == "signal":
             if e["phrase"] is not None and e["why"] in ("own", "others", "question"):
                 self._keyed.add((e["phrase"], e["tile"]))
-            if e["tile"] in self.tiles:
-                self.tiles[e["tile"]]["last"] = e["t"]
+            if tile is not None:
+                tile["last"] = e["t"]
         elif kind == "end":
             self.ended = True
         self.outline.apply(e)
@@ -449,7 +448,7 @@ class Meeting:
         gathered one: they belong to another type of interview. `tiles` come in their place."""
         mine = (f"notes/{old}/", f"packs/{old}/")
         for tile_id, tile in list(self.tiles.items()):
-            if tile["group"] in ("prep", "agenda") and tile.get("source", "").startswith(mine):
+            if tile["group"] in PACK_GROUPS and tile.get("source", "").startswith(mine):
                 if self.focused == tile_id:
                     self.focus(None, t)
                 self._remove(tile_id, t, why="pack")
@@ -651,7 +650,7 @@ class Meeting:
         store = self._open_store()
         # The shift compares bare phrases: the same titles in front of each would hide it.
         texts, whys = [event["text"]], ["phrase"]
-        context = self.context()
+        context = self.outline.context()
         if context and (self.tiles or store):
             texts.append(f"{context} {event['text']}")
             whys.append("context")
@@ -701,19 +700,7 @@ class Meeting:
         """A search never takes one raw phrase: the section titles, then the last phrases."""
         ids = range(last - QUERY_PHRASES + 1, last + 1)
         said = [self.phrases[i]["text"] for i in ids if i in self.phrases]
-        return " ".join(x for x in (self.context(), *said) if x)
-
-    def context(self) -> str:
-        """The titles of the root section and of the open section: no agent remembers the call,
-        the outline does. A title the keeper has not given yet says nothing and is left out."""
-        section = self.outline.current
-        if not section:
-            return ""
-        chain = [section]
-        while chain[-1].parent is not None:
-            chain.append(self.outline.sections[chain[-1].parent])
-        ends = [chain[-1], section] if len(chain) > 1 else [section]
-        return " ".join(s.title for s in ends if not s.untitled)
+        return " ".join(x for x in (self.outline.context(), *said) if x)
 
     def _tied(self, before: int) -> set[str]:
         """Tiles tied to the open section: an earlier phrase of it gave them a signal."""
@@ -895,7 +882,7 @@ class Meeting:
                 shown,
                 new,
                 flagged[1] if flagged else None,
-                [t["title"] for t in self.tiles.values()],
+                [tile["title"] for tile in self.tiles.values()],
                 self.skills,
             ),
         )

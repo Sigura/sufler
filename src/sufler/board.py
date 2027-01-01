@@ -6,6 +6,8 @@ from __future__ import annotations
 from .events import Event
 
 SIZES = ("word", "sticker", "card", "large")
+# The groups of tiles that come with an interview pack: another pack swaps them.
+PACK_GROUPS = ("prep", "agenda")
 WORD, STICKER, CARD, LARGE = range(4)
 
 

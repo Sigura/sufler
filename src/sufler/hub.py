@@ -27,7 +27,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from . import brief, interview, report, tasks, translate, writer
-from .board import near_words
+from .board import PACK_GROUPS, near_words
 from .config import (
     CONFIG_PATH,
     SETTINGS_NAME,
@@ -536,7 +536,7 @@ class Hub:
             tiles = [
                 t | {"id": f"{t['group']}-{pack}-{n}"}
                 for n, t in enumerate(self._tiles(title, m.profile, pack), 1)
-                if t["group"] in ("prep", "agenda")
+                if t["group"] in PACK_GROUPS
             ]
             m.swap_notes(old, tiles)
             self._announce()

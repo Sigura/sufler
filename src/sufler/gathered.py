@@ -47,7 +47,7 @@ class Gathered:
         assert m.gate
         said = [m.phrases[p] for p in sorted(m.phrases)[-keeper.SAID_PHRASES :]]
         material = keeper.order_material(
-            m.tiles[tile_id], m.context(), said, [m.tiles[i] for i in related]
+            m.tiles[tile_id], m.outline.context(), said, [m.tiles[i] for i in related]
         )
         try:
             reply = await asyncio.wait_for(
