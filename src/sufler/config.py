@@ -55,8 +55,8 @@ providers = []
 providers = []
 
 # Meetings from sound: your microphone and what your speakers play go to the speech service.
-# The GPU server is tried first; this laptop's own service (scripts/start-speech.sh) when the
-# server does not answer, on its GPU, or on its CPU only while on mains power.
+# This laptop's own service (scripts/start-speech.sh) on its GPU is tried first, then the GPU
+# server while it answers, then the laptop's service on its CPU, only while on mains power.
 # [speech]
 # server = "ws://gpu.lan:8790"
 # url = "ws://127.0.0.1:8790"

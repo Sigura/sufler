@@ -20,7 +20,7 @@ Kotlin with Compose Desktop, which `patchbrush` uses, would also draw the window
 | Window and page | a browser window; shows whether Sufler listens and records nothing | hub, over a local WebSocket |
 | Browser extension, optional | the browser, in the bound coding task tab | hub, over the local WebSocket |
 | Sub agent for a focused card | hub | provider |
-| Speech service (`speech/`) | the GPU server first; the laptop on its GPU, or on its CPU while on mains power | hub, over a WebSocket; a token when not local |
+| Speech service (`speech/`) | the laptop on its GPU first; the GPU server while it answers; the laptop on its CPU while on mains power | hub, over a WebSocket; a token when not local |
 | Embeddings, local chat models, translation models | GPU server | hub, over your private network |
 | Knowledge base and index | the notebook and the GPU server, files kept in sync; each builds its own index | hub and command line, through the knowledge base module |
 | Outside providers | internet | hub |
