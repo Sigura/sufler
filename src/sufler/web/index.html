@@ -36,7 +36,7 @@
   #stop { color: var(--red); border-color: rgb(255 93 93 / 45%); }
   #stop:hover { background: rgb(255 93 93 / 12%); border-color: var(--red); }
   header button.confirm { background: var(--red); color: #fff; border-color: var(--red); }
-  body.offline main, body.offline #done, body.offline #launch, body.offline #offer { opacity: 0.45; pointer-events: none; }
+  body.offline main, body.offline #done, body.offline #offer { opacity: 0.45; pointer-events: none; }
   body.offline #status { color: var(--amber); }
   #help { position: fixed; top: 52px; right: 16px; z-index: 6; width: min(420px, calc(100% - 32px)); padding: 12px 16px;
           background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); font-size: 0.85em;
@@ -54,9 +54,11 @@
   header.late { background: rgb(255 93 93 / 18%); border-bottom-color: var(--red); }
   #warn { padding: 7px 16px; color: var(--amber); background: rgb(255 200 87 / 8%);
           border-bottom: 1px solid var(--line); font-size: 0.85em; }
-  #launch, #offer, #done { width: min(720px, calc(100% - 32px)); margin: 16px auto 0; }
-  #launch .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: var(--dim); }
-  #launch input { flex: 1; min-width: 12em; }
+  #offer, #done { width: min(720px, calc(100% - 32px)); margin: 16px auto 0; }
+  #offer .call { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+  #offer .call input { flex: 1; min-width: 12em; }
+  #offer-note { color: var(--amber); font-size: 0.85em; margin: 8px 0 0; }
+  #offer-note:empty { display: none; }
   #offer, #done { display: none; padding: 16px 18px; background: var(--panel);
            border: 1px solid var(--line); border-radius: var(--radius); }
   #offer.show, #done.show { display: block; }
@@ -69,7 +71,15 @@
   #offer:not(.interview) .for-interview { display: none; }
   #offer.interview .for-meeting { display: none; }
   header select { font-size: 0.85em; padding: 4px 8px; }
-  #done pre { white-space: pre-wrap; font: inherit; margin: 0; color: var(--text); }
+  #done-text h3 { margin: 14px 0 4px; font-size: 1em; color: var(--dim); }
+  #done-text h3:first-child { margin-top: 0; }
+  #done-text p { margin: 4px 0; }
+  #done-text ul { margin: 4px 0; padding-left: 1.2em; }
+  #done .where { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; color: var(--dim); font-size: 0.85em; }
+  #done .where span { overflow-wrap: anywhere; }
+  #done-title { display: flex; align-items: baseline; gap: 12px; }
+  #done-title #new_call { margin-left: auto; font-weight: 400; }
+  .phrase .name input { width: 100%; padding: 0 4px; font-weight: 600; }
   #talk-title { margin: 18px 0 4px; color: var(--faint); font-size: 0.75em; font-weight: 600;
                 letter-spacing: 0.08em; text-transform: uppercase; }
   main { flex: 1; display: flex; min-height: 0; }
@@ -211,7 +221,11 @@
 <div id="alert" role="alert"></div>
 <div id="warn" role="status" hidden><span id="warn-text"></span> <span id="cpu_buttons" hidden><button id="confirm_cpu" title="Transcribe this call on the laptop's CPU">Start</button> <button id="dismiss_cpu" title="Not in this call: the sound waits for the server">Dismiss</button> <button id="always_hq" title="Never offer the small model: written to settings.json">Always HQ</button></span></div>
 <section id="offer">
-  <div id="offer-title"></div>
+  <div id="offer-title">New call: Sufler listens to your microphone and speakers once you start</div>
+  <div class="call">
+    <label for="title">Call</label>
+    <input id="title" placeholder="title, e.g. Standup; left empty, it is named from the talk" size="40">
+  </div>
   <label for="agenda">Agenda, one item per line (optional)</label>
   <textarea id="agenda"></textarea>
   <div class="row">
@@ -223,23 +237,19 @@
     <select id="profile" class="for-meeting"><option value="company">Company</option><option value="private">Private</option></select>
     <button id="start" class="primary">Start (Enter)</button>
   </div>
+  <p id="offer-note"></p>
 </section>
 <section id="done">
-  <div id="done-title"></div><pre id="done-text"></pre>
+  <div id="done-title"><span id="done-head"></span><button id="new_call" title="Prepare the next call">New call</button></div>
+  <div class="where" id="done-where" hidden><span id="done-folder"></span><button id="copy_folder">Copy path</button></div>
+  <div id="done-text"></div>
   <div class="report" id="report-row" hidden>
     <button id="report" title="Numbers only, into report.md of the meeting folder">Report</button>
     <button id="report_full" title="With queries, file paths and tile titles, into report-full.md">Full report</button>
     <span id="report-path"></span>
   </div>
-  <div id="talk-title" hidden>Transcript · click a name to label the voice</div>
+  <div id="talk-title" hidden>Transcript · click a name to name the voice</div>
   <div id="talk"></div>
-</section>
-<section id="launch">
-  <div class="row">
-    <label for="title">Call</label>
-    <input id="title" placeholder="title, e.g. Standup" size="40">
-    <button id="sound" title="Your microphone and what your speakers play">Listen to sound</button>
-  </div>
 </section>
 <main>
   <nav id="outline" aria-label="Earlier sections"></nav>

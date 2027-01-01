@@ -93,6 +93,9 @@ const CONFIRM_MS = 3000;
 const CONFIRM: Record<string, string> = { stop: "End call?", private: "Make private?" };
 let armed: { id: string; timer: number } | null = null;
 let sectionCount = 0;
+let soundReady = false;
+let titleTimer = 0;
+const TITLE_WAIT_MS = 400;
 
 function send(message: object): void {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -148,13 +151,30 @@ function showState(m: Message): void {
   el("private").hidden = !inMeeting || m.profile === "private";
   showUndo();
   el("pause").textContent = paused ? "Resume" : "Pause";
-  el("launch").hidden = inMeeting || m.sound !== true;
+  soundReady = m.sound === true;
+  const startButton = el<HTMLButtonElement>("start");
+  startButton.disabled = !soundReady;
+  // The warning above says why; the form stays, so you can prepare the call meanwhile.
+  el("offer-note").textContent = soundReady ? "" : "Start needs a speech service: add a [speech] section to the config (sufler init writes a sample).";
   el("warn-text").textContent = warning(m);
   el("cpu_buttons").hidden = m.cpu_ask !== true;
   el("warn").hidden = !el("warn-text").textContent;
   document.querySelector("header")?.classList.toggle("late", m.late === true);
   if (inMeeting) offer = null;
+  else if (offer === null && !el("done").classList.contains("show")) openForm();
   showOffer();
+}
+
+// The form for the next call; its brief shows the tiles you would start with.
+function openForm(): void {
+  offer = el<HTMLInputElement>("title").value.trim();
+  showOffer();
+  askBrief();
+}
+
+function sizeAgenda(): void {
+  const agenda = el<HTMLTextAreaElement>("agenda");
+  agenda.rows = Math.min(12, Math.max(3, agenda.value.split("\n").length + 1));
 }
 
 // The interview types; a choice you made stays while the list is refreshed.
@@ -180,7 +200,6 @@ function preset(): { kind: string; pack: string; profile: string } {
 
 function showOffer(): void {
   el("offer").classList.toggle("show", offer !== null);
-  if (offer !== null) el("offer-title").textContent = `${offer || "Call"}: start listening to your microphone and speakers?`;
 }
 
 function askBrief(): void {
@@ -409,12 +428,70 @@ function showBrief(m: Message): void {
   const agenda = el<HTMLTextAreaElement>("agenda");
   if (offer !== null && (!agenda.value.trim() || agenda.value === autoAgenda)) {
     agenda.value = autoAgenda = list.filter((t) => t.group === "agenda").map((t) => t.title).join("\n");
+    sizeAgenda();
   }
 }
 
-function nameVoice(voice: string, suggest: string): void {
-  const label = window.prompt("Name for this voice", suggest)?.trim();
-  if (label) send({ type: "label_voice", voice, name: label });
+// The name turns into a field in place: Enter or leaving it names the voice, Esc keeps the name.
+function nameVoice(name: HTMLElement, voice: string): void {
+  if (name.querySelector("input")) return;
+  const before = name.textContent ?? "";
+  const field = document.createElement("input");
+  field.value = before.replace(/\?$/, "");
+  field.setAttribute("aria-label", "Name for this voice");
+  name.replaceChildren(field);
+  field.focus();
+  field.select();
+  let done = false;
+  const finish = (keep: boolean) => {
+    if (done) return;
+    done = true;
+    const label = field.value.trim();
+    name.textContent = before;
+    if (keep && label && label !== before) send({ type: "label_voice", voice, name: label });
+  };
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") finish(true);
+    if (event.key === "Escape") finish(false);
+    event.stopPropagation();
+  });
+  field.addEventListener("blur", () => finish(true));
+}
+
+// The summary is Markdown written by a model: headings, lists and bold are drawn, a link shows
+// its words. Everything goes in through textContent.
+function inline(text: string): Node[] {
+  const out: Node[] = [];
+  for (const part of text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").split(/(\*\*[^*]+\*\*)/)) {
+    if (!part) continue;
+    out.push(part.startsWith("**") && part.endsWith("**") ? node("strong", "", part.slice(2, -2)) : document.createTextNode(part));
+  }
+  return out;
+}
+
+function summaryNodes(markdown: string): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  let list: HTMLElement | null = null;
+  for (const raw of markdown.split("\n")) {
+    const line = raw.trim();
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    const item = line.match(/^[-*]\s+(.*)$/);
+    if (item) {
+      if (!list) out.push((list = node("ul", "")));
+      const li = node("li", "");
+      li.append(...inline(item[1]));
+      list.append(li);
+      continue;
+    }
+    list = null;
+    if (heading) out.push(node("h3", "", heading[1]));
+    else if (line) {
+      const p = node("p", "");
+      p.append(...inline(line));
+      out.push(p);
+    }
+  }
+  return out;
 }
 
 function showTalk(sections: Talk[]): void {
@@ -433,7 +510,7 @@ function showTalk(sections: Talk[]): void {
           row.dataset.voice = voice;
           name.classList.add("voice");
           name.title = "Click to name this voice";
-          name.addEventListener("click", () => nameVoice(voice, name.textContent?.replace(/\?$/, "") ?? ""));
+          name.addEventListener("click", () => nameVoice(name, voice));
         }
         row.append(node("span", "time", p.t), name, node("span", "text", p.text));
         part.append(row);
@@ -593,12 +670,17 @@ function showTranslation(m: Message): void {
 
 function showDone(m: Message): void {
   el("done").classList.add("show");
-  el("done-title").textContent = m.waiting
+  offer = null;
+  showOffer();
+  el("done-head").textContent = m.waiting
     ? "Meeting ended. Its files are written once the kept sound has its text."
     : m.folder
-      ? `Meeting ended. Files are in ${String(m.folder)}`
+      ? "Meeting ended."
       : "Private meeting ended. Nothing was stored.";
-  el("done-text").textContent = String(m.summary ?? "");
+  el("done-folder").textContent = m.folder ? `Files: ${String(m.folder)}` : "";
+  el("done-where").hidden = !m.folder;
+  el("copy_folder").textContent = "Copy path";
+  el("done-text").replaceChildren(...summaryNodes(String(m.summary ?? "")));
   // A private call has no folder, so no report.
   el("report-row").hidden = !m.folder;
   el("report-path").textContent = "";
@@ -701,7 +783,9 @@ function connect(): void {
 }
 
 function start(): void {
-  if (offer === null) return;
+  if (offer === null || !soundReady) return;
+  window.clearTimeout(titleTimer);
+  offer = el<HTMLInputElement>("title").value.trim();
   send({ type: "start", title: offer, agenda: el<HTMLTextAreaElement>("agenda").value, ...preset() });
 }
 
@@ -736,14 +820,33 @@ el("debug_open").addEventListener("pointerdown", (event) => event.preventDefault
 el("debug_open").addEventListener("click", () => setDebug(!debugOpen));
 el("report").addEventListener("click", () => send({ type: "report", full: false }));
 el("report_full").addEventListener("click", () => send({ type: "report", full: true }));
-el("sound").addEventListener("click", () => {
-  // An untitled call is named from its talk after it ends.
-  offer = el<HTMLInputElement>("title").value.trim();
+// A title you used before brings its last preset once you stop typing (win-11); an untitled
+// call is named from its talk after it ends.
+el("title").addEventListener("input", () => {
+  window.clearTimeout(titleTimer);
+  titleTimer = window.setTimeout(() => {
+    if (inMeeting || offer === null) return; // the call started, or ended, meanwhile
+    offer = el<HTMLInputElement>("title").value.trim();
+    presetPending = true;
+    askBrief();
+  }, TITLE_WAIT_MS);
+});
+el("agenda").addEventListener("input", sizeAgenda);
+el("new_call").addEventListener("click", () => {
+  el("done").classList.remove("show");
+  el<HTMLInputElement>("title").value = "";
   // A new call starts from its own pack's agenda, not from the last call's.
   el<HTMLTextAreaElement>("agenda").value = autoAgenda = "";
-  presetPending = true;
-  showOffer();
-  askBrief();
+  sizeAgenda();
+  openForm();
+  el("title").focus();
+});
+el("copy_folder").addEventListener("click", () => {
+  const path = (el("done-folder").textContent ?? "").replace(/^Files: /, "");
+  navigator.clipboard.writeText(path).then(
+    () => { el("copy_folder").textContent = "Copied"; },
+    () => { el("copy_folder").textContent = "Could not copy"; },
+  );
 });
 for (const id of ["profile", "kind", "pack"]) el(id).addEventListener("change", askBrief);
 el("callpack").addEventListener("change", () => send({ type: "pack", pack: el<HTMLSelectElement>("callpack").value }));
@@ -782,7 +885,8 @@ tiles.addEventListener("dblclick", (event) => {
 });
 document.addEventListener("keydown", (event) => {
   const typing = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement;
-  if (event.key === "Enter" && offer !== null && !typing) start();
+  // Enter in the title field starts too; in the agenda it is a new line.
+  if (event.key === "Enter" && offer !== null && !(event.target instanceof HTMLTextAreaElement)) start();
   if (event.key === "Escape" && gathered) send({ type: "focus", tile: null });
   if (event.key === "`" && inMeeting && !typing) setDebug(!debugOpen);
   if (event.key === "?" && !typing) el("help").hidden = !el("help").hidden;
