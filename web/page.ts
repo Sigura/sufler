@@ -345,6 +345,18 @@ function showTile(m: Message): void {
 }
 
 // The details grow in place inside the tile: nothing else in the frame moves.
+// The card's line in the language the others speak, to say aloud, above your own line.
+function showCardLine(m: Message): void {
+  const box = tileNodes.get(String(m.tile));
+  const line = box?.querySelector(".line");
+  if (!box || !line) return;
+  box.querySelector(".say")?.remove();
+  const say = node("div", "say", String(m.text));
+  say.lang = String(m.lang);
+  say.title = "To say aloud";
+  line.before(say);
+}
+
 function showDetails(m: Message): void {
   const box = tileNodes.get(String(m.tile));
   if (!box) return;
@@ -884,6 +896,7 @@ function receive(m: Message): void {
     case "order": orderCame(m); break;
     case "translation": showTranslation(m); break;
     case "details": showDetails(m); break;
+    case "card_line": showCardLine(m); break;
     case "details_text": streamDetails(m); break;
     case "divide": dividing = String(m.tile); break;
     case "pin": showPin(m); break;

@@ -367,3 +367,45 @@ def test_retry_after_sets_the_pause(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     provider_module.note_refused(giga, "120")
     full = float(provider_module.limit_file(giga).read_text().split("full ")[1])
     assert full == pytest.approx(time.time() + 120, abs=1)
+
+
+def card(m: Meeting, tile_id: str, line: str) -> None:
+    group = tile_id.split("-")[0]
+    m.emit("tile", op="add", id=tile_id, group=group, size="card", title=tile_id, line=line,
+           points=[], keys=[tile_id], source="")  # fmt: skip
+
+
+def card_lines(m: Meeting) -> list[dict[str, Any]]:
+    return [e for e in read_log(m.log.path) if e["type"] == "card_line"]
+
+
+async def test_a_card_gets_its_line_in_the_language_the_others_speak(
+    meeting: Meeting, script: Script
+) -> None:
+    """You read English; the others speak Russian. A card shown before they spoke and one added
+    after both get their line in Russian, to say aloud, after the card itself."""
+    card(meeting, "prep-1", "Crash rate fell to 0.2%")
+    await hear(meeting, 0, "Какой сейчас процент падений?", "ru")
+    card(meeting, "talk-1", "The old build stays ready")
+    card(meeting, "talk-2", "")
+    card(meeting, "last-3", "Anna, 2026-12-24")
+    await meeting.finish()
+    said = {e["tile"]: e for e in card_lines(meeting)}
+    assert set(said) == {"prep-1", "talk-1"}
+    assert (
+        said["prep-1"]["lang"] == "ru" and said["prep-1"]["text"] == "(ru) Crash rate fell to 0.2%"
+    )
+    assert said["talk-1"]["text"] == "(ru) The old build stays ready"
+    log = [(e["type"], e.get("id") or e.get("tile")) for e in read_log(meeting.log.path)]
+    assert log.index(("tile", "talk-1")) < log.index(("card_line", "talk-1"))
+    assert meeting.tiles["prep-1"]["call_line"] == "(ru) Crash rate fell to 0.2%"
+
+
+async def test_tr_09_a_call_in_the_language_you_read_keeps_cards_in_one_language(
+    meeting: Meeting, script: Script
+) -> None:
+    card(meeting, "prep-1", "Crash rate fell to 0.2%")
+    await hear(meeting, 0, "What is the crash rate now?", "en")
+    await hear(meeting, 2, "Я отвечу по-русски", "ru", name="You")
+    await meeting.finish()
+    assert card_lines(meeting) == []

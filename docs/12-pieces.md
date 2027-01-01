@@ -62,7 +62,7 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 | 3 | 2/4 | piece 8 | knowledge base | 🟡 | index, search, `sufler add`, lookup log (#5, #6, #12, #13); no Telegram |
 | 3 | 3/4 | piece 9 | packs, signals | 🟡 | Data Scientist pack, type changed during the call, signals size the tiles, the Interview profile; no Personal profile |
 | 3 | 4/4 | piece 12 | preparation | 🟡 | brief, series by tag or title (#15); no likely questions, no rehearsal |
-| 4. Rest | 1/1 | pieces 6 part 2, 11 | two-language cards, Wayland | ⬜ | |
+| 4. Rest | 1/1 | pieces 6 part 2, 11 | two-language cards, Wayland | 🔨 | two-language cards: a card's line in the language the others speak, through the subtitle strip's translators; `Say it in English` (tr-06) and Wayland not yet |
 | Next | 1–7/12 | tasks 1 to 7 | matching, answers, sources, kb module, lookup log, tiles, series | ✅ | #8 to #16 |
 | Next | 8/12 | task 8, step 1 | order of speech options | ✅ | server GPU, laptop GPU, laptop CPU on mains, move without stopping the call (#17) |
 | Next | 9/12 | task 8, step 2 | kept sound | ✅ | encrypted, transcribed later, calls that wait for their text (#17) |

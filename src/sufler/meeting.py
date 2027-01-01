@@ -100,6 +100,8 @@ class Meeting:
         self.first_picked: str | None = None  # the title of the first tile you clicked
         self._details: set[asyncio.Task[None]] = set()
         self._translations: set[asyncio.Task[None]] = set()
+        self._call_lang = ""  # the language the others spoke last
+        self._saying: set[tuple[str, str]] = set()
         self._warming: asyncio.Task[None] | None = None
         self._warmed = False
         self._detailing: dict[str, asyncio.Task[None]] = {}
@@ -122,7 +124,44 @@ class Meeting:
     def emit(self, type_: str, t: str | None = None, **fields: Any) -> Event:
         event = self.log.append(type_, t, **fields)
         self._fold(event)
+        if type_ == "tile" and event["op"] == "add":
+            self._say_card(event["id"])
+        elif type_ == "phrase" and event.get("speaker") == "others":
+            lang = event.get("lang", "en")
+            if lang != self._call_lang:
+                self._call_lang = lang
+                for tile_id in list(self.tiles):
+                    self._say_card(tile_id)
         return event
+
+    def _say_card(self, tile_id: str) -> None:
+        """While the others speak a language you do not read, a card's line gets its wording in
+        their language, to say aloud. The card is shown without waiting for it."""
+        lang, tile = self._call_lang, self.tiles.get(tile_id)
+        if not tile or not tile.get("line") or not self.gate or self.ended:
+            return
+        # A decision or a task from an earlier call has "who, when" as its line.
+        if tile["group"] in ("last", "tasks"):
+            return
+        if lang in ("", self.config.read) or tile.get("call_lang") == lang:
+            return
+        if (tile_id, lang) in self._saying:
+            return
+        self._saying.add((tile_id, lang))
+        task = asyncio.create_task(self._card_line(tile_id, tile["line"], lang))
+        self._translations.add(task)
+        task.add_done_callback(self._translations.discard)
+
+    async def _card_line(self, tile_id: str, line: str, lang: str) -> None:
+        assert self.gate
+        start = time.monotonic()
+        try:
+            text = await self.gate.translate(line, self.config.read, lang)
+        finally:
+            self._saying.discard((tile_id, lang))
+        if text and tile_id in self.tiles and not self.ended:
+            ms = int((time.monotonic() - start) * 1000)
+            self.emit("card_line", tile=tile_id, lang=lang, text=text, ms=ms)
 
     def _fold(self, e: Event) -> None:
         kind = e["type"]
@@ -164,6 +203,9 @@ class Meeting:
             self.voices[e["voice"]] = e["name"]
         elif kind == "tile":
             self._fold_tile(e)
+        elif kind == "card_line":
+            if e["tile"] in self.tiles:
+                self.tiles[e["tile"]] |= {"call_lang": e["lang"], "call_line": e["text"]}
         elif kind == "lookup":
             self._lookup_count += 1
             # A question's search can be logged before an earlier phrase's: the time never goes

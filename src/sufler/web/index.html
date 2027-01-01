@@ -114,11 +114,12 @@
   .tile .kind { font-size: 0.62rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--g); }
   .tile .title { font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
   .tile .line { color: var(--dim); }
+  .tile .say { color: var(--text); font-weight: 600; margin-bottom: 2px; }
   .tile ul { margin: 6px 0 0; padding-left: 1.1em; }
   .tile .src { margin-top: 6px; font-size: 0.75em; color: var(--accent); overflow-wrap: anywhere; }
   /* the four sizes: r0 a word, r1 a sticker, r2 a card, r3 the subject of the talk now */
   .r0 { padding: 2px 8px; color: var(--faint); font-size: 0.82em; }
-  .r0 .kind, .r0 .line, .r0 ul, .r0 .src { display: none; }
+  .r0 .kind, .r0 .line, .r0 .say, .r0 ul, .r0 .src { display: none; }
   .r0 .title { font-weight: 500; border-bottom: 2px solid color-mix(in srgb, var(--g) 45%, transparent); }
   .r1 { width: 215px; padding: 8px 12px; background: var(--panel); border-color: var(--line);
         border-left: 3px solid var(--g); font-size: 0.86em; }
@@ -196,7 +197,7 @@
   main.coding #outline { order: 3; border-right: 0; border-left: 1px solid var(--line); width: 260px; }
   main.coding #tiles { flex-direction: column; flex-wrap: nowrap; align-items: stretch; padding: 10px; }
   main.coding .tile, main.coding .near { width: 100%; }
-  main.coding #tiles > .tile:nth-child(n+4) .line, main.coding #tiles > .tile:nth-child(n+4) ul { display: none; }
+  main.coding #tiles > .tile:nth-child(n+4) .line, main.coding #tiles > .tile:nth-child(n+4) .say, main.coding #tiles > .tile:nth-child(n+4) ul { display: none; }
   #code-tabs { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   #code-tabs .tab { display: flex; align-items: center; gap: 6px; border-radius: 6px 6px 0 0; border-bottom: 0; font-size: 0.85em; }
   #code-tabs .tab.front { background: var(--panel); border-color: var(--accent); }
