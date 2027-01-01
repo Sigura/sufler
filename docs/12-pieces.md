@@ -57,7 +57,7 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 | 1 | 5/5 | exit | 5 real calls | ⬜ | waits for a run with the real models |
 | 2. Meeting helper | 1/3 | piece 3 | window, presets, cards | 🟡 | tile desk, presets, level-2 details, answers prepared (#9); no answer card yet |
 | 2 | 2/3 | piece 4 | gather, divide, pin, dismiss | ✅ | dismiss spreads, near duplicates merge, order (#14) |
-| 2 | 3/3 | piece 6, part 1 | subtitle strip | 🔨 | live translation by any provider, GigaChat or a text2audio model (#35); GigaChat not timed yet |
+| 2 | 3/3 | piece 6, part 1 | subtitle strip | 🔨 | live translation by any provider or a text2audio model (#35); GigaChat by default, nllb as fallback |
 | 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | ⬜ | `Task is here`, screenshot, tabs, checker |
 | 3 | 2/4 | piece 8 | knowledge base | 🟡 | index, search, `sufler add`, lookup log (#5, #6, #12, #13); no Telegram |
 | 3 | 3/4 | piece 9 | packs, signals | 🟡 | Data Scientist pack, type changed during the call, signals size the tiles, the Interview profile; no Personal profile |

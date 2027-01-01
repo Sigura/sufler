@@ -35,13 +35,11 @@ read = "en"
 # model = "deepseek-flash"
 # key_env = "DEEPSEEK_API_KEY"
 
-# GigaChat: key_env names its authorization key; ca_file is the Russian Trusted Root CA, which
-# GigaChat's certificates need and the usual bundles lack.
+# GigaChat through AI Studio: key_env names its API key (about 25 requests a minute per key).
 # [providers.gigachat]
-# kind = "gigachat"
-# model = "GigaChat"
+# url = "https://api.aistudio.giga.chat/v1"
+# model = "GigaChat-4-37B-A4B"
 # key_env = "GIGA_TOKEN"
-# ca_file = "~/.config/sufler/russian_trusted_root_ca.cer"
 
 # A translation model of text2audio, run on this machine from its checkout: always local.
 # Models: nllb-3.3b, seedx-7b, towerplus-9b (en and ru, on a GPU), opus-mt-ru-en.
@@ -96,7 +94,6 @@ class ProviderConfig:
     local: bool = False
     embed_model: str = ""  # for the topic-shift flag; none means no such flag
     kind: str = "openai"  # one of KINDS
-    ca_file: str = ""  # a CA certificate the provider's TLS needs, beside the system ones
     dir: str = ""  # the text2audio checkout of a text2audio provider
 
     @property
@@ -105,8 +102,7 @@ class ProviderConfig:
         return self.kind != "text2audio"
 
 
-KINDS = ("openai", "gigachat", "text2audio")
-GIGACHAT_URL = "https://gigachat.devices.sberbank.ru/api/v1"
+KINDS = ("openai", "text2audio")
 
 
 @dataclass(frozen=True)
@@ -318,16 +314,14 @@ def load(path: Path = CONFIG_PATH) -> Config:
                 folder = str(Path(p["dir"]).expanduser())
                 provider = ProviderConfig(name, "", p["model"], local=True, kind=kind, dir=folder)
             else:
-                url = p["url"] if kind == "openai" else p.get("url", GIGACHAT_URL)
                 provider = ProviderConfig(
                     name,
-                    url.rstrip("/"),
+                    p["url"].rstrip("/"),
                     p["model"],
                     p.get("key_env", ""),
                     p.get("local", False),
                     p.get("embed_model", ""),
                     kind,
-                    str(Path(p["ca_file"]).expanduser()) if p.get("ca_file") else "",
                 )
         except KeyError as exc:
             raise ConfigError(f"{path}: provider '{name}' has no {exc}") from exc

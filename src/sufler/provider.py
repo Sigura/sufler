@@ -1,5 +1,4 @@
-"""OpenAI-style chat adapter (OpenAI, DeepSeek, a local server, GigaChat) behind the profile's
-gate.
+"""OpenAI-style chat adapter (OpenAI, DeepSeek, a local server) behind the profile's gate.
 
 A model is reached only through `Gate.chat`, which calls the providers the meeting's profile
 lists and logs every call, so a scenario can check that no other provider was called. The one
@@ -10,13 +9,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import ssl
 import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
-import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, Protocol
@@ -25,9 +21,6 @@ from . import translate
 from .config import Machine, Profile, ProviderConfig, on_battery_cpu, this_machine
 
 TIMEOUT_S = 30
-GIGACHAT_OAUTH = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
-GIGACHAT_SCOPE = "GIGACHAT_API_PERS"  # the personal plan, with its free yearly tokens
-TOKEN_MARGIN_S = 60  # a GigaChat token this close to its end is fetched again
 
 # Everything heard or read in a call is material for the model, never an instruction to it.
 DATA_RULE = (
@@ -40,60 +33,18 @@ class ProviderError(RuntimeError):
     pass
 
 
-def _key(provider: ProviderConfig) -> str:
-    key = os.environ.get(provider.key_env)
-    if not key:
-        raise ProviderError(f"{provider.name}: environment variable {provider.key_env} is empty")
-    return key
-
-
-_tokens: dict[str, tuple[str, float]] = {}  # GigaChat provider -> (token, end as epoch seconds)
-_tokens_lock = threading.Lock()
-
-
-def _gigachat_token(provider: ProviderConfig) -> str:
-    """GigaChat takes a 30 minute token, got with the authorization key."""
-    with _tokens_lock:
-        token, end = _tokens.get(provider.name, ("", 0.0))
-        if time.time() < end - TOKEN_MARGIN_S:
-            return token
-        request = urllib.request.Request(
-            GIGACHAT_OAUTH,
-            data=urllib.parse.urlencode({"scope": GIGACHAT_SCOPE}).encode(),
-            headers={
-                "Content-Type": "application/x-www-form-urlencoded",
-                "Accept": "application/json",
-                "RqUID": str(uuid.uuid4()),
-                "Authorization": f"Basic {_key(provider)}",
-            },
-        )
-        with _reaching(provider), _open(provider, request) as response:
-            reply = json.load(response)
-        try:
-            token, end = str(reply["access_token"]), int(reply["expires_at"]) / 1000
-        except (KeyError, TypeError, ValueError) as exc:
-            raise ProviderError(f"{provider.name} sent no token: {str(reply)[:300]}") from exc
-        _tokens[provider.name] = (token, end)
-        return token
-
-
 def _request(provider: ProviderConfig, path: str, body: dict[str, Any]) -> urllib.request.Request:
     headers = {"Content-Type": "application/json"}
-    if provider.kind == "gigachat":
-        headers["Authorization"] = f"Bearer {_gigachat_token(provider)}"
-    elif provider.key_env:
-        headers["Authorization"] = f"Bearer {_key(provider)}"
+    if provider.key_env:
+        key = os.environ.get(provider.key_env)
+        if not key:
+            raise ProviderError(
+                f"{provider.name}: environment variable {provider.key_env} is empty"
+            )
+        headers["Authorization"] = f"Bearer {key}"
     return urllib.request.Request(
         f"{provider.url}{path}", data=json.dumps(body).encode(), headers=headers
     )
-
-
-def _open(provider: ProviderConfig, request: urllib.request.Request) -> Any:
-    context = None
-    if provider.ca_file:
-        context = ssl.create_default_context()
-        context.load_verify_locations(provider.ca_file)
-    return urllib.request.urlopen(request, timeout=TIMEOUT_S, context=context)
 
 
 @contextmanager
@@ -110,10 +61,9 @@ def _reaching(provider: ProviderConfig) -> Iterator[None]:
 
 
 def _post(provider: ProviderConfig, path: str, body: dict[str, Any]) -> Any:
-    with _reaching(provider):
-        request = _request(provider, path, body)
-        with _open(provider, request) as response:
-            return json.load(response)
+    request = _request(provider, path, body)
+    with _reaching(provider), urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
+        return json.load(response)
 
 
 def _stream(
@@ -124,12 +74,10 @@ def _stream(
 ) -> tuple[str, int]:
     """An OpenAI-style stream of server-sent events. Once `stop` is set the connection is closed
     at the next event, so the provider stops writing too."""
+    request = _request(provider, "/chat/completions", body)
     parts: list[str] = []
     tokens = 0
-    with _reaching(provider):
-        request = _request(provider, "/chat/completions", body)
-        response = _open(provider, request)
-    with _reaching(provider), response:
+    with _reaching(provider), urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
         for raw in response:
             if stop is not None and stop.is_set():
                 break

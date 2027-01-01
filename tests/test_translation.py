@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-import json
-import threading
 import time
-from collections.abc import Iterator
 from dataclasses import replace
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -13,11 +9,10 @@ import pytest
 from conftest import LOCAL, OUTSIDE, Script, make_config
 
 from sufler import config as config_module
-from sufler import provider as provider_module
 from sufler.config import Config, ConfigError, Profile, ProviderConfig
 from sufler.events import EventLog, read_log
 from sufler.meeting import Meeting
-from sufler.provider import Gate, ProviderError, chat_once
+from sufler.provider import Gate
 from sufler.replay import replay
 from sufler.report import numbers
 
@@ -190,10 +185,10 @@ def write_config(tmp_path: Path, providers: str, stages: str = "") -> Path:
     return path
 
 
-def test_config_offers_gigachat_and_text2audio_translators(tmp_path: Path) -> None:
+def test_config_offers_chat_and_text2audio_translators(tmp_path: Path) -> None:
     providers = (
-        '[providers.giga]\nkind = "gigachat"\nmodel = "GigaChat"\nkey_env = "GIGA_TOKEN"\n'
-        'ca_file = "~/ca.crt"\n'
+        '[providers.giga]\nurl = "https://api.aistudio.giga.chat/v1"\n'
+        'model = "GigaChat-4-37B-A4B"\nkey_env = "GIGA_TOKEN"\n'
         '[providers.nllb]\nkind = "text2audio"\ndir = "~/text2audio"\nmodel = "nllb-3.3b"\n'
     )
     loaded = config_module.load(
@@ -201,76 +196,13 @@ def test_config_offers_gigachat_and_text2audio_translators(tmp_path: Path) -> No
     )
     company = loaded.profile("company")
     giga, nllb = company.providers
-    assert giga.url == "https://gigachat.devices.sberbank.ru/api/v1"
-    assert giga.ca_file == str(Path("~/ca.crt").expanduser()) and not giga.local
+    assert giga.kind == "openai" and giga.can_chat and not giga.local
     assert nllb.local and nllb.dir == str(Path("~/text2audio").expanduser())
     assert company.stages["translation"].name == "giga"
     # A text2audio model runs on this machine, so the private profile may list it.
     assert [p.name for p in loaded.profile("private").providers] == ["nllb"]
     with pytest.raises(ConfigError, match="unknown kind 'claude'"):
-        config_module.load(write_config(tmp_path, providers.replace('"gigachat"', '"claude"')))
-
-
-@pytest.fixture
-def gigachat() -> Iterator[tuple[ProviderConfig, list[dict[str, Any]]]]:
-    """GigaChat's token endpoint and chat on one local server; each request is recorded."""
-    seen: list[dict[str, Any]] = []
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-            seen.append(
-                {
-                    "path": self.path,
-                    "headers": {k.lower(): v for k, v in self.headers.items()},
-                    "body": body,
-                }
-            )
-            if self.path == "/oauth":
-                end = int((time.time() + 1800) * 1000)
-                reply: dict[str, Any] = {"access_token": "tok", "expires_at": end}
-            else:
-                reply = {"choices": [{"message": {"content": "Привет"}}], "usage": {}}
-            data = json.dumps(reply).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def log_message(self, *args: Any) -> None:
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{server.server_address[1]}"
-    old = provider_module.GIGACHAT_OAUTH
-    provider_module.GIGACHAT_OAUTH = f"{base}/oauth"
-    provider_module._tokens.clear()
-    yield (
-        ProviderConfig("giga", f"{base}/api/v1", "GigaChat", "GIGA_TEST_KEY", kind="gigachat"),
-        seen,
-    )
-    provider_module.GIGACHAT_OAUTH = old
-    provider_module._tokens.clear()
-    server.shutdown()
-
-
-def test_gigachat_gets_a_token_with_its_key_and_keeps_it(
-    gigachat: tuple[ProviderConfig, list[dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    giga, seen = gigachat
-    monkeypatch.delenv("GIGA_TEST_KEY", raising=False)
-    with pytest.raises(ProviderError, match="GIGA_TEST_KEY is empty"):
-        chat_once(giga, "Translate", "Hello")
-    monkeypatch.setenv("GIGA_TEST_KEY", "a2V5")
-    assert chat_once(giga, "Translate", "Hello")[0] == "Привет"
-    assert chat_once(giga, "Translate", "Hi")[0] == "Привет"
-    oauth, chat, again = seen
-    assert oauth["path"] == "/oauth" and oauth["body"] == "scope=GIGACHAT_API_PERS"
-    assert oauth["headers"]["authorization"] == "Basic a2V5" and oauth["headers"]["rquid"]
-    assert chat["path"] == again["path"] == "/api/v1/chat/completions"
-    assert chat["headers"]["authorization"] == again["headers"]["authorization"] == "Bearer tok"
+        config_module.load(write_config(tmp_path, providers.replace('"text2audio"', '"claude"')))
 
 
 async def test_a_text2audio_model_only_translates(
@@ -291,7 +223,7 @@ async def test_a_text2audio_model_only_translates(
     assert {c["provider"] for c in calls if c["stage"] != "translation"} == {"local"}
     assert [c["provider"] for c in calls if c["stage"] == "translation"] == ["nllb"]
     providers = (
-        '[providers.giga]\nkind = "gigachat"\nmodel = "GigaChat"\n'
+        '[providers.giga]\nurl = "https://api.aistudio.giga.chat/v1"\nmodel = "GigaChat"\n'
         '[providers.nllb]\nkind = "text2audio"\ndir = "/t2a"\nmodel = "nllb-3.3b"\n'
     )
     with pytest.raises(ConfigError, match="which only translates"):
