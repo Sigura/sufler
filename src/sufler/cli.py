@@ -230,7 +230,7 @@ subject, in English and in Russian}."""
 def _proposer(config: config_module.Config) -> folder.Propose | None:
     """A local model of the private profile, whatever the scope: the scope of a file is not
     known before the review, so no outside provider ever sees it here."""
-    local = [p for p in config.profile("private").providers if p.local]
+    local = [p for p in config.profile("private").providers if p.local and p.can_chat]
     if not local:
         return None
 

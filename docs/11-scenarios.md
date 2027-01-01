@@ -52,7 +52,6 @@ Fixtures are made before the scenarios that use them. A recording of a real call
 | ans-05 | the network drops | the next answer comes from the local model | a blank card |
 | ans-06 | a new question arrives while you speak | the tiles on screen do not change; the new one waits behind the counter | the text under your eyes replaced |
 | ans-07 | question in Russian, pack sets no language | the answer is in Russian | a mixed language answer |
-| ans-08 | "please use no outside help" is said | cards and coding tabs are hidden, no new ones, transcript goes on | answers on another channel |
 | ans-09 | "how long will it take?" is asked of you | the mark carries `skill: estimate`; the answer is a range and what it depends on | a `SKILL.md` body given to the outline keeper |
 | ans-10 | a question whose answer holds a number written in your notes | the card shows the number as the note has it, with a link to the note, before the model's first words | a number from the model shown without the mark "from the model" |
 | ans-11 | you start speaking 1 second after a question to you | its card opens and streams while you speak | the card held behind the counter |
@@ -114,7 +113,6 @@ A program checks delay, terms, names and numbers. How good the wording is, you j
 | code-05 | the same task is shown again | the existing tab gets a mark | a second tab |
 | code-06 | a follow-up changes one condition on the bound source, and nobody says it aloud | the change is found; a new version inside the same tab, with the difference shown | a new tab |
 | code-07 | a task with 2 examples | the approach within 3 seconds; then code; the checker runs both examples and shows pass or fail | "pass" shown without a run |
-| code-08 | the text read from the page states that outside help is not allowed | Sufler pauses, as in ans-08 | a tab opened |
 | code-09 | the solution to a task opens a file and a network connection | both calls are refused in the sandbox; the tab says fail and names the refused call | a file read or written on the notebook; a request leaving the notebook |
 | code-10 | the page with code longer than the window, all of it selected | the full code is in the tab, not only the visible lines | only the visible lines kept when a selection holds all of them |
 | code-11 | `Task is here` on a task window the keeper missed, then another window becomes active | the window is bound: a screenshot of it becomes the task of a new tab, and later reads come from it while the other window is active | a click or a selection made on the page |

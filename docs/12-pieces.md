@@ -7,7 +7,7 @@ Each piece is useful alone and ends with its scenarios passing.
 | 0. Fixtures | the recordings every scenario needs | none; it ends when the fixtures exist. The caption-printing extension of the first plan is dropped |
 | 1. Hub with the event log, bare page, replay mode, one provider adapter for the summary, the Company and Private profiles | text from a replayed log, and from live sound once piece 7 is in; the name alert; `transcript.md` and `summary.md` after each meeting, with meeting text sent only where its profile allows | cap-03, cap-05, win-08, kb-06, arch-01, arch-02 |
 | 2. Outline with agenda | sections | sec-01 to sec-07 |
-| 3. The window: presets, cards at levels 0 and 1, default pack | answers from one provider with the local fallback | ans-01, ans-02, ans-05, ans-06, ans-07, ans-08, ans-11, win-01, win-05, win-07, win-09, win-11, win-17, ui-01, ui-03, ui-05, arch-04 |
+| 3. The window: presets, cards at levels 0 and 1, default pack | answers from one provider with the local fallback | ans-01, ans-02, ans-05, ans-06, ans-07, ans-11, win-01, win-05, win-07, win-09, win-11, win-17, ui-01, ui-03, ui-05, arch-04 |
 | 4. Gather and divide, the deep dive sub agent, the card limit, pin and dismiss | tiles that grow and do not pile up | win-02, win-03, win-04, win-10, win-15, win-16 |
 | 5. Coding tasks: capture from the bound task source by screenshot and selection, tabs, solving, checker | the coding space | code-01 to code-11, code-14, win-13, win-18, win-19 |
 | 5b. Coding page extension (optional), needs piece 5 | the task and the whole code read from the bound tab, each change sent to the hub, your code compared with the checked solution | code-12, code-13, code-15, code-16, code-17 |
@@ -44,7 +44,7 @@ Milestone 1 can be used in company calls only after the first two open questions
 
 ## Progress
 
-State on 2026-12-31, from the pieces above, the tasks on the Requests page and the code. It says what is built, not what was used in real calls.
+State on 2027-01-01, from the pieces above, the tasks on the Requests page and the code. It says what is built, not what was used in real calls.
 
 ✅ built and merged · 🟡 built, waits for a run with the real models or real calls · 🔨 in an open pull request · ⬜ not started
 
@@ -57,7 +57,7 @@ State on 2026-12-31, from the pieces above, the tasks on the Requests page and t
 | 1 | 5/5 | exit | 5 real calls | ⬜ | waits for a run with the real models |
 | 2. Meeting helper | 1/3 | piece 3 | window, presets, cards | 🟡 | tile desk, presets, level-2 details, answers prepared (#9); no answer card yet |
 | 2 | 2/3 | piece 4 | gather, divide, pin, dismiss | ✅ | dismiss spreads, near duplicates merge, order (#14) |
-| 2 | 3/3 | piece 6, part 1 | subtitle strip | ⬜ | live translation |
+| 2 | 3/3 | piece 6, part 1 | subtitle strip | 🔨 | live translation by any provider or a text2audio model (#35); GigaChat by default, nllb as fallback |
 | 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | 🔨 | extension: bound tab, visible text, editor code, where you work, screenshot through a vision model; laptop checks for capture and selection; no coding view yet |
 | 3 | 2/4 | piece 8 | knowledge base | 🟡 | index, search, `sufler add`, lookup log (#5, #6, #12, #13); no Telegram |
 | 3 | 3/4 | piece 9 | packs, signals | 🟡 | Data Scientist pack, type changed during the call, signals size the tiles, the Interview profile; no Personal profile |
@@ -73,11 +73,11 @@ State on 2026-12-31, from the pieces above, the tasks on the Requests page and t
 | Milestone | ✅ | 🟡 | 🔨 | ⬜ | Tasks |
 |---|---|---|---|---|---|
 | 1. Live transcript | 2 | 2 | | 1 | 5 |
-| 2. Meeting helper | 1 | 1 | | 1 | 3 |
+| 2. Meeting helper | 1 | 1 | 1 | | 3 |
 | 3. Interview helper | | 3 | 1 | | 4 |
 | 4. Rest | | | | 1 | 1 |
 | Next | 11 | 1 | | | 12 |
-| All | 14 | 7 | 1 | 3 | 25 |
+| All | 14 | 7 | 2 | 2 | 25 |
 
 ## Open questions
 
@@ -86,7 +86,6 @@ State on 2026-12-31, from the pieces above, the tasks on the Requests page and t
 | Which provider does the company allow for meeting content? | sets the Company profile; blocks company calls from milestone 1 on |
 | Is it allowed to keep transcripts of company meetings on your own server? | sets what the Company profile stores; blocks company calls from milestone 1 on |
 | Which speech model handles English and Russian in one call well enough? | mixed calls depend on it; needs a test on `mixed-10` |
-| Which translator is fast enough: outside model or the local `text2audio` models? | the 1.5 second subtitle target |
 | Is faster-whisper on cut pieces fast enough, or is a streaming engine needed? | the delay target depends on it; needs a test on the laptop GPU |
 | Is a vision model's reading of a screenshot good enough for code? | coding tasks depend on it without the extension; needs a test on `code-pages` |
 | Who adds the `desktop` role to devbox, and when? | pieces 3 and 7 are built and tested in it, and devbox has no such role today |
@@ -104,7 +103,6 @@ State on 2026-12-31, from the pieces above, the tasks on the Requests page and t
 - That the headphone monitor source records cleanly next to the microphone on this laptop.
 - That the phone's browser lets a page vibrate. iPhone browsers may not.
 - That Python in WebAssembly runs a typical interview solution fast enough, and that the worker can be kept without network access.
-- That the local `text2audio` translation models can translate one phrase at a time fast enough.
 - Everything on the Wayland page.
 - That Monaco's full text can be read from an extension in the laptop's own browser. In Playwright's Chromium it is, with a script inside the page (tests/test_extension.py), as are CodeMirror 6 and Ace.
 - That the primary selection holds all the code after Ctrl+A in Monaco. Run `scripts/laptop-check-selection.sh` on the laptop.

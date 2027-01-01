@@ -12,7 +12,7 @@ from typing import Any
 from .events import Event, elapsed
 from .outline import MAX_LEVEL, Outline, Section
 
-MARKS = {"question_to_me", "task_for_me", "decision", "coding", "design", "no_help"}
+MARKS = {"question_to_me", "task_for_me", "decision", "coding", "design"}
 TO_ME = {"question_to_me", "task_for_me"}
 # Marks that open a card; a question to you opens a large one.
 OPENS = {"question_to_me": "large", "task_for_me": "card", "design": "card"}
@@ -48,8 +48,8 @@ a new section whenever the outline already has the topic.
 - When "untitled" is true the open section has no title yet: answer "new" with a title to name it.
 - Open a section only on a real change of topic. One topic for a long time means "append".
 - "marks" lists phrases marked "new": {{"phrase": id, "mark": name}} with name one of \
-question_to_me, task_for_me, decision, coding, design, no_help. question_to_me and task_for_me \
-are only for what others ask of "me". no_help is a request to use no outside help. A \
+question_to_me, task_for_me, decision, coding, design. question_to_me and task_for_me \
+are only for what others ask of "me". A \
 question_to_me may carry "skill": the "name" of one of the listed "skills", picked by its "when".
 - "tiles" lists subjects in phrases marked "new" that none of the listed "tiles" covers: \
 {{"phrase": id, "title": "...", "keys": ["..."]}}. Always one for each phrase you mark \

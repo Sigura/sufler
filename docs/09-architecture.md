@@ -34,6 +34,8 @@ The same code runs on both machines, each as devbox services in its role: one fo
 | Server (GPU) | `devbox serve sync --port <server LAN IP>:22000 -- scripts/sync.sh run --role server --peer <laptop ID>` | `devbox serve sufler --port <server LAN IP>:8790 -- uv run sufler serve --role server` |
 | Laptop | `devbox serve sync --peer server.lan:22000 -- scripts/sync.sh run --role laptop --peer <server ID> --address tcp://server.lan:22000` | `devbox serve sufler --port 8765 --peer server.lan:8790 -- uv run sufler serve --role laptop --host 0.0.0.0` |
 
+`scripts/start-vision.sh server` starts the vision model that reads screenshots of a task for your network (Qwen3.8-27B Q6_K, port 8196, a key in `SUFLER_VISION_TOKEN`), and `scripts/start-vision.sh laptop` the laptop's own smaller one (IQ2_XXS, 9.5 GB of GPU memory beside the speech models, on 127.0.0.1). Each is a provider with a `vision_model` in the config; both need llama.cpp's `llama-server`.
+
 `sufler serve --role server` starts the speech service for your network (`scripts/start-speech.sh --host 0.0.0.0`); it needs a token in `SUFLER_SPEECH_TOKEN`, from the `ENV_FILE` of `.devbox.conf`. `--role laptop` runs the hub, as `sufler run` does, and the laptop's own speech service when `[speech] url` is on this machine, while the laptop has a GPU or mains power: power is checked every 10 seconds. The laptop's config names the server and lets its name count as your network:
 
 ```toml
@@ -99,12 +101,12 @@ Each stage reads some event types and writes others. A stage can be replaced wit
 |---|---|
 | Text source | sound; replay of a saved log |
 | Desktop | X11 now, Wayland later |
-| Provider | OpenAI-style API (OpenAI, DeepSeek, local server), Claude, GigaChat |
-| Translator | provider model, local translation models |
+| Provider | OpenAI-style API (OpenAI, DeepSeek, local server, GigaChat), Claude |
+| Translator | provider model, GigaChat, local translation models of `text2audio` |
 | Surface | the window, the page |
 | Index | SQLite; OpenViking possible later |
 
-The three provider adapters are small and written in the project. The OpenAI-style one is written first, because it covers OpenAI, DeepSeek and the local server. The Claude and GigaChat adapters follow when a profile needs them. A provider library would replace them at the cost of a new dependency.
+The three provider adapters are small and written in the project. The OpenAI-style one is written first, because it covers OpenAI, DeepSeek and the local server. GigaChat needs no adapter of its own: its AI Studio API is OpenAI-style with a Bearer key. The Claude adapter follows when a profile needs it. A provider library would replace them at the cost of a new dependency.
 
 ## Untrusted text and the sandbox
 

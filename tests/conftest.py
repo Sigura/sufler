@@ -33,6 +33,7 @@ class Script:
         self.order: list[str] = []
         self.order_s = 0.0  # how long the order stage takes
         self.title = "Release plan"
+        self.translate_s = 0.0  # how long a translation takes
 
     def __call__(
         self,
@@ -76,6 +77,16 @@ class Script:
                 "facts": [{"phrase": p["id"], "text": p["text"]} for p in phrases]
                 + [{"phrase": phrases[0]["id"], "text": "about 40"}],
             }
+        elif system.startswith("Translate each numbered line"):
+            self.calls.append((provider.name, "translation batch"))
+            time.sleep(self.translate_s)
+            lang = "en" if "English" in system else "ru"
+            lines = [line.split(". ", 1) for line in material.splitlines()]
+            return "\n".join(f"{n}. ({lang}) {text}" for n, text in lines), 4 * len(lines)
+        elif system.startswith("Translate the speech"):
+            self.calls.append((provider.name, "translation"))
+            time.sleep(self.translate_s)
+            return f"({'en' if 'English' in system else 'ru'}) {material}", 4
         elif "Name the meeting" in system:
             self.calls.append((provider.name, "title"))
             return self.title, 3

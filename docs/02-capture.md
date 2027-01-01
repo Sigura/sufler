@@ -84,8 +84,6 @@ New text from the extension, a changed picture or a selection is compared with t
 
 A tab made from a picture says so, and unreadable parts are shown as unreadable.
 
-On a platform or in an interview that forbids outside help, the pause rule on the Answers page applies.
-
 ## Actions
 
 Every action is a button in the top bar and a large button on the phone page. Three also have a global hotkey on the laptop: `Ask now`, `Pause` and `Catch me up`. More than three is hard to remember in the middle of a call. You can give a hotkey to any other action in the config.

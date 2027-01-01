@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -98,6 +99,9 @@ class Meeting:
         self.focused: str | None = None  # the gathered tile
         self.first_picked: str | None = None  # the title of the first tile you clicked
         self._details: set[asyncio.Task[None]] = set()
+        self._translations: set[asyncio.Task[None]] = set()
+        self._warming: asyncio.Task[None] | None = None
+        self._warmed = False
         self._detailing: dict[str, asyncio.Task[None]] = {}
         # Text still being written goes to the page only, never into the log.
         self.on_stream: Callable[[dict[str, Any]], None] | None = None
@@ -691,6 +695,7 @@ class Meeting:
         self.fade(t)
         event = self.emit("phrase", t=t, id=max(self.phrases, default=0) + 1, **fields)
         self._signals(event)
+        await self._translate_beside(event)
         self._pending.append(event["id"])
         flagged = keeper.flag(previous, event)
         if self.gate:
@@ -713,6 +718,54 @@ class Meeting:
         elif not self._keeper_task or self._keeper_task.done():
             wait = 0.0 if flagged or due else KEEPER_EVERY_S - elapsed(self._last_keeper, t)
             self._keeper_task = asyncio.create_task(self._keep_later(wait))
+
+    async def _translate_beside(self, event: Event) -> None:
+        """Others' speech in a language you do not read gets a translation for the subtitle
+        strip. In a live call it runs beside the outline and tiles and never holds them."""
+        if not self.gate:
+            return
+        read = self.config.read
+        if not self._warmed:
+            self._warmed = True
+            languages = self.config.speech.languages if self.config.speech else ("en", "ru")
+            sources = [lang for lang in languages if lang != read]
+            if self.realtime:
+                self._warming = asyncio.create_task(self.gate.warm(sources, read))
+            else:
+                await self.gate.warm(sources, read)
+        if event.get("speaker") != "others" or event.get("lang", "en") == read:
+            return
+        if not self.realtime:
+            await self._translate(event)
+            return
+        task = asyncio.create_task(self._translate(event))
+        self._translations.add(task)
+        task.add_done_callback(self._translations.discard)
+
+    async def _translate(self, event: Event) -> None:
+        """Past translation_wait_s the phrase keeps no translation: a late one is dropped."""
+        assert self.gate
+        start = time.monotonic()
+        wait = self.config.settings.translation_wait_s
+        try:
+            text = await asyncio.wait_for(
+                self.gate.translate(event["text"], event.get("lang", "en"), self.config.read),
+                wait,
+            )
+        except TimeoutError:
+            if not self.ended:
+                self.emit("translation", phrase=event["id"], late=True, ms=int(wait * 1000))
+            return
+        if text and not self.ended:
+            ms = int((time.monotonic() - start) * 1000)
+            self.emit(
+                "translation",
+                phrase=event["id"],
+                name=event.get("name", ""),
+                lang=self.config.read,
+                text=text,
+                ms=ms,
+            )
 
     def _raise(self, t: str | None, phrase: int, reason: str) -> None:
         self.emit("flag", t=t, phrase=phrase, reason=reason)
@@ -1126,6 +1179,8 @@ class Meeting:
             await self._keep(t)
         if self._ordering:
             await asyncio.gather(self._ordering, return_exceptions=True)
+        if self._translations:
+            await asyncio.gather(*self._translations)
         # A tile removed while this waits cancels its call: that one is skipped, an error is not.
         for result in await asyncio.gather(*self._details, return_exceptions=True):
             if isinstance(result, Exception):

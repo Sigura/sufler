@@ -145,6 +145,7 @@ def test_the_numbers_of_a_scripted_call(tmp_path: Path) -> None:
         "speech": {"last": 2000, "median": 600, "worst": 2000, "count": 3},
         "outline": {"last": 900, "median": 900, "worst": 900, "count": 1},
         "details": {"last": 300, "median": 300, "worst": 300, "count": 1},
+        "translation": {"last": None, "median": None, "worst": None, "count": 0},
     }
     assert found["speech"] == {
         "option": "keep",

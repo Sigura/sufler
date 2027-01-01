@@ -32,7 +32,7 @@ A small fast model gets the current outline (titles only), the titles of the til
 | `sub` | open a subsection under the open section |
 | `back` | return to an earlier section, named by its id |
 
-It also returns marks for the phrases: `question_to_me`, `task_for_me`, `decision`, `coding`, `design`, `no_help`.
+It also returns marks for the phrases: `question_to_me`, `task_for_me`, `decision`, `coding`, `design`.
 
 A `question_to_me` mark can carry a `skill`, a name from the pack's skill list, as in `{"phrase":431,"mark":"question_to_me","skill":"estimate"}`. With no `skill`, the pack's default skill answers.
 
