@@ -206,10 +206,6 @@ class Hub:
         self._start_sound()
         self._announce()
 
-    def _profile(self, kind: str, profile: str) -> str:
-        """An interview runs in the Interview profile, whatever profile the page sends."""
-        return "interview" if kind == "interview" else profile
-
     def _preset(self, kind: str, pack: str, title: str) -> tuple[str, str]:
         if kind != "interview":
             return "meeting", writer.slug(writer.title_tags(title)[0])
@@ -247,9 +243,6 @@ class Hub:
             self._log_speech()
             self._announce()
 
-        def ask(cpu_ask: bool) -> None:
-            self._announce()
-
         def kept(start: datetime, phrases: list[tuple[dict[str, Any], datetime]]) -> None:
             self._kept_text(meeting, start, phrases)
 
@@ -268,10 +261,9 @@ class Hub:
             None if meeting.profile == "private" else self._kept(meeting),
             kept,
             self.config.settings.speech_check_s,
-            ask,
+            self._announce,
             self.config.settings.always_hq,
             functools.partial(self._kept_lost, meeting),
-            lambda full: self._announce(),
         )
         self.sound.start()
 
@@ -323,8 +315,8 @@ class Hub:
             return
         meeting.emit("action", name="private")
         # A Private call keeps no sound, the sound kept before included.
-        if self.sound and self.sound.kept:
-            self.sound.kept.forget()
+        if self.sound:
+            self.sound.forget_kept()
             self.sound.kept = None
         old = meeting.log.path
         listeners = meeting.log.listeners
@@ -358,8 +350,8 @@ class Hub:
         if sound and sound.has_kept():
             self._wait_for_text(meeting, sound, clock())
             return
-        if sound and sound.kept:
-            sound.kept.forget()
+        if sound:
+            sound.forget_kept()
         await meeting.finish(clock())
         meeting.log.close()
         self.done = {"type": "done", "profile": meeting.profile}
@@ -399,8 +391,7 @@ class Hub:
                 meeting.log.close()
                 await self._store(meeting, meeting.gate)
             finally:
-                if sound.kept:
-                    sound.kept.forget()
+                sound.forget_kept()
 
         spawn(later(), self.waiting).add_done_callback(lambda _: self._announce())
         self._announce()
@@ -424,9 +415,6 @@ class Hub:
             sound = Sound(
                 speech,
                 [],
-                self._no_phrase,
-                lambda text: None,
-                lambda: False,
                 machine=self.machine,
                 kept=self._kept(meeting),
                 on_kept=functools.partial(self._kept_text, meeting),
@@ -434,9 +422,6 @@ class Hub:
                 on_lost=functools.partial(self._kept_lost, meeting),
             )
             self._wait_for_text(meeting, sound, None)
-
-    async def _no_phrase(self, msg: dict[str, Any], at: datetime) -> None:
-        pass
 
     async def _store(self, meeting: Meeting, gate: Gate | None) -> dict[str, str]:
         folder = meeting.log.path.parent
@@ -486,8 +471,9 @@ class Hub:
                 )
 
     async def _report(self, ws: ServerConnection, full: bool) -> None:
-        """The report of the call that just ended, into its folder. A private call has none."""
-        if not self.last or not self.config.profile(self.last.profile).store:
+        """The report of the call that just ended, into its folder. A private call has none: it
+        is never `last`."""
+        if not self.last:
             return
         path = report.write(self.last.log.path, full)
         await _send(ws, {"type": "report", "path": str(path)})
@@ -622,7 +608,8 @@ class Hub:
         if self.stopping:
             return
         call_kind = str(msg.get("kind"))
-        profile = self._profile(call_kind, str(msg.get("profile") or "company"))
+        # An interview runs in the Interview profile, whatever profile the page sends.
+        profile = "interview" if call_kind == "interview" else str(msg.get("profile") or "company")
         if kind == "brief" and not m:
             # An untitled call has no series yet: its title comes from the talk.
             title = str(msg.get("title") or "")[:200]

@@ -79,13 +79,10 @@ def scope_for(config: Config, profile: str, pack: str = "") -> Scope:
 @dataclass(frozen=True)
 class Doc:
     path: str  # relative to the knowledge base
-    title: str
     keys: list[str]  # tags, aliases and tags_auto of the front matter
     front: dict[str, str]
     text: str  # the file as it is written
     body: int  # the first line after the front matter, counted from 0
-    mtime: float
-    hidden: bool  # `index: false`; only `add` sees such files, to keep one copy of a file
     vector: list[float] | None  # the mean of the file's parts, once a lookup opened the index
 
 
@@ -202,13 +199,10 @@ class KB:
             out.append(
                 Doc(
                     f.path,
-                    f.title,
                     f.keys,
                     front,
                     text,
                     start,
-                    file.stat().st_mtime,
-                    f.hidden,
                     store.vector_of(f.path) if store else None,
                 )
             )
