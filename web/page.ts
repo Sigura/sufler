@@ -37,6 +37,9 @@ let gathered: { tile: string; related: string[] } | null = null;
 // No tile changes size while the pointer is over the tiles: the layout waits until it leaves.
 let pointerOver = false;
 let layoutWaiting = false;
+// Between a reset and the end of the log the hub replays: the board is laid out once at its
+// end, and an old alert does not flash again.
+let replaying = false;
 const NEW_TILE_MS = 300;
 const DOUBLE_CLICK_MS = 250;
 let clickTimer = 0;
@@ -223,6 +226,7 @@ function showCount(): void {
 }
 
 function layout(force = false): void {
+  if (replaying) return;
   if (pointerOver && !force) {
     layoutWaiting = true;
     return;
@@ -573,6 +577,7 @@ function receive(m: Message): void {
   switch (m.type) {
     case "state": showState(m); break;
     case "reset":
+      replaying = true;
       clearLive();
       expanded.clear();
       tileNodes.clear();
@@ -620,9 +625,13 @@ function receive(m: Message): void {
       if (m.name === "undo_dismiss") setCanUndo(false);
       break;
     case "voice": showVoice(m); break;
-    case "alert": showAlert("Said your name", String(m.text)); break;
-    case "store_off": showAlert("No tiles from the knowledge base:", String(m.reason), true); break;
-    case "task_unread": showAlert("Screenshot not read:", "no vision model could read it. Try again, or copy the text.", true); break;
+    case "replayed":
+      replaying = false;
+      layout();
+      break;
+    case "alert": if (!replaying) showAlert("Said your name", String(m.text)); break;
+    case "store_off": if (!replaying) showAlert("No tiles from the knowledge base:", String(m.reason), true); break;
+    case "task_unread": if (!replaying) showAlert("Screenshot not read:", "no vision model could read it. Try again, or copy the text.", true); break;
     case "mark":
       if (m.mark === "question_to_me") asked.add(Number(m.phrase));
       break;

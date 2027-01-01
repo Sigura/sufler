@@ -770,7 +770,8 @@ class Hub:
 
     async def _welcome(self, ws: ServerConnection) -> None:
         """A screen is a view of the log: a page that opens late gets the whole log first. The
-        reset goes first, so the state then finds a cleared page and offers the form."""
+        reset goes first, so the state then finds a cleared page and offers the form; `replayed`
+        tells it the log is over and live events follow."""
         await _send(ws, {"type": "reset"})
         await _send(ws, self._state())
         if self.meeting:
@@ -781,6 +782,7 @@ class Hub:
             await _send(ws, _words_view(self.meeting))
         elif self.done:
             await _send(ws, self.done)
+        await _send(ws, {"type": "replayed"})
         self.pages.add(ws)
 
     def _request(self, connection: ServerConnection, request: Request) -> Response | None:
