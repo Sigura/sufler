@@ -72,7 +72,7 @@ def outline(meeting: Meeting) -> str:
 
 def meeting_file(meeting: Meeting) -> str:
     h = meeting.header
-    people = sorted({_name(meeting, p) for p in meeting.phrases.values() if p["name"]})
+    speakers = sorted({_name(meeting, p) for p in meeting.phrases.values() if p["name"]})
     languages = sorted({p["lang"] for p in meeting.phrases.values()})
     title, tags = title_tags(str(h.get("title") or ""))
     return (
@@ -80,7 +80,7 @@ def meeting_file(meeting: Meeting) -> str:
         f"- date: {h.get('date', '')}\n"
         f"- profile: {h.get('profile', '')}\n"
         f"- tags: {', '.join(tags)}\n"
-        f"- people: {', '.join(people)}\n"
+        f"- people: {', '.join(speakers)}\n"
         f"- languages: {', '.join(languages)}\n"
         "- index: true\n"
     )
@@ -98,7 +98,6 @@ def _marked(meeting: Meeting, mark: str) -> list[str]:
 
 
 async def summary(meeting: Meeting, gate: Gate | None) -> str:
-    sections = [s for s in meeting.outline.sections.values() if s.opened]
     compacts = meeting.outline.compacts()
     lines: list[str] = []
     if gate and compacts:
@@ -114,7 +113,8 @@ async def summary(meeting: Meeting, gate: Gate | None) -> str:
     else:
         # kb-06: with no model in reach the summary still lists what the log itself holds.
         out.append("No model was reachable, so these are the sections of the meeting:")
-        out += [""] + [f"- {s.title}" for s in sections]
+        opened = [s for s in meeting.outline.sections.values() if s.opened]
+        out += [""] + [f"- {s.title}" for s in opened]
     return "\n".join(out) + "\n" + _marked_part(meeting)
 
 
