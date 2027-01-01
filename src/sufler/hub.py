@@ -47,6 +47,9 @@ TICK_S = 0.5
 STATIC = {
     "/": ("index.html", "text/html"),
     "/page.js": ("page.js", "text/javascript"),
+    "/common.js": ("common.js", "text/javascript"),
+    "/coding.js": ("coding.js", "text/javascript"),
+    "/debug.js": ("debug.js", "text/javascript"),
     # Copied from the mermaid package by `npm run build`: the page never loads it from the web.
     "/mermaid.js": ("mermaid.js", "text/javascript"),
 }
