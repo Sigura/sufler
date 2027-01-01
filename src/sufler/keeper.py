@@ -119,7 +119,9 @@ def flag(previous: Event | None, phrase: Event) -> str | None:
     return None
 
 
-def parse_json(reply: str) -> dict[str, Any] | None:
+def parse_json(reply: str | None) -> dict[str, Any] | None:
+    if not reply:
+        return None
     start, end = reply.find("{"), reply.rfind("}")
     if start < 0 or end < start:
         return None

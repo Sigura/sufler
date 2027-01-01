@@ -88,6 +88,7 @@ class CodingSpace:
         self.meeting = meeting
         self.tabs: dict[str, dict[str, Any]] = {}
         self._solving: dict[str, asyncio.Task[None]] = {}
+        self.tasks: set[asyncio.Task[None]] = set()  # the solving calls, for the meeting's end
         self._last_task: dict[tuple[str, str], dict[str, str]] = {}  # by source and url
 
     def fold(self, e: Event) -> None:
@@ -164,7 +165,7 @@ class CodingSpace:
         old = self._solving.pop(tab, None)
         if old:
             old.cancel()
-        self._solving[tab] = spawn(self._solve_tab(tab), m._details)
+        self._solving[tab] = spawn(self._solve_tab(tab), self.tasks)
 
     async def _solve_tab(self, tab: str) -> None:
         """The approach, the code and its complexity, streamed to the page as they are written;

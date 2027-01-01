@@ -143,20 +143,16 @@ def _tile(events: list[Event], tile_id: str, full: bool) -> dict[str, Any]:
     sizes: list[dict[str, Any]] = []
     signals: list[dict[str, Any]] = []
     penalties = Penalties()
-    matched: dict[int, list[str]] = {}
     pinned = False
     for e in events:
-        penalties.fold(e, matched)
+        penalties.fold(e)
         kind = e["type"]
         if kind == "tile" and e["id"] == tile_id and e["op"] != "remove":
             sizes.append({"t": e["t"], "size": e.get("size"), "why": e.get("why", e["op"])})
-        elif kind == "signal":
-            if e.get("phrase") is not None:
-                matched.setdefault(e["phrase"], []).append(e["tile"])
-            if e["tile"] == tile_id:
-                signal = {"t": e["t"], "why": e["why"]}
-                signal |= {k: e[k] for k in ("close", "boost", "penalty") if k in e}
-                signals.append(signal)
+        elif kind == "signal" and e["tile"] == tile_id:
+            signal = {"t": e["t"], "why": e["why"]}
+            signal |= {k: e[k] for k in ("close", "boost", "penalty") if k in e}
+            signals.append(signal)
         elif kind == "pin" and e["tile"] == tile_id:
             pinned = bool(e["on"])
     found: dict[str, Any] = {

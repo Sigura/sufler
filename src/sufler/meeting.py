@@ -50,11 +50,14 @@ class Penalties:
 
     def __init__(self) -> None:
         self.left: dict[str, int] = {}
+        self.matched: dict[int, list[str]] = {}  # phrase id -> tiles it gave a signal
         self._dismissed: list[list[str]] = []  # the siblings of each dismiss, for its undo
 
-    def fold(self, e: Event, matched: dict[int, list[str]]) -> None:
+    def fold(self, e: Event) -> None:
         kind = e["type"]
         freed: list[str] = []
+        if kind == "signal" and e.get("phrase") is not None:
+            self.matched.setdefault(e["phrase"], []).append(e["tile"])
         if kind == "signal" and e.get("penalty"):
             self.left[e["tile"]] = self.left.get(e["tile"], 1) - 1
         elif kind == "dismiss":
@@ -68,7 +71,7 @@ class Penalties:
         elif kind == "pin" and e["on"]:
             freed = [e["tile"]]
         elif kind == "mark" and e.get("mark") == "question_to_me":
-            freed = matched.get(e["phrase"], [])
+            freed = self.matched.get(e["phrase"], [])
         for tile_id in freed:
             self.left.pop(tile_id, None)
 
@@ -105,11 +108,11 @@ class Meeting:
         self._shifts: set[asyncio.Task[None]] = set()
         self._shift_lock = asyncio.Lock()
         self.tiles: dict[str, Event] = {}  # id -> the tile, with its size, `last` and `since`
-        self.matched: dict[int, list[str]] = {}  # phrase id -> tiles it gave a signal
         self.dismissed: list[Event] = []  # tiles you dismissed, as they were: not useful
         self._dismisses: list[Event] = []  # the dismiss events, one per tile in `dismissed`
         self._can_undo = False
         self._penalties = Penalties()
+        self.matched = self._penalties.matched
         self._mutes: list[list[str]] = []  # each muted group, as the dismissed tiles that make it
         self._freed: set[str] = set()  # tiles a click, a pin or a question to you brought back
         self.merged: list[Event] = []  # tiles merged into a near duplicate, as they were
@@ -135,7 +138,6 @@ class Meeting:
         self._warmed = False
         self._detailing: dict[str, asyncio.Task[None]] = {}
         self.coding_space = coding.CodingSpace(self)
-        self.coding = self.coding_space.tabs
         # Text still being written goes to the page only, never into the log.
         self.on_stream: Callable[[dict[str, Any]], None] | None = None
 
@@ -197,7 +199,7 @@ class Meeting:
 
     def _fold(self, e: Event) -> None:
         kind = e["type"]
-        self._penalties.fold(e, self.matched)
+        self._penalties.fold(e)
         if kind == "meeting":
             self.header = e
             self.profile = e["profile"]
@@ -275,10 +277,8 @@ class Meeting:
             if e["on"]:
                 self._freed.add(e["tile"])
         elif kind == "signal":
-            if e["phrase"] is not None:
-                self.matched.setdefault(e["phrase"], []).append(e["tile"])
-                if e["why"] in ("own", "others", "question"):
-                    self._keyed.add((e["phrase"], e["tile"]))
+            if e["phrase"] is not None and e["why"] in ("own", "others", "question"):
+                self._keyed.add((e["phrase"], e["tile"]))
             if e["tile"] in self.tiles:
                 self.tiles[e["tile"]]["last"] = e["t"]
         elif kind == "end":
@@ -531,7 +531,7 @@ class Meeting:
             if not self.ended:
                 self.emit("order", tile=tile_id, related=None, late=True)
             return
-        parsed = keeper.parse_json(reply) if reply else None
+        parsed = keeper.parse_json(reply)
         if parsed and self.focused == tile_id and not self.ended:
             self.emit("order", tile=tile_id, related=keeper.order(parsed, related))
 
@@ -581,7 +581,7 @@ class Meeting:
                 keeper.details_material(tile, self._note(tile.get("source", "")), said, documents),
                 more,
             )
-            parsed = keeper.parse_json(reply) if reply else None
+            parsed = keeper.parse_json(reply)
             found = keeper.details(parsed, documents) if parsed else None
             if found and tile_id in self.tiles and not self.ended:
                 self.emit("details", tile=tile_id, **found)
@@ -807,9 +807,10 @@ class Meeting:
         if not self.realtime:
             if flagged or due:
                 await self._keep(t)
-        elif not self._keeper_task or self._keeper_task.done():
-            wait = 0.0 if flagged or due else KEEPER_EVERY_S - elapsed(self._last_keeper, t)
-            self._keeper_task = asyncio.create_task(self._keep_later(wait))
+        else:
+            self._wake_keeper(
+                0.0 if flagged or due else KEEPER_EVERY_S - elapsed(self._last_keeper, t)
+            )
 
     async def _translate_beside(self, event: Event) -> None:
         """Others' speech in a language you do not read gets a translation for the subtitle
@@ -1080,8 +1081,13 @@ class Meeting:
             shifted = await self._embedded(event, shift)
         if shifted and not self.ended:
             self._raise(None, event["id"], "shift")
-            if self._pending and (not self._keeper_task or self._keeper_task.done()):
-                self._keeper_task = asyncio.create_task(self._keep_later(0))
+            if self._pending:
+                self._wake_keeper(0)
+
+    def _wake_keeper(self, wait: float) -> None:
+        """The keeper runs in `wait` seconds, unless it is on its way already."""
+        if not self._keeper_task or self._keeper_task.done():
+            self._keeper_task = asyncio.create_task(self._keep_later(wait))
 
     async def _keep_later(self, wait: float) -> None:
         await asyncio.sleep(wait)
@@ -1112,7 +1118,7 @@ class Meeting:
                 self.skills,
             ),
         )
-        parsed = keeper.parse_json(reply) if reply else None
+        parsed = keeper.parse_json(reply)
         if not parsed or self.ended:
             return
         # `New section` and `Undo section` win over a reply that was asked for before them.
@@ -1191,7 +1197,7 @@ class Meeting:
             reply = await self.gate.chat(
                 "compact", keeper.COMPACT_PROMPT, keeper.compact_material(list(phrases.values()))
             )
-            parsed = keeper.parse_json(reply) if reply else None
+            parsed = keeper.parse_json(reply)
             if parsed and section_id in self.outline.sections:
                 lines, facts = keeper.compact(parsed, phrases)
                 upto = section.compacted + len(ids)
@@ -1254,8 +1260,10 @@ class Meeting:
             await asyncio.gather(self._ordering, return_exceptions=True)
         if self._translations:
             await asyncio.gather(*self._translations)
-        # A tile removed while this waits cancels its call: that one is skipped, an error is not.
-        for result in await asyncio.gather(*self._details, return_exceptions=True):
+        # A tile removed or a task solved again while this waits cancels its call: that one is
+        # skipped, an error is not.
+        calls = [*self._details, *self.coding_space.tasks]
+        for result in await asyncio.gather(*calls, return_exceptions=True):
             if isinstance(result, Exception):
                 raise result
         self._compact_closed(include_open=True)
