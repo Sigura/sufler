@@ -431,6 +431,8 @@ async def test_one_phrase_in_another_language_does_not_change_the_cards(
     """A misheard phrase or a quote: the others' language changes on the second phrase in a row."""
     await hear(meeting, 0, "Какой сейчас процент падений?", "ru")
     card(meeting, "prep-1", "Crash rate fell to 0.2%")
+    # The Russian line comes before the others switch: a slower one is dropped as late, by design.
+    await asyncio.gather(*meeting.subtitles.tasks)
     await hear(meeting, 2, "Rollback", "en")
     await hear(meeting, 4, "Откат готов?", "ru")
     await hear(meeting, 6, "Yes, the old build is ready.", "en")
