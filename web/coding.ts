@@ -72,7 +72,8 @@ function yourCode(t: CodeTab): HTMLElement {
 export function showCodeButtons(): void {
   const open = openTabs();
   const button = el("code_view");
-  button.hidden = !inMeeting || codeTabs.size === 0;
+  // The view stays open with its last tab closed, so Undo close and the way back remain.
+  button.hidden = !inMeeting || (codeTabs.size === 0 && !codingView);
   button.textContent = codingView ? "Questions" : "Code";
   button.append(node("span", "count", codingView || !open.length ? "" : String(open.length)));
   button.classList.toggle("badge", !codingView && unseen.size > 0);
@@ -248,7 +249,7 @@ export function resetCoding(): void {
 
 // C, N and W, as plain letters.
 export function codingKey(key: string): void {
-  if (!inMeeting || codeTabs.size === 0) return;
+  if (!inMeeting || (codeTabs.size === 0 && !codingView)) return;
   if (key === "c") toggleCodeView();
   if (key === "n" && codingView) nextTask();
   if (key === "w" && codingView && frontTab) closeTab(frontTab);

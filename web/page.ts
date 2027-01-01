@@ -695,6 +695,8 @@ function receive(m: Message): void {
       resetDebug();
       talk.replaceChildren();
       el("done").classList.remove("show");
+      // A hub that came back cleared the brief of an open form: ask for it again.
+      askBrief();
       break;
     case "brief": showBrief(m); break;
     case "tile": showTile(m); break;
@@ -883,7 +885,9 @@ tiles.addEventListener("dblclick", (event) => {
 document.addEventListener("keydown", (event) => {
   const typing = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement;
   // Enter in the title field starts too; in the agenda it is a new line.
-  if (event.key === "Enter" && offer !== null && !(event.target instanceof HTMLTextAreaElement)) start();
+  // A focused button takes Enter as its own click.
+  const own = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLButtonElement;
+  if (event.key === "Enter" && offer !== null && !own) start();
   if (event.key === "Escape") {
     if (gathered) send({ type: "focus", tile: null });
     el("help").hidden = true;

@@ -763,9 +763,10 @@ class Hub:
             await _send(ws, reply)
 
     async def _welcome(self, ws: ServerConnection) -> None:
-        """A screen is a view of the log: a page that opens late gets the whole log first."""
-        await _send(ws, self._state())
+        """A screen is a view of the log: a page that opens late gets the whole log first. The
+        reset goes first, so the state then finds a cleared page and offers the form."""
         await _send(ws, {"type": "reset"})
+        await _send(ws, self._state())
         if self.meeting:
             for event in read_log(self.meeting.log.path):
                 await _send(ws, event)
