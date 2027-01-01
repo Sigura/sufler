@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from sufler.config import Config, Profile, ProviderConfig
-from sufler.events import EventLog
+from sufler.events import EventLog, read_log
 from sufler.meeting import Meeting
 from sufler.provider import Gate
 from sufler.wire import ProviderError
@@ -132,6 +132,11 @@ def meeting(tmp_path: Path, config: Config, script: Script) -> Meeting:
     m.gate = Gate(config.profile("company"), lambda **f: m.emit("call", **f), script)
     m.emit("meeting", date="2026-12-30", profile="company", title="Sync", app="sound")
     return m
+
+
+def logged(path: Path, kind: str) -> list[dict[str, Any]]:
+    """The events of one type in a meeting's log."""
+    return [e for e in read_log(path) if e["type"] == kind]
 
 
 async def until(check: Callable[[], object], seconds: float = 5) -> None:

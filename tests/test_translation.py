@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, make_config, until
+from conftest import LOCAL, OUTSIDE, Script, logged, make_config, until
 
 from sufler import config as config_module
 from sufler import limits
@@ -41,7 +41,7 @@ async def hear(m: Meeting, second: float, text: str, lang: str, name: str = "Ann
 
 
 def translations(m: Meeting) -> list[dict[str, Any]]:
-    return [e for e in read_log(m.log.path) if e["type"] == "translation"]
+    return logged(m.log.path, "translation")
 
 
 def translation_calls(m: Meeting) -> list[dict[str, Any]]:
@@ -126,7 +126,7 @@ async def test_replay_of_a_stored_log_gives_the_same_strip(
     calls = len(script.calls)
     await replay(events, tmp_path / "replayed.jsonl", config)
     assert len(script.calls) == calls
-    again = [e for e in read_log(tmp_path / "replayed.jsonl") if e["type"] == "translation"]
+    again = logged(tmp_path / "replayed.jsonl", "translation")
     assert again == translations(meeting)
     assert [(t["phrase"], t["name"]) for t in again] == [(1, "Anna"), (3, "Boris")]
 
@@ -224,7 +224,7 @@ async def test_a_text2audio_model_only_translates(
     )
     await hear(m, 0, "Привет", "ru")
     await m.finish()
-    calls = [e for e in read_log(m.log.path) if e["type"] == "call"]
+    calls = logged(m.log.path, "call")
     # The outline and the summary skip it; the translation takes it first.
     assert {c["provider"] for c in calls if c["stage"] != "translation"} == {"local"}
     assert [c["provider"] for c in calls if c["stage"] == "translation"] == ["nllb"]
@@ -287,7 +287,7 @@ async def test_a_provider_past_its_rpm_is_skipped_for_the_next_one(
     m = make_meeting(tmp_path, config, script, "company", realtime=False)
     for i, text in enumerate(["Раз", "Два", "Три"]):
         await hear(m, i, text, "ru")
-    calls = [e for e in read_log(m.log.path) if e["type"] == "call"]
+    calls = logged(m.log.path, "call")
     # The outline's calls count against the same key as the translations.
     sent = [c for c in calls if c["provider"] == "outside" and "skipped" not in c]
     assert len(sent) == 2
@@ -378,7 +378,7 @@ def card(m: Meeting, tile_id: str, line: str) -> None:
 
 
 def card_lines(m: Meeting) -> list[dict[str, Any]]:
-    return [e for e in read_log(m.log.path) if e["type"] == "card_line"]
+    return logged(m.log.path, "card_line")
 
 
 async def test_a_card_gets_its_line_in_the_language_the_others_speak(

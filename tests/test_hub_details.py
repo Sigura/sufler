@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Script, say, until
+from conftest import Script, logged, say, until
 from hub_rig import Rig, add_tile, sizes
 
 from sufler import meeting as meeting_module
@@ -169,7 +169,7 @@ async def test_a_diagram_that_does_not_parse_is_logged_once_and_counted(
         await asyncio.sleep(0.2)
         m = rig.hub.meeting
         assert m is not None
-        failed = [e for e in read_log(m.log.path) if e["type"] == "diagram_failed"]
+        failed = logged(m.log.path, "diagram_failed")
         assert [(e["tile"], e["error"]) for e in failed] == [(tile, "Parse error on line 1")]
         await rig.send(rig.page, type="debug", on=True)
         debug = await rig.wait("debug")
@@ -297,8 +297,7 @@ async def test_win_07_14_an_interview_loads_its_type_and_can_change_it(
         await rig.send(rig.page, type="pack", pack="data-scientist")
         await rig.send(rig.page, type="pack", pack="data-scientist")
         assert {t["title"] for t in m.tiles.values()} == {"A/B tests", "Test length"}
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()
     again = await replay(read_log(m.log.path), tmp_path / "again.jsonl", config, phrases_only=True)
     assert {t["title"] for t in again.tiles.values() if t["group"] == "prep"} == {"A/B tests"}
 
@@ -311,5 +310,4 @@ async def test_a_meeting_has_no_interview_type(
         await rig.send(rig.page, type="pack", pack="data-scientist")
         m = rig.hub.meeting
         assert m and (m.header["kind"], m.pack, m.skills) == ("meeting", "mobile-sync", [])
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()

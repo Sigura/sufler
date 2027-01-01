@@ -9,14 +9,13 @@ import re
 from pathlib import Path
 from typing import Any
 
-from conftest import Script, say, until
+from conftest import Script, logged, say, until
 from hub_rig import Rig
 
 from sufler import brief, writer
 from sufler.config import (
     Config,
 )
-from sufler.events import read_log
 from sufler.meeting import Meeting
 
 
@@ -113,8 +112,7 @@ async def test_a_call_you_did_not_name_is_named_from_its_talk(
         await rig.start(title="")
         assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d meeting", rig.last_state()["title"])
         await rig.say("We ship the release on Friday.", "v2", 1)
-        await rig.send(rig.page, type="action", name="stop")
-        done = await rig.wait("done")
+        done = await rig.stop()
         meeting_md = (Path(done["folder"]) / "meeting.md").read_text()
         # The model's quotes and a tag it made up are dropped: only you tag a call.
         assert meeting_md.startswith("# Release plan for Friday\n\n- date:")
@@ -124,8 +122,7 @@ async def test_a_call_you_did_not_name_is_named_from_its_talk(
     async with Rig(tmp_path / "typed", config, script) as rig:
         await rig.start(title="Standup")
         await rig.say("We ship the release on Friday.", "v2", 1)
-        await rig.send(rig.page, type="action", name="stop")
-        done = await rig.wait("done")
+        done = await rig.stop()
         assert (Path(done["folder"]) / "meeting.md").read_text().startswith("# Standup\n")
     assert [c for c in script.calls if c[1] == "title"] == [("local", "title")]
     # The first tile you clicked names it, and no model is asked.
@@ -139,8 +136,7 @@ async def test_a_call_you_did_not_name_is_named_from_its_talk(
         await rig.send(rig.page, type="focus", tile=tiles[0]["id"])
         await rig.send(rig.page, type="focus", tile=tiles[1]["id"])
         await rig.say("We ship the release on Friday.", "v2", 1)
-        await rig.send(rig.page, type="action", name="stop")
-        done = await rig.wait("done")
+        done = await rig.stop()
         assert (Path(done["folder"]) / "meeting.md").read_text().startswith("# Hiring plan\n")
     assert len([c for c in script.calls if c[1] == "title"]) == 1
 
@@ -165,8 +161,7 @@ async def test_voices_are_labelled_in_the_view_after_the_meeting(
         await rig.start(title="Standup")
         await rig.say("We ship on Friday.", "v2", 1)
         await rig.say("Good.", "me", 3)
-        await rig.send(rig.page, type="action", name="stop")
-        done = await rig.wait("done")
+        done = await rig.stop()
         rows = [(p["name"], p["voice"], p["text"]) for s in done["sections"] for p in s["phrases"]]
         assert rows == [("Person 2", "v2", "We ship on Friday."), ("You", None, "Good.")]
         assert [s["title"] for s in done["sections"]] == ["Opening"]
@@ -182,7 +177,7 @@ async def test_voices_are_labelled_in_the_view_after_the_meeting(
         assert (folder / "meeting.md").read_text() == "# Standup\n\nedited by you\n"  # kb-02
         assert "Line one" in (folder / "summary.md").read_text()
         assert rig.messages[-1] == {"type": "voice", "voice": "v2", "name": "Boris"}
-        voices = [e for e in read_log(folder / "events.jsonl") if e["type"] == "voice"]
+        voices = logged(folder / "events.jsonl", "voice")
         assert [(v["voice"], v["name"]) for v in voices] == [("v2", "Boris")]
         assert rig.hub.done and rig.hub.done["sections"][0]["phrases"][0]["name"] == "Boris"
 
@@ -236,8 +231,7 @@ async def test_sto_a_person_file_lists_what_they_asked_and_decided_and_keeps_you
         ]
         await rig.start(title="Standup")
         await rig.say("We ship on Friday.", "v2", 1)
-        await rig.send(rig.page, type="action", name="stop")
-        done = await rig.wait("done")
+        done = await rig.stop()
         assert not (people / "boris.md").exists()
         await rig.send(rig.page, type="label_voice", voice="v2", name="Boris")
         await until(lambda: (people / "boris.md").exists())

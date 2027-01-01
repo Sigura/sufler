@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import LOCAL, Script, batched, say, stamp
+from conftest import LOCAL, Script, batched, logged, say, stamp
 from hub_rig import add_tile, sizes
 
 from sufler import board, brief, gathered
@@ -131,7 +131,7 @@ async def test_win_02_a_click_gathers_the_tile_with_its_related_ones(meeting: Me
     add_tile(meeting, "far", ["budget"])
     await say(meeting, 1, "The sample size and the p-value go together.")
     meeting.focus("p", "12:00:02.0")
-    focus = [e for e in read_log(meeting.log.path) if e["type"] == "focus"][-1]
+    focus = logged(meeting.log.path, "focus")[-1]
     assert (focus["tile"], focus["related"]) == ("p", ["ab", "n"])
     assert sizes(meeting) == {"p": "card", "ab": "card", "n": "card", "far": "word"}
 
@@ -156,13 +156,13 @@ async def test_a_stronger_model_orders_the_gathered_tiles_and_sizes_never_wait(
     assert sizes(meeting) == {"p": "card", "ab": "card", "n": "card"}
     assert meeting.gathered.ordering
     await meeting.gathered.ordering
-    orders = [e for e in read_log(meeting.log.path) if e["type"] == "order"]
+    orders = logged(meeting.log.path, "order")
     assert [(e["tile"], e["related"]) for e in orders] == [("p", ["n", "ab"])]
     # Past the wait the frame keeps the first order: the late reply is logged and not used.
     script.order_s = gathered.ORDER_WAIT_S + 0.3
     meeting.focus("ab", stamp(2))
     await meeting.gathered.ordering
-    late = [e for e in read_log(meeting.log.path) if e["type"] == "order"][-1]
+    late = logged(meeting.log.path, "order")[-1]
     assert (late["tile"], late["related"], late["late"]) == ("ab", None, True)
 
 
@@ -233,7 +233,7 @@ async def test_dismiss_removes_the_tile_and_counts_it_as_not_useful(
     meeting.focus("p", "12:00:02.0")
     meeting.dismiss("p", "12:00:03.0")
     assert sizes(meeting) == {"ab": "word"} and meeting.focused is None
-    dismissed = [e for e in read_log(meeting.log.path) if e["type"] == "dismiss"]
+    dismissed = logged(meeting.log.path, "dismiss")
     assert [(e["tile"], e["useful"]) for e in dismissed] == [("p", False)]
     await say(meeting, 4, "The p-value again?")
     await meeting.finish()
@@ -342,7 +342,7 @@ async def test_the_second_dismiss_in_a_group_mutes_it(meeting: Meeting, script: 
     assert sizes(meeting) == {"c": "word", "d": "word", "far": "sticker"}
     # A click on a word brings its tile back; a muted sibling does not gather with it.
     meeting.focus("d", stamp(21))
-    focus = [e for e in read_log(meeting.log.path) if e["type"] == "focus"][-1]
+    focus = logged(meeting.log.path, "focus")[-1]
     assert (focus["tile"], focus["related"]) == ("d", [])
     assert sizes(meeting)["d"] == "card" and sizes(meeting)["c"] == "word"
     meeting.focus(None, stamp(22))
@@ -377,12 +377,12 @@ async def test_a_broad_key_word_makes_no_siblings_and_two_dismisses_mute_nothing
         add_tile(meeting, tile_id, keys, size="sticker")
     meeting.dismiss("decorators", stamp(1))
     meeting.dismiss("generators", stamp(2))
-    first, second = [e for e in read_log(meeting.log.path) if e["type"] == "dismiss"]
+    first, second = logged(meeting.log.path, "dismiss")
     assert first["siblings"] == [] and "mute" not in second
     assert set(sizes(meeting).values()) == {"sticker"}
     # A key word on two tiles still names a subject: the dismiss spreads through it.
     meeting.dismiss("gil", stamp(3))
-    third = [e for e in read_log(meeting.log.path) if e["type"] == "dismiss"][-1]
+    third = logged(meeting.log.path, "dismiss")[-1]
     assert third["siblings"] == ["threads"]
 
 
@@ -397,7 +397,7 @@ async def test_broad_key_in_settings_json_says_when_a_key_word_is_broad(
         add_tile(meeting, tile_id, keys, size="sticker")
     # `threads` on two tiles is broad now: the dismiss of one does not spread to the other.
     meeting.dismiss("gil", stamp(1))
-    dismissed = [e for e in read_log(meeting.log.path) if e["type"] == "dismiss"][-1]
+    dismissed = logged(meeting.log.path, "dismiss")[-1]
     assert dismissed["siblings"] == []
     (meeting.config.kb / "settings.json").write_text('{"broad_key": 1.5}')
     with pytest.raises(ConfigError, match="'broad_key' must be a int"):

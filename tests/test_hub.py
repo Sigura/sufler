@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, batched, make_config, say, stamp, until
+from conftest import LOCAL, OUTSIDE, Script, batched, logged, make_config, say, stamp, until
 from hub_rig import Rig
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
@@ -61,8 +61,7 @@ async def test_cap_06_listens_only_between_start_and_stop(
         assert rig.last_state()["title"] == "Mobile sync"
         await rig.say("We ship on Friday. Artur, is the rollback ready?")
         await rig.say("Yes, it is a feature flag.", voice="me", start=3)
-        await rig.send(rig.page, type="action", name="stop")
-        done = await rig.wait("done")
+        done = await rig.stop()
         assert rig.hub.meeting is None and not rig.last_state()["listening"]
         assert rig.hub.sound is None
 
@@ -86,8 +85,7 @@ async def test_a_stored_call_is_searchable_once_you_built_the_index(
     async with Rig(tmp_path, config, script) as rig:
         await rig.start(title="Mobile sync")
         await rig.say("We ship the rollback flag on Friday.")
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()
         await asyncio.gather(*rig.hub.indexing)
     found = KB(config.kb, Scope("company", "")).search("rollback flag")
     assert any(h.path.startswith("meetings/") for h in found)
@@ -100,14 +98,13 @@ async def test_a_call_that_ended_never_logs_into_the_next_one(
         await rig.start(title="First")
         first = rig.hub.gate
         assert first is not None
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()
         await rig.start(title="Second")
         second = rig.hub.meeting
         assert second is not None and second.header["title"] == "Second"
         # A late call of the first one, as when its kept sound gets its text and files later.
         first._log_call(stage="summary", provider="late", model="m")
-        calls = [e for e in read_log(second.log.path) if e["type"] == "call"]
+        calls = logged(second.log.path, "call")
         assert not [c for c in calls if c.get("provider") == "late"]
 
 
@@ -117,8 +114,7 @@ async def test_your_own_name_in_your_own_speech_raises_no_alert(
     async with Rig(tmp_path, config, script) as rig:
         await rig.start()
         await rig.say("This is Artur speaking.", voice="me")
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()
         assert [m for m in rig.messages if m["type"] == "alert"] == []
 
 
@@ -129,8 +125,7 @@ async def test_kb_06_summary_is_written_with_no_model_in_reach(
     async with Rig(tmp_path, config, script) as rig:
         await rig.start()
         await rig.say("We ship on Friday.")
-        await rig.send(rig.page, type="action", name="stop")
-        done = await rig.wait("done")
+        done = await rig.stop()
         assert "- Opening" in Path(done["folder"], "summary.md").read_text()
         assert script.calls == []
 
@@ -150,8 +145,7 @@ async def test_cap_03_private_leaves_no_file_and_calls_local_only(
         before = len(script.calls)
         await rig.say("This part is private.", start=4)
         await rig.send(rig.page, type="label_voice", voice="v1", name="Anna")
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()
         assert {name for name, _ in script.calls[before:]} == {"local"}
         assert not any(m.get("type") == "label" for m in rig.speech.texts)
         await rig.send(rig.page, type="label_voice", voice="v1", name="Boris")  # no person file
@@ -209,9 +203,8 @@ async def test_arch_02_killed_hub_continues_from_the_log(
         # The recovered meeting listens again by itself.
         await asyncio.wait_for(rig.speech.connected.wait(), 2)
         await rig.say("And then we rest.", start=1)
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
-    phrases = [e for e in read_log(log) if e["type"] == "phrase"]
+        await rig.stop()
+    phrases = logged(log, "phrase")
     assert [p["text"] for p in phrases] == [
         "We ship on Friday.",
         "The rollback is a flag.",
@@ -287,7 +280,7 @@ async def test_win_08_company_calls_only_its_listed_providers(
     script.down = {"local"}
     await say(meeting, 0, "Hello")
     await meeting.finish()
-    calls = [e for e in read_log(meeting.log.path) if e["type"] == "call"]
+    calls = logged(meeting.log.path, "call")
     assert calls and {c["provider"] for c in calls} == {"local"}
     assert all("error" in c for c in calls)
 
@@ -326,8 +319,7 @@ async def test_an_interview_runs_in_the_interview_profile(tmp_path: Path, script
         await rig.start(title="Acme", profile="company", kind="interview")
         assert rig.last_state()["profile"] == "interview"
         await rig.say("Tell us about your last project.")
-        await rig.send(rig.page, type="action", name="stop")
-        done = await rig.wait("done")
+        done = await rig.stop()
     assert done["profile"] == "interview"
     assert {name for name, _ in script.calls} == {"outside"}  # none of the Company providers
     assert brief.preset(config.kb, "Acme") == {
@@ -404,8 +396,7 @@ async def test_a_meeting_from_sound_with_voices_you_name(tmp_path: Path, script:
         ]
         assert [m["name"] for m in rig.messages if m["type"] == "alert"] == ["Artur"]
         await rig.send(rig.page, type="label_voice", voice="v2", name="Boris")
-        await rig.send(rig.page, type="action", name="stop")
-        done = await rig.wait("done")
+        done = await rig.stop()
     assert {"type": "label", "voice": "v2", "name": "Boris"} in fake.texts
     assert fake.texts[-1] == {"type": "end"}
     transcript = Path(done["folder"], "transcript.md").read_text()
@@ -519,8 +510,7 @@ async def test_the_report_button_writes_the_report_into_the_meeting_folder(
     async with Rig(tmp_path, config, script) as rig:
         await rig.start(title="Mobile sync")
         await rig.speech.say("others", "v1", "We ship on Friday.", 0, end=0.5)
-        await rig.send(rig.page, type="action", name="stop")
-        done = await rig.wait("done")
+        done = await rig.stop()
         await rig.send(rig.page, type="report", full=False)
         written = await rig.wait("report")
     folder = Path(done["folder"])
@@ -549,8 +539,7 @@ async def test_win_11_the_last_preset_of_a_title_is_offered(
 ) -> None:
     async with Rig(tmp_path, config, script) as rig:
         await rig.start(title="Acme", kind="interview")
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()
         rig.messages.clear()
         await rig.send(rig.page, type="brief", title="Acme", profile="company")
         assert (await rig.wait("brief"))["preset"] == {
@@ -564,8 +553,7 @@ async def test_win_11_the_last_preset_of_a_title_is_offered(
     # A private meeting leaves no trace of its title.
     async with Rig(tmp_path, config, Script()) as rig:
         await rig.start(title="Secret", profile="private")
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()
     assert "Secret" not in (config.kb / "presets.json").read_text()
 
 

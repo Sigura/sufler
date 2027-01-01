@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from conftest import LOCAL, OUTSIDE, Script, batched, say
+from conftest import LOCAL, OUTSIDE, Script, batched, logged, say
 
 from sufler import keeper
 from sufler.config import Profile, ProviderConfig
@@ -30,7 +30,7 @@ async def test_a_phrase_that_arrives_out_of_order_is_no_silence_and_no_search_ti
 ) -> None:
     await say(meeting, 10, "We ship on Friday")
     await say(meeting, 9, "Yes, Friday", name="You")
-    flags = [e for e in read_log(meeting.log.path) if e["type"] == "flag"]
+    flags = logged(meeting.log.path, "flag")
     assert flags == []
     meeting._last_search = "12:00:10.0"
     assert not meeting._search_due("12:00:09.0")
@@ -140,7 +140,7 @@ async def test_sec_07_compact_form_is_exact_and_written_once(
     script.keeper = [{"op": "new", "title": "Hiring"}]
     await talk(meeting, 8, 2, "Hiring talk")
     await meeting.finish()
-    compacts = [e for e in read_log(meeting.log.path) if e["type"] == "compact"]
+    compacts = logged(meeting.log.path, "compact")
     first = [c for c in compacts if c["section"] == 1]
     assert len(first) == 1
     assert len(first[0]["lines"]) == 2
@@ -194,7 +194,7 @@ async def test_sec_01_a_change_of_topic_raises_a_shift_flag(
     for i in range(6):
         await say(meeting, i * 4, f"The budget, part {i}")
     await say(meeting, 24, "Now hiring: two engineers")
-    flags = [e for e in read_log(meeting.log.path) if e["type"] == "flag"]
+    flags = logged(meeting.log.path, "flag")
     assert [(f["phrase"], f["reason"]) for f in flags] == [(7, "shift")]
     assert set(asked) == {"local"}  # only a provider with an embedding model is asked
     embeds = [e for e in read_log(meeting.log.path) if e.get("stage") == "embed"]

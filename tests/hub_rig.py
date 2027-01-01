@@ -171,6 +171,11 @@ class Rig:
             await asyncio.sleep(0.05)
         raise AssertionError(f"no '{kind}' message; got {[m['type'] for m in self.messages]}")
 
+    async def stop(self) -> dict[str, Any]:
+        """Stops the call and returns its done message."""
+        await self.send(self.page, type="action", name="stop")
+        return await self.wait("done")
+
     def last_state(self) -> dict[str, Any]:
         return [m for m in self.messages if m["type"] == "state"][-1]
 

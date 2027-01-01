@@ -6,11 +6,11 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-from conftest import Script, say
+from conftest import Script, logged, say
 
 from sufler import coding
 from sufler.config import Config
-from sufler.events import EventLog, read_log
+from sufler.events import EventLog
 from sufler.meeting import Meeting
 from sufler.provider import Gate
 
@@ -30,7 +30,7 @@ def interview(tmp_path: Path, config: Config, script: Script, kind: str = "inter
 
 
 def events(m: Meeting, kind: str) -> list[dict[str, Any]]:
-    return [e for e in read_log(m.log.path) if e["type"] == kind]
+    return logged(m.log.path, kind)
 
 
 async def settle(m: Meeting) -> None:

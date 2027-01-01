@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-from conftest import Script, until
+from conftest import Script, logged, until
 from hub_rig import FakeSpeech, Rig, free_port
 from websockets.asyncio.server import Server, serve
 
@@ -21,7 +21,6 @@ from sufler.config import (
     Settings,
     SpeechConfig,
 )
-from sufler.events import read_log
 
 
 def test_speech_runs_on_the_best_option_the_laptop_has() -> None:
@@ -73,8 +72,7 @@ async def test_a_call_moves_from_the_laptop_cpu_to_the_server_and_keeps_both_voi
             await asyncio.sleep(0.05)
             # The third connection: the laptop's kept second and its call came first.
             await rig.send(rig.page, type="label_voice", voice="v1/3", name="Boris")
-            await rig.send(rig.page, type="action", name="stop")
-            done = await rig.wait("done")
+            done = await rig.stop()
         finally:
             listening.close()
             await listening.wait_closed()
@@ -192,8 +190,7 @@ async def test_dismiss_keeps_the_cpu_out_of_the_call_and_always_hq_out_of_every_
         assert rig.last_state()["speech"] == "keep" and not rig.last_state()["cpu_ask"]
         assert rig.speech.ws is None
         assert not (config.kb / "settings.json").exists()  # Dismiss is for this call only
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()
     config.kb.mkdir(parents=True, exist_ok=True)
     (config.kb / "settings.json").write_text('{"speech_check_s": 5}')
     (tmp_path / "hq").mkdir()
@@ -203,8 +200,7 @@ async def test_dismiss_keeps_the_cpu_out_of_the_call_and_always_hq_out_of_every_
         assert rig.last_state()["cpu_ask"]
         await rig.send(rig.page, type="always_hq")
         assert not rig.last_state()["cpu_ask"]
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()
     saved = config_module.load_settings(config.kb)
     assert saved.always_hq and saved.speech_check_s == 5
     hq = replace(config, settings=saved)
@@ -265,8 +261,7 @@ async def test_sound_kept_on_battery_gets_its_text_when_mains_power_comes(
         assert [p["text"] for p in kept] == ["The budget is approved."]
         assert rig.hub.meeting.outline.view()[-1]["title"].startswith("Kept sound, ")
         assert rig.hub.meeting.outline.view()[-1]["open"] is False  # the talk goes on before it
-        await rig.send(rig.page, type="action", name="stop")
-        done = await rig.wait("done")
+        done = await rig.stop()
     transcript = (Path(done["folder"]) / "transcript.md").read_text()
     assert "The budget is approved." in transcript
     assert not (tmp_path / "kept").exists() or not list((tmp_path / "kept").iterdir())
@@ -283,8 +278,7 @@ async def test_a_call_stopped_with_kept_sound_writes_its_files_once_the_text_is_
     ) as rig:
         await rig.send(rig.page, type="start", title="Sync")
         assert len(await kept_spans(rig)) == 1
-        await rig.send(rig.page, type="action", name="stop")
-        done = await rig.wait("done")
+        done = await rig.stop()
         assert done["waiting"] and rig.last_state()["waiting"] == 1
         assert rig.hub.meeting is None  # another call can start
         folder = next((config.kb / "meetings").glob("*/*/*"))
@@ -314,8 +308,7 @@ async def test_a_hub_restarted_while_a_call_waits_for_its_kept_sound_goes_on_wai
     async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=False)) as rig:
         await rig.send(rig.page, type="start", title="Sync")
         assert len(await kept_spans(rig)) == 1
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()
     folder = next((config.kb / "meetings").glob("*/*/*"))
     assert not (folder / "summary.md").exists()
     restarted = Rig(tmp_path, config, script)
@@ -337,8 +330,7 @@ async def test_a_call_made_private_later_deletes_the_sound_kept_before(
         assert len(await kept_spans(rig)) == 1
         await rig.send(rig.page, type="action", name="private")
         assert await kept_spans(rig) == []
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()
     assert not list((tmp_path / "kept").iterdir())
 
 
@@ -347,8 +339,7 @@ async def stopped_with_kept_sound(tmp_path: Path, config: Config, script: Script
     async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=False)) as rig:
         await rig.send(rig.page, type="start", title="Sync")
         assert len(await kept_spans(rig)) == 1
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()
     return next((config.kb / "meetings").glob("*/*/*"))
 
 
@@ -376,7 +367,7 @@ async def test_kept_sound_that_cannot_be_decrypted_is_deleted_and_logged(
             await asyncio.sleep(0.05)
     assert (folder / "summary.md").exists()
     assert not list((tmp_path / "kept").iterdir())
-    lost = [e for e in read_log(folder / "events.jsonl") if e["type"] == "kept_lost"]
+    lost = logged(folder / "events.jsonl", "kept_lost")
     assert [e["reason"] for e in lost] == ["it could not be decrypted with the current key"]
 
 
@@ -391,8 +382,7 @@ async def test_kept_sound_stops_at_its_limit_and_the_window_says_so(
         state = rig.last_state()
         assert state["kept_full"] is True and state["kept_max_mb"] == 0.04
         assert 0 < state["kept_mb"] <= 0.04
-        await rig.send(rig.page, type="action", name="stop")
-        await rig.wait("done")
+        await rig.stop()
     assert sum(p.stat().st_size for p in (tmp_path / "kept").glob("*/*.kept")) <= 0.04 * 2**20
 
 
@@ -412,5 +402,5 @@ async def test_kept_sound_older_than_its_age_is_deleted_at_start_and_said(
         assert "older than 7 days was deleted" in rig.hub._state()["kept_notice"]
     assert rig.speech.bytes == {0: 0, 1: 0}  # the old sound never went to the service
     assert not list((tmp_path / "kept").iterdir())
-    lost = [e for e in read_log(folder / "events.jsonl") if e["type"] == "kept_lost"]
+    lost = logged(folder / "events.jsonl", "kept_lost")
     assert [e["reason"] for e in lost] == ["it was older than 7 days"]
