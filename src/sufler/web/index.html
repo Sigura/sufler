@@ -54,13 +54,12 @@
   header.late { background: rgb(255 93 93 / 18%); border-bottom-color: var(--red); }
   #warn { padding: 7px 16px; color: var(--amber); background: rgb(255 200 87 / 8%);
           border-bottom: 1px solid var(--line); font-size: 0.85em; }
-  #offer, #done { width: min(720px, calc(100% - 32px)); margin: 16px auto 0; }
+  #offer, #done { display: none; width: min(720px, calc(100% - 32px)); margin: 16px auto 0; padding: 16px 18px;
+                  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
   #offer .call { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
   #offer .call input { flex: 1; min-width: 12em; }
   #offer-note { color: var(--amber); font-size: 0.85em; margin: 8px 0 0; }
   #offer-note:empty { display: none; }
-  #offer, #done { display: none; padding: 16px 18px; background: var(--panel);
-           border: 1px solid var(--line); border-radius: var(--radius); }
   #offer.show, #done.show { display: block; }
   #done { width: min(960px, calc(100% - 32px)); max-height: calc(100vh - 90px); overflow-y: auto; }
   #offer-title, #done-title { font-weight: 600; margin-bottom: 10px; }
@@ -139,7 +138,6 @@
   .details p { margin: 0 0 6px; }
   .details .example { color: var(--dim); }
   .details .example::before { content: "Example: "; color: var(--faint); }
-  .r3 .details .src { display: block; }
   .g-agenda { --g: var(--accent); } .g-last { --g: var(--amber); } .g-tasks { --g: var(--red); }
   .g-people { --g: var(--me); } .g-prep, .g-store { --g: var(--violet); } .g-talk { --g: var(--teal); }
   .tile { cursor: pointer; position: relative; }

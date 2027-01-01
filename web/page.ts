@@ -674,7 +674,7 @@ function setDebug(open: boolean): void {
   debug.hidden = !open;
   el("debug_open").classList.toggle("on", open);
   if (open) {
-    debug.style.top = `${document.querySelector("header")?.getBoundingClientRect().bottom ?? 52}px`;
+    debug.style.top = underHeader();
     debug.replaceChildren(node("div", "none", "Waiting for the numbers."));
   }
   send({ type: "debug", on: open });
@@ -1083,7 +1083,14 @@ function titleValue(): string {
 }
 
 function toggleHelp(): void {
-  el("help").hidden = !el("help").hidden;
+  const help = el("help");
+  help.hidden = !help.hidden;
+  if (!help.hidden) help.style.top = underHeader();
+}
+
+// The header wraps on a narrow window: a panel that opens below it starts at its bottom.
+function underHeader(): string {
+  return `${document.querySelector("header")?.getBoundingClientRect().bottom ?? 52}px`;
 }
 
 function undoDismiss(): void {
