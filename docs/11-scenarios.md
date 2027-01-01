@@ -168,11 +168,11 @@ The 2 seconds in code-16 is a first value to measure.
 
 ## Desktop
 
-Every scenario that touches the desktop (cap-01, cap-02, cap-04, cap-06, cap-07, cap-08, code-01, code-04, code-06, code-11, code-14, win-05) runs once per Desktop implementation.
+Every scenario that touches the desktop (cap-01, cap-02, cap-04, cap-06, cap-07, cap-08, code-01, code-04, code-06, code-11, code-14, code-16, win-05) runs on X11 and on Wayland.
 
 | ID | Situation | Passes when | Never |
 |---|---|---|---|
-| way-01 | the desktop scenarios on a Plasma 6 Wayland session | the same results as on X11 | a call to `wmctrl` or `xdotool` |
+| way-01 | a call on a Plasma 6 Wayland session: both sound streams, the extension's two hotkeys, a copy to the clipboard, a bound tab read | the same results as on X11 | a call to `wmctrl`, `xdotool` or `xclip` |
 
 ## Preparation
 

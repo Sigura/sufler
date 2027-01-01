@@ -42,10 +42,12 @@ Without a GPU the service uses GigaAM for Russian too, and whisper `small` for t
 
 ## Screen and selection
 
+Not built as a desktop reader: the extension reads the bound tab and takes its screenshots instead (below). Reading the desktop itself would need a different tool on X11 and on Wayland; the Wayland page lists them.
+
 | Signal | How | When |
 |---|---|---|
-| Active window title | `xdotool getactivewindow getwindowname` | on every change |
-| Selected text | `xclip -o -selection primary` | on change, limited to 4,000 characters |
+| Active window title | the desktop's own interface | on every change |
+| Selected text | the primary selection | on change, limited to 4,000 characters |
 | Screenshot | one frame of the bound task source; of the active window when nothing is bound | on `Task is here`, on `Ask now`, when the outline keeper marks a coding task, and while a task source is bound, as under Coding tasks |
 
 Screenshots are not sent all the time. That keeps the delay and the cost low, and it keeps unrelated windows out of the model.

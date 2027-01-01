@@ -55,6 +55,6 @@ Where a picture is read faster than words, the card shows one: a table, a diagra
 | Storage | text is kept until you ask to archive it; sound only while no speech service can take it, encrypted, and deleted as soon as its text is written; never for a Private call |
 | Memory | Markdown files are the source of truth; a rebuildable index beside them; OpenViking only if the index proves too weak |
 | Code | Python hub and speech service, TypeScript page |
-| Desktop | X11 now, Wayland behind the same interface later |
+| Desktop | X11 and Wayland alike: no call to the display server |
 | Screen share | the window stays on a screen you do not share |
 | Languages | English and Russian, mixed calls included; live subtitles for others' speech |

@@ -178,7 +178,7 @@ An interview has two views. The questions view is the tiles. The coding view giv
 | Place | you place it and it stays there; Sufler never moves it |
 | Type | large, with a dark theme |
 
-X11 cannot hide a window from screen capture, so keeping it on a screen you do not share is what keeps it out of the call.
+X11 cannot hide a window from screen capture, so keeping it on a screen you do not share is what keeps it out of the call. On Wayland, sharing one window keeps it out as well.
 
 ## Debug panel
 

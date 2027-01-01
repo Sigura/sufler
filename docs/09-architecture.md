@@ -100,7 +100,6 @@ Each stage reads some event types and writes others. A stage can be replaced wit
 | Interface | Implementations |
 |---|---|
 | Text source | sound; replay of a saved log |
-| Desktop | X11 now, Wayland later |
 | Provider | OpenAI-style API (OpenAI, DeepSeek, local server, GigaChat), Claude |
 | Translator | provider model, GigaChat, local translation models of `text2audio` |
 | Surface | the window, the page |
@@ -123,7 +122,7 @@ No sandbox runs the code (decided 2027-01-01): the strongest model a profile can
 
 ## Development
 
-The hub and the window are built and tested in a devbox container with a virtual display, KWin, the X11 window tools and virtual sound devices. devbox has no role for this today, so a `desktop` role has to be added to it first. What needs real monitors, Plasma's shortcuts or a real call is checked on the notebook afterwards.
+The hub and the window are built and tested in a devbox container with a virtual display, KWin and virtual sound devices. Sufler makes no call to the display server, so X11 in the container stands for Wayland too (see the Wayland page). What needs real monitors, Plasma's shortcuts or a real call is checked on the notebook afterwards.
 
 ## Dependencies to approve
 
