@@ -218,6 +218,19 @@ def decide(
     return [{"op": "sub", "id": new_id, "title": title, "parent": parent.id, "from": start}]
 
 
+def _list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _dicts(reply: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """The objects in a list of the reply; anything else the model put in it is skipped."""
+    return [item for item in _list(reply.get(key)) if isinstance(item, dict)]
+
+
+def _said(said: list[Event]) -> list[dict[str, str]]:
+    return [{"name": p["name"], "text": p["text"]} for p in said[-SAID_PHRASES:]]
+
+
 def _by_id(phrases: dict[int, Event], phrase_id: object) -> Event | None:
     return phrases.get(phrase_id) if isinstance(phrase_id, int) else None
 
@@ -225,10 +238,7 @@ def _by_id(phrases: dict[int, Event], phrase_id: object) -> Event | None:
 def marks(reply: dict[str, Any], batch: dict[int, Event], skills: set[str]) -> list[dict[str, Any]]:
     """A skill that is not in the pack's list is dropped; the mark stays."""
     out: list[dict[str, Any]] = []
-    listed = reply.get("marks")
-    for item in listed if isinstance(listed, list) else []:
-        if not isinstance(item, dict):
-            continue
+    for item in _dicts(reply, "marks"):
         phrase, mark = _by_id(batch, item.get("phrase")), item.get("mark")
         if not phrase or mark not in MARKS:
             continue
@@ -249,17 +259,13 @@ def talk_tiles(
     its phrase is dropped, and a subject left with none is no tile: later phrases could never
     give it a signal. The size comes from the marks of the phrase."""
     out: list[dict[str, Any]] = []
-    listed = reply.get("tiles")
-    for item in listed if isinstance(listed, list) else []:
-        if not isinstance(item, dict):
-            continue
+    for item in _dicts(reply, "tiles"):
         phrase, title = _by_id(batch, item.get("phrase")), item.get("title")
         if not phrase or not isinstance(title, str) or not title.strip():
             continue
-        raw = item.get("keys")
         keys = [
             k.strip()
-            for k in (raw if isinstance(raw, list) else [])
+            for k in _list(item.get("keys"))
             if isinstance(k, str)
             and k.strip()
             and said_in(k.strip().lower(), phrase["text"].lower())
@@ -282,7 +288,7 @@ def details_material(
         {
             "subject": subject,
             "note": note[:NOTE_CHARS],
-            "said": [{"name": p["name"], "text": p["text"]} for p in said[-SAID_PHRASES:]],
+            "said": _said(said),
             "documents": [{"id": n, **d} for n, d in enumerate(documents, 1)],
         },
         ensure_ascii=False,
@@ -295,8 +301,7 @@ def details(reply: dict[str, Any], documents: list[dict[str, str]]) -> dict[str,
     explain, example = reply.get("explain"), reply.get("example")
     if not isinstance(explain, str) or not explain.strip():
         return None
-    raw = reply.get("sources")
-    picked = [n for n in (raw if isinstance(raw, list) else []) if isinstance(n, int)]
+    picked = [n for n in _list(reply.get("sources")) if isinstance(n, int)]
     sources = [documents[n - 1] for n in dict.fromkeys(picked) if 0 < n <= len(documents)]
     found = {
         "explain": explain.strip(),
@@ -318,7 +323,7 @@ def order_material(tile: Event, context: str, said: list[Event], related: list[E
         {
             "subject": {k: tile.get(k) for k in ("title", "line", "keys")},
             "section": context,
-            "said": [{"name": p["name"], "text": p["text"]} for p in said[-SAID_PHRASES:]],
+            "said": _said(said),
             "related": [{k: t.get(k) for k in ("id", "title", "line")} for t in related],
         },
         ensure_ascii=False,
@@ -328,8 +333,7 @@ def order_material(tile: Event, context: str, said: list[Event], related: list[E
 def order(reply: dict[str, Any], related: list[str]) -> list[str]:
     """The related tiles in the model's order; an id it made up is dropped, and one it left out
     keeps its place after the ones it ordered."""
-    raw = reply.get("order")
-    picked = [i for i in (raw if isinstance(raw, list) else []) if i in related]
+    picked = [i for i in _list(reply.get("order")) if i in related]
     ordered = list(dict.fromkeys(picked))
     return ordered + [i for i in related if i not in ordered]
 
@@ -390,15 +394,11 @@ def compact(reply: dict[str, Any], phrases: dict[int, Event]) -> tuple[list[str]
     """Lines and facts of a compact form. A fact that is not in its phrase word for word,
     or a line with a number nobody said, is dropped: a changed number is worse than a
     missing one."""
-    raw_lines = reply.get("lines")
     said = "\n".join(p["text"] for p in phrases.values())
-    lines = [str(x).strip() for x in (raw_lines if isinstance(raw_lines, list) else [])][:2]
+    lines = [str(x).strip() for x in _list(reply.get("lines"))][:2]
     lines = [x for x in lines if all(said_in(n, said) for n in NUMBER.findall(x))]
     facts: list[Any] = []
-    raw_facts = reply.get("facts")
-    for item in raw_facts if isinstance(raw_facts, list) else []:
-        if not isinstance(item, dict):
-            continue
+    for item in _dicts(reply, "facts"):
         phrase, text = _by_id(phrases, item.get("phrase")), item.get("text")
         if (
             phrase
