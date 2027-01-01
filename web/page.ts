@@ -24,7 +24,7 @@ interface Message {
 const ALERT_MS = 8000;
 const ACTIONS = ["pause", "new_section", "undo_section", "private", "stop"];
 const SIZES: Record<string, string> = { word: "r0", sticker: "r1", card: "r2", large: "r3" };
-const GROUPS: Record<string, string> = { agenda: "Agenda", last: "Last time", tasks: "Your task", prep: "Prepared", talk: "From the talk" };
+const GROUPS: Record<string, string> = { agenda: "Agenda", last: "Last time", tasks: "Your task", prep: "Prepared", store: "From your notes", talk: "From the talk" };
 
 function el<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -72,6 +72,11 @@ let undoAt: { id: string; index: number } | null = null;
 // A gather waits up to ORDER_WAIT_MS for the hub to order the related tiles; sizes never wait.
 const ORDER_WAIT_MS = 300;
 let orderTimer = 0;
+
+function stopOrderTimer(): void {
+  window.clearTimeout(orderTimer);
+  orderTimer = 0;
+}
 const pinned = new Set<string>();
 // Tiles that came while one is gathered wait behind a counter, so the frame keeps its place.
 let waiting: string[] = [];
@@ -91,7 +96,7 @@ let autoAgenda = "";
 // Stop and Private cannot be undone: the first click arms them, a second within CONFIRM_MS acts.
 const CONFIRM_MS = 3000;
 const CONFIRM: Record<string, string> = { stop: "End call?", private: "Make private?" };
-let armed: { id: string; timer: number } | null = null;
+let armed: { id: string; timer: number; label: string } | null = null;
 let sectionCount = 0;
 let soundReady = false;
 let titleTimer = 0;
@@ -154,7 +159,7 @@ function showState(m: Message): void {
   callPack.value = String(m.pack ?? "");
   callPack.hidden = !inMeeting || m.kind !== "interview";
   for (const id of ACTIONS) el(id).hidden = !inMeeting;
-  el("undo_section").hidden = !inMeeting || sectionCount < 2;
+  showUndoSection();
   el("debug_open").hidden = !inMeeting;
   if (!inMeeting && debugOpen) setDebug(false);
   el("private").hidden = !inMeeting || m.profile === "private";
@@ -176,7 +181,7 @@ function showState(m: Message): void {
 
 // The form for the next call; its brief shows the tiles you would start with.
 function openForm(): void {
-  offer = el<HTMLInputElement>("title").value.trim();
+  offer = titleValue();
   showOffer();
   askBrief();
 }
@@ -439,8 +444,7 @@ function showPin(m: Message): void {
 function showFocus(m: Message): void {
   gathered = typeof m.tile === "string" ? { tile: m.tile, related: m.related as string[] } : null;
   if (!gathered) waiting = [];
-  window.clearTimeout(orderTimer);
-  orderTimer = 0;
+  stopOrderTimer();
   if (gathered && gathered.related.length > 1) orderTimer = window.setTimeout(orderCame, ORDER_WAIT_MS);
   layout(true); // your own click never waits for the pointer to leave
 }
@@ -449,8 +453,7 @@ function showFocus(m: Message): void {
 function orderCame(m?: Message): void {
   if (m && (!orderTimer || gathered?.tile !== m.tile)) return;
   if (m && gathered && Array.isArray(m.related)) gathered.related = m.related as string[];
-  window.clearTimeout(orderTimer);
-  orderTimer = 0;
+  stopOrderTimer();
   layout(true);
 }
 
@@ -607,7 +610,7 @@ function showAlert(label: string, text: string, info = false): void {
 // titles above the tiles, followed by the agenda items nobody has talked about yet.
 function showOutline(sections: Section[]): void {
   sectionCount = sections.length;
-  el("undo_section").hidden = !inMeeting || sectionCount < 2;
+  showUndoSection();
   const tops: { top: Section; subs: Section[] }[] = [];
   for (const s of sections) {
     if (s.level === 1 || !tops.length) tops.push({ top: s, subs: [] });
@@ -751,10 +754,7 @@ function showDone(m: Message): void {
   el("report-path").textContent = "";
   showTalk((m.sections as Talk[] | undefined) ?? []);
   el("talk-title").hidden = !talk.childElementCount;
-  tiles.replaceChildren();
-  outline.replaceChildren();
-  strip.replaceChildren();
-  subtitles.replaceChildren();
+  clearLive();
 }
 
 // A block's type size is chosen once, from its length, in 3 steps, and never changes after.
@@ -762,9 +762,11 @@ function sizeFor(text: string): string {
   return text.length < 300 ? "size-l" : text.length < 1500 ? "size-m" : "size-s";
 }
 
+const FENCE = /```[\w+-]*\n?/;
+
 // A solution is text with fenced code blocks: the code goes in <pre>, all through textContent.
 function solutionNodes(text: string): HTMLElement[] {
-  return text.split(/```[\w+-]*\n?/).map((part, i) => {
+  return text.split(FENCE).map((part, i) => {
     if (i % 2) {
       const pre = node("pre", "");
       pre.append(node("code", "", part.replace(/\n$/, "")));
@@ -795,7 +797,7 @@ function differing(mine: string[], theirs: string[]): Set<number> {
 
 function yourCode(t: CodeTab): HTMLElement {
   const lines = t.code.replace(/\n$/, "").split("\n");
-  const block = t.solution.split(/```[\w+-]*\n?/)[1];
+  const block = t.solution.split(FENCE)[1];
   const differs = block === undefined ? new Set<number>() : differing(lines, block.split("\n"));
   const box = node("div", "mine");
   const label = block === undefined ? "Your code" : differs.size ? `Your code · ${differs.size} of ${lines.length} lines differ from the solution` : "Your code · matches the solution";
@@ -807,7 +809,7 @@ function yourCode(t: CodeTab): HTMLElement {
 }
 
 function showCodeButtons(): void {
-  const open = codeOrder.filter((id) => codeTabs.has(id));
+  const open = openTabs();
   const button = el("code_view");
   button.hidden = !inMeeting || codeTabs.size === 0;
   button.textContent = codingView ? "Questions" : "Code";
@@ -857,7 +859,7 @@ function codeTab(t: CodeTab): HTMLElement {
 }
 
 function showCode(): void {
-  const open = codeOrder.filter((id) => codeTabs.has(id));
+  const open = openTabs();
   if (frontTab === null || !codeTabs.has(frontTab)) frontTab = open[0] ?? null;
   if (codingView && frontTab) unseen.delete(frontTab);
   patch(el("code-tabs"), open.map((id) => {
@@ -898,9 +900,24 @@ function showCode(): void {
   showCodeButtons();
 }
 
+function openTabs(): string[] {
+  return codeOrder.filter((id) => codeTabs.has(id));
+}
+
+// A new task or version waits behind a badge unless its tab is in front of you; a closed one
+// gets no badge.
+function markUnseen(id: string): void {
+  if (codeTabs.has(id) && (!codingView || frontTab !== id)) unseen.add(id);
+}
+
+// A closed tab keeps getting its updates, so Undo close brings it back as it is now.
+function knownTab(id: string): CodeTab | undefined {
+  return codeTabs.get(id) ?? closedTabs.find((c) => c.id === id);
+}
+
 function showCoding(m: Message): void {
   const id = String(m.tab);
-  const t = codeTabs.get(id);
+  const t = knownTab(id);
   if (m.op === "tab") {
     const text = String(m.text ?? "");
     codeTabs.set(id, { id, title: String(m.title), source: String(m.source), text, versions: 1, changes: [],
@@ -908,13 +925,13 @@ function showCoding(m: Message): void {
     codeOrder.push(id);
     // A new task waits behind a badge; the tab you read stays in front.
     if (frontTab === null) frontTab = id;
-    if (!codingView || frontTab !== id) unseen.add(id);
+    markUnseen(id);
   } else if (!t) {
     return;
   } else if (m.op === "version") {
     Object.assign(t, { text: String(m.text), versions: t.versions + 1, changes: (m.changes as string[]) ?? [],
       solution: "", streaming: "", unsolved: false });
-    if (!codingView || frontTab !== id) unseen.add(id);
+    markUnseen(id);
   } else if (m.op === "same") {
     t.marked += 1;
   } else if (m.op === "code") {
@@ -923,14 +940,12 @@ function showCoding(m: Message): void {
     Object.assign(t, { solution: String(m.text), streaming: "" });
   } else if (m.op === "unsolved") {
     t.unsolved = true;
-  } else if (m.op === "close") {
-    codeTabs.delete(id);
   }
   showCode();
 }
 
 function streamCoding(m: Message): void {
-  const t = codeTabs.get(String(m.tab));
+  const t = knownTab(String(m.tab));
   if (!t) return;
   t.streaming = m.clear === true ? "" : t.streaming + String(m.more ?? "");
   if (t.id === frontTab) showCode();
@@ -940,16 +955,13 @@ function receive(m: Message): void {
   switch (m.type) {
     case "state": showState(m); break;
     case "reset":
-      tiles.replaceChildren();
-      strip.replaceChildren();
-      subtitles.replaceChildren();
+      clearLive();
       expanded.clear();
       tileNodes.clear();
       order = [];
       talkSize.clear();
       gathered = null;
-      window.clearTimeout(orderTimer);
-      orderTimer = 0;
+      stopOrderTimer();
       canUndo = false;
       undoAt = null;
       pinned.clear();
@@ -967,7 +979,6 @@ function receive(m: Message): void {
       showCode();
       if (debugOpen) setDebug(false);
       debugTile = null;
-      outline.replaceChildren();
       talk.replaceChildren();
       el("done").classList.remove("show");
       break;
@@ -1036,10 +1047,30 @@ function connect(): void {
   };
 }
 
+function clearLive(): void {
+  for (const area of [tiles, outline, strip, subtitles]) area.replaceChildren();
+}
+
+function showUndoSection(): void {
+  el("undo_section").hidden = !inMeeting || sectionCount < 2;
+}
+
+function titleValue(): string {
+  return el<HTMLInputElement>("title").value.trim();
+}
+
+function toggleHelp(): void {
+  el("help").hidden = !el("help").hidden;
+}
+
+function undoDismiss(): void {
+  send({ type: "action", name: "undo_dismiss" });
+}
+
 function start(): void {
   if (offer === null || !soundReady) return;
   window.clearTimeout(titleTimer);
-  offer = el<HTMLInputElement>("title").value.trim();
+  offer = titleValue();
   send({ type: "start", title: offer, agenda: el<HTMLTextAreaElement>("agenda").value, ...preset() });
 }
 
@@ -1048,7 +1079,7 @@ function disarm(): void {
   window.clearTimeout(armed.timer);
   const button = el(armed.id);
   button.classList.remove("confirm");
-  button.textContent = armed.id === "stop" ? "Stop" : "Private";
+  button.textContent = armed.label;
   armed = null;
 }
 
@@ -1057,9 +1088,10 @@ for (const id of ACTIONS) {
     if (id in CONFIRM && armed?.id !== id) {
       disarm();
       const button = el(id);
+      const label = button.textContent ?? "";
       button.classList.add("confirm");
       button.textContent = CONFIRM[id];
-      armed = { id, timer: window.setTimeout(disarm, CONFIRM_MS) };
+      armed = { id, timer: window.setTimeout(disarm, CONFIRM_MS), label };
       return;
     }
     disarm();
@@ -1072,7 +1104,7 @@ function toggleCodeView(): void {
 }
 
 function nextTask(): void {
-  const open = codeOrder.filter((id) => codeTabs.has(id));
+  const open = openTabs();
   frontTab = open[(open.indexOf(frontTab ?? "") + 1) % open.length] ?? null;
   showCode();
 }
@@ -1110,9 +1142,9 @@ el("undo_close").addEventListener("click", () => {
   }
   showCode();
 });
-el("help_open").addEventListener("click", () => { el("help").hidden = !el("help").hidden; });
+el("help_open").addEventListener("click", toggleHelp);
 for (const id of ["confirm_cpu", "dismiss_cpu", "always_hq"]) el(id).addEventListener("click", () => send({ type: id }));
-el("undo_dismiss").addEventListener("click", () => send({ type: "action", name: "undo_dismiss" }));
+el("undo_dismiss").addEventListener("click", undoDismiss);
 el("start").addEventListener("click", start);
 el("debug_open").addEventListener("pointerdown", (event) => event.preventDefault()); // keeps the focus where it was
 el("debug_open").addEventListener("click", () => setDebug(!debugOpen));
@@ -1124,7 +1156,7 @@ el("title").addEventListener("input", () => {
   window.clearTimeout(titleTimer);
   titleTimer = window.setTimeout(() => {
     if (inMeeting || offer === null) return; // the call started, or ended, meanwhile
-    offer = el<HTMLInputElement>("title").value.trim();
+    offer = titleValue();
     presetPending = true;
     askBrief();
   }, TITLE_WAIT_MS);
@@ -1187,10 +1219,10 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && offer !== null && !(event.target instanceof HTMLTextAreaElement)) start();
   if (event.key === "Escape" && gathered) send({ type: "focus", tile: null });
   if (event.key === "`" && inMeeting && !typing) setDebug(!debugOpen);
-  if (event.key === "?" && !typing) el("help").hidden = !el("help").hidden;
+  if (event.key === "?" && !typing) toggleHelp();
   if (event.key === "Escape") el("help").hidden = true;
   if (canUndo && inMeeting && !typing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
-    send({ type: "action", name: "undo_dismiss" });
+    undoDismiss();
   }
   // Plain letters only: Ctrl+W would close the browser tab.
   const plain = !typing && !event.ctrlKey && !event.metaKey && !event.altKey;
