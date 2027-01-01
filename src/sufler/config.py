@@ -30,6 +30,7 @@ read = "en"
 # embed_model = "bge-m3"  # optional: the topic-shift flag; in the private profile, the index
 # local = true            # allowed only for a loopback or private address, or a host in local_hosts
 # vision_model = "local"  # optional: reads screenshots of a task; a llama-server with --mmproj
+# max_image_pixels = 2000000  # optional: a screenshot is shrunk to this, or cut into strips
 
 # [providers.deepseek]
 # url = "https://api.deepseek.com"
@@ -103,6 +104,7 @@ class ProviderConfig:
     dir: str = ""  # the text2audio checkout of a text2audio provider
     rpm: int = 0  # requests a minute the key allows, shared by providers of one url and key; 0: any
     vision_model: str = ""  # reads screenshots; none means this provider gets no image
+    max_image_pixels: int = 2_000_000  # the largest picture it is sent, width times height
 
     @property
     def can_chat(self) -> bool:
@@ -356,11 +358,17 @@ def load(path: Path = CONFIG_PATH) -> Config:
                     kind,
                     rpm=p.get("rpm", 0),
                     vision_model=p.get("vision_model", ""),
+                    max_image_pixels=p.get("max_image_pixels", 2_000_000),
                 )
         except KeyError as exc:
             raise ConfigError(f"{path}: provider '{name}' has no {exc}") from exc
         if not isinstance(provider.rpm, int) or provider.rpm < 0:
             raise ConfigError(f"{path}: provider '{name}' has rpm {provider.rpm!r}; give a count")
+        pixels = provider.max_image_pixels
+        if not isinstance(pixels, int) or isinstance(pixels, bool) or pixels < 100_000:
+            raise ConfigError(
+                f"{path}: provider '{name}' has max_image_pixels {pixels!r}; give at least 100000"
+            )
         remote = provider.kind != "text2audio" and not is_local_url(provider.url, local_hosts)
         if provider.local and remote:
             raise ConfigError(

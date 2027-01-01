@@ -53,6 +53,8 @@ const context = await chromium.launchPersistentContext(join(work, "profile"), {
     // A call app's host, served here, so the test can check that it is never read (code-12).
     "--host-resolver-rules=MAP meet.google.com 127.0.0.1",
     "--ignore-certificate-errors",
+    // A 200% screen: the screenshot is sent at one pixel per CSS pixel.
+    "--force-device-scale-factor=2",
   ],
 });
 const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
@@ -139,9 +141,22 @@ for (const name of ["monaco", "codemirror", "ace"]) {
   const page = await open(url);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://127.0.0.1:${port}` });
   await page.bringToFront();
+  // A selection: only it is read.
+  await page.evaluate(() => getSelection().selectAllChildren(document.getElementById("statement")));
   await shoot(url);
   await sleep(1500);
   say("copied", { url, clip: await page.evaluate(() => navigator.clipboard.readText()) });
+  // No selection, the mouse on a canvas: only the canvas is read, at the screen's pixels.
+  await page.evaluate(() => {
+    getSelection().removeAllRanges();
+    const c = Object.assign(document.createElement("canvas"), { width: 300, height: 100 });
+    c.style.cssText = "position:fixed;left:100px;top:300px;width:300px;height:100px";
+    document.body.append(c);
+  });
+  await page.mouse.move(250, 350);
+  await shoot(url);
+  await sleep(1500);
+  say("canvas", { url });
   await page.close();
 }
 
