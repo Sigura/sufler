@@ -138,8 +138,8 @@ An interview has two views. The questions view is the tiles. The coding view giv
 
 | Action | Effect |
 |---|---|
-| `Code` | switches to the coding view; the button shows how many tasks there are, with a badge for a new one |
-| `Next task` | brings the next coding tab to the front |
+| `Code` or `C` | switches to the coding view; the button shows how many tasks there are, with a badge for a new one |
+| `Next task` or `N` | brings the next coding tab to the front |
 | `Questions` | returns to the questions view |
 
 | Rule | Detail |
@@ -167,7 +167,7 @@ An interview has two views. The questions view is the tiles. The coding view giv
 | Check | the strongest model a profile can reach checks the code against the examples from the task; nothing runs the code (Architecture page); the tab says pass, fail or not checked |
 | Type size | chosen once for each block when it appears, from its length, in 3 fixed steps; a block on screen never changes size, and all text can be selected |
 | Languages | code and names in the language of the task; comments in the language you speak |
-| Close | a tab closes with a click; `Undo close` brings it back |
+| Close | a tab closes with its `×` or `W`; `Undo close` brings the closed tabs back, the last first |
 | Your own code | with the extension, the tab compares the code you type with the checked solution and marks where they differ |
 
 ## The window itself

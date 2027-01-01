@@ -103,8 +103,7 @@ let codeOrder: string[] = [];
 let frontTab: string | null = null;
 let codingView = false;
 const unseen = new Set<string>();
-let lastClosed: string | null = null;
-const closedTabs = new Map<string, CodeTab>();
+const closedTabs: CodeTab[] = [];  // Undo close brings back the last one first
 const TITLE_WAIT_MS = 400;
 
 function send(message: object): void {
@@ -815,50 +814,87 @@ function showCodeButtons(): void {
   button.append(node("span", "count", codingView || !open.length ? "" : String(open.length)));
   button.classList.toggle("badge", !codingView && unseen.size > 0);
   el("next_task").hidden = !codingView || open.length < 2;
-  el("undo_close").hidden = !codingView || lastClosed === null;
+  el("undo_close").hidden = !codingView || closedTabs.length === 0;
   document.querySelector("main")?.classList.toggle("coding", codingView && inMeeting);
+}
+
+// Only the parts whose content changed are replaced: the extension reports after each typing
+// pause and a solution streams in, and rebuilding the rest would drop your selection in it.
+interface Part { key: string; sig: string; make: () => HTMLElement }
+
+function patch(box: HTMLElement, parts: Part[]): void {
+  const old = new Map([...box.children].map((c) => [(c as HTMLElement).dataset.part, c as HTMLElement]));
+  let prev: HTMLElement | null = null;
+  for (const p of parts) {
+    let n = old.get(p.key);
+    old.delete(p.key);
+    if (!n || n.dataset.sig !== p.sig) {
+      const fresh = p.make();
+      fresh.dataset.part = p.key;
+      fresh.dataset.sig = p.sig;
+      if (n) n.replaceWith(fresh);
+      else if (prev) prev.after(fresh);
+      else box.prepend(fresh);
+      n = fresh;
+    }
+    prev = n;
+  }
+  for (const n of old.values()) n.remove();
+}
+
+function codeTab(t: CodeTab): HTMLElement {
+  const tab = node("div", t.id === frontTab ? "tab front" : "tab");
+  const name = node("button", "name");
+  name.dataset.tab = t.id;
+  if (unseen.has(t.id)) name.append(node("span", "new"));
+  name.append(node("span", "", t.title));
+  const close = node("button", "close", "×");
+  close.dataset.close = t.id;
+  close.title = "Close this tab (W)";
+  close.setAttribute("aria-label", `Close ${t.title}`);
+  tab.append(name, close);
+  return tab;
 }
 
 function showCode(): void {
   const open = codeOrder.filter((id) => codeTabs.has(id));
   if (frontTab === null || !codeTabs.has(frontTab)) frontTab = open[0] ?? null;
   if (codingView && frontTab) unseen.delete(frontTab);
-  el("code-tabs").replaceChildren(...open.map((id) => {
+  patch(el("code-tabs"), open.map((id) => {
     const t = codeTabs.get(id) as CodeTab;
-    const tab = node("button", id === frontTab ? "tab front" : "tab");
-    tab.dataset.tab = id;
-    if (unseen.has(id)) tab.append(node("span", "new"));
-    tab.append(node("span", "", t.title));
-    const close = node("span", "close", "×");
-    close.dataset.close = id;
-    close.title = "Close this tab";
-    tab.append(close);
-    return tab;
+    return { key: id, sig: JSON.stringify([t.title, id === frontTab, unseen.has(id)]), make: () => codeTab(t) };
   }));
-  const body = el("code-body");
   const t = frontTab ? codeTabs.get(frontTab) : undefined;
-  if (!t) {
-    body.replaceChildren();
-  } else {
-    const parts: HTMLElement[] = [];
+  const parts: Part[] = [];
+  if (t) {
     const from = { extension: "from the bound tab", screenshot: "from a screenshot", speech: "heard", selection: "from the selection" };
     const version = t.versions > 1 ? ` · version ${t.versions}` : "";
-    parts.push(node("div", "source", `${from[t.source as keyof typeof from] ?? t.source}${version}`));
-    if (t.marked) parts.push(node("div", "marked", `shown again ${t.marked}×`));
-    parts.push(node("div", `task ${t.size}`, t.text));
-    if (t.changes.length) {
-      const changes = node("div", "changes");
-      for (const line of t.changes) changes.append(node("div", line.startsWith("+") ? "add" : "del", line));
-      parts.push(changes);
+    const source = `${from[t.source as keyof typeof from] ?? t.source}${version}`;
+    // Each key carries the tab, so another tab in front replaces every part.
+    const key = (name: string): string => `${t.id}:${name}`;
+    parts.push({ key: key("source"), sig: source, make: () => node("div", "source", source) });
+    if (t.marked) {
+      const marked = `shown again ${t.marked}×`;
+      parts.push({ key: key("marked"), sig: marked, make: () => node("div", "marked", marked) });
     }
-    const solution = node("div", "solution size-m");
+    parts.push({ key: key("task"), sig: t.text, make: () => node("div", `task ${t.size}`, t.text) });
+    if (t.changes.length) {
+      parts.push({ key: key("changes"), sig: t.changes.join("\n"), make: () => {
+        const changes = node("div", "changes");
+        for (const line of t.changes) changes.append(node("div", line.startsWith("+") ? "add" : "del", line));
+        return changes;
+      } });
+    }
     const text = t.solution || t.streaming;
-    if (text) solution.append(...solutionNodes(text));
-    else solution.append(node("p", "waiting", t.unsolved ? "No model answered." : "Solving…"));
-    parts.push(solution);
-    if (t.code) parts.push(yourCode(t));
-    body.replaceChildren(...parts);
+    parts.push({ key: key("solution"), sig: text || String(t.unsolved), make: () => {
+      const solution = node("div", "solution size-m");
+      if (text) solution.append(...solutionNodes(text));
+      else solution.append(node("p", "waiting", t.unsolved ? "No model answered." : "Solving…"));
+      return solution;
+    } });
+    if (t.code) parts.push({ key: key("mine"), sig: `${t.code}\0${t.solution}`, make: () => yourCode(t) });
   }
+  patch(el("code-body"), parts);
   showCodeButtons();
 }
 
@@ -924,7 +960,8 @@ function receive(m: Message): void {
       sectionCount = 0;
       codeTabs.clear();
       codeOrder = [];
-      frontTab = lastClosed = null;
+      frontTab = null;
+      closedTabs.length = 0;
       codingView = false;
       unseen.clear();
       showCode();
@@ -1029,25 +1066,34 @@ for (const id of ACTIONS) {
     send({ type: "action", name: id });
   });
 }
-el("code_view").addEventListener("click", () => {
+function toggleCodeView(): void {
   codingView = !codingView;
   showCode();
-});
-el("next_task").addEventListener("click", () => {
+}
+
+function nextTask(): void {
   const open = codeOrder.filter((id) => codeTabs.has(id));
   frontTab = open[(open.indexOf(frontTab ?? "") + 1) % open.length] ?? null;
   showCode();
-});
+}
+
+// Closed here only: the log keeps the task, and Undo close brings the tab back.
+function closeTab(id: string): void {
+  const t = codeTabs.get(id);
+  if (!t) return;
+  closedTabs.push(t);
+  codeTabs.delete(id);
+  if (frontTab === id) frontTab = null;
+  showCode();
+}
+
+el("code_view").addEventListener("click", toggleCodeView);
+el("next_task").addEventListener("click", nextTask);
 el("code-tabs").addEventListener("click", (event) => {
   const target = event.target as HTMLElement;
   const close = target.closest<HTMLElement>("[data-close]")?.dataset.close;
   if (close) {
-    // Closed here only: the log keeps the task, and Undo close brings the tab back.
-    closedTabs.set(close, codeTabs.get(close) as CodeTab);
-    codeTabs.delete(close);
-    lastClosed = close;
-    if (frontTab === close) frontTab = null;
-    showCode();
+    closeTab(close);
     return;
   }
   const id = target.closest<HTMLElement>("[data-tab]")?.dataset.tab;
@@ -1057,13 +1103,11 @@ el("code-tabs").addEventListener("click", (event) => {
   }
 });
 el("undo_close").addEventListener("click", () => {
-  const t = lastClosed ? closedTabs.get(lastClosed) : undefined;
+  const t = closedTabs.pop();
   if (t) {
     codeTabs.set(t.id, t);
-    closedTabs.delete(t.id);
     frontTab = t.id;
   }
-  lastClosed = null;
   showCode();
 });
 el("help_open").addEventListener("click", () => { el("help").hidden = !el("help").hidden; });
@@ -1147,6 +1191,14 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") el("help").hidden = true;
   if (canUndo && inMeeting && !typing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
     send({ type: "action", name: "undo_dismiss" });
+  }
+  // Plain letters only: Ctrl+W would close the browser tab.
+  const plain = !typing && !event.ctrlKey && !event.metaKey && !event.altKey;
+  if (plain && inMeeting && codeTabs.size > 0) {
+    const key = event.key.toLowerCase();
+    if (key === "c") toggleCodeView();
+    if (key === "n" && codingView) nextTask();
+    if (key === "w" && codingView && frontTab) closeTab(frontTab);
   }
   if (hovered && inMeeting && !typing && tileNodes.has(hovered)) {
     if (event.key === "p" || event.key === "P") send({ type: "pin", tile: hovered });

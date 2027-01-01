@@ -94,7 +94,7 @@ Every action is a button in the top bar and a large button on the phone page. Th
 | Catch me up | 3 lines on the last 5 minutes |
 | New section | force a section boundary |
 | Deselect | let go of the gathered tile |
-| Undo close | reopen the last closed coding tab |
+| Undo close | reopen the closed coding tabs, the last first |
 | Pause | stop listening until pressed again |
 | Private | this meeting is not stored and uses the local model only |
 | Forget 2 minutes | remove the last 2 minutes from the screen and the knowledge base |
