@@ -104,7 +104,8 @@ def ask(url: str, model: str, key_env: str, png: str) -> tuple[str, float]:
         start = time.monotonic()
         try:
             reply = json.load(urllib.request.urlopen(req, timeout=180))
-            return reply["choices"][0]["message"]["content"], time.monotonic() - start
+            # A reply of reasoning only has no content: an empty answer, scored as one.
+            return reply["choices"][0]["message"]["content"] or "", time.monotonic() - start
         except urllib.error.HTTPError as e:
             # A cloud key allows some requests a minute: wait for one to free up, as a call would.
             if e.code != 429 or attempt == 3:
@@ -128,7 +129,7 @@ for target in targets:
         ref = norm(p["text"])
         try:
             answer, seconds = ask(url, model, key_env, f"{work}/{p['name']}.png")
-        except (urllib.error.URLError, TimeoutError, KeyError) as e:
+        except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as e:
             print(f"   {p['name']}: no answer: {e}")
             failed += 1
             continue
