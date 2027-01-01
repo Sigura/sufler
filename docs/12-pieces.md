@@ -7,7 +7,7 @@ Each piece is useful alone and ends with its scenarios passing.
 | 0. Fixtures | the recordings every scenario needs | none; it ends when the fixtures exist. The caption-printing extension of the first plan is dropped |
 | 1. Hub with the event log, bare page, replay mode, one provider adapter for the summary, the Company and Private profiles | text from a replayed log, and from live sound once piece 7 is in; the name alert; `transcript.md` and `summary.md` after each meeting, with meeting text sent only where its profile allows | cap-03, cap-05, win-08, kb-06, arch-01, arch-02 |
 | 2. Outline with agenda | sections | sec-01 to sec-07 |
-| 3. The window: presets, cards at levels 0 and 1, default pack | answers from one provider with the local fallback | ans-01, ans-02, ans-05, ans-06, ans-07, ans-08, ans-11, win-01, win-05, win-07, win-09, win-11, win-17, ui-01, ui-03, ui-05, arch-04 |
+| 3. The window: presets, cards at levels 0 and 1, default pack | answers from one provider with the local fallback | ans-01, ans-02, ans-05, ans-06, ans-07, ans-11, win-01, win-05, win-07, win-09, win-11, win-17, ui-01, ui-03, ui-05, arch-04 |
 | 4. Gather and divide, the deep dive sub agent, the card limit, pin and dismiss | tiles that grow and do not pile up | win-02, win-03, win-04, win-10, win-15, win-16 |
 | 5. Coding tasks: capture from the bound task source by screenshot and selection, tabs, solving, checker | the coding space | code-01 to code-11, code-14, win-13, win-18, win-19 |
 | 5b. Coding page extension (optional), needs piece 5 | the task and the whole code read from the bound tab, each change sent to the hub, your code compared with the checked solution | code-12, code-13, code-15, code-16, code-17 |
