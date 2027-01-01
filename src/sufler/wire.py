@@ -67,6 +67,10 @@ def _post(provider: ProviderConfig, path: str, body: dict[str, Any]) -> Any:
         return json.load(response)
 
 
+def _tokens(reply: Any, default: int = 0) -> int:
+    return int((reply.get("usage") or {}).get("total_tokens", default))
+
+
 def _answer(provider: ProviderConfig, reply: Any) -> tuple[str, int]:
     try:
         content = reply["choices"][0]["message"]["content"] or ""
@@ -74,7 +78,7 @@ def _answer(provider: ProviderConfig, reply: Any) -> tuple[str, int]:
         raise ProviderError(
             f"{provider.name} sent an unexpected answer: {str(reply)[:300]}"
         ) from exc
-    return content, int((reply.get("usage") or {}).get("total_tokens", 0))
+    return content, _tokens(reply)
 
 
 def _stream(
@@ -101,7 +105,7 @@ def _stream(
             chunk = json.loads(data)
             if not isinstance(chunk, dict):
                 raise ProviderError(f"{provider.name} sent an unexpected chunk: {data[:300]}")
-            tokens = int((chunk.get("usage") or {}).get("total_tokens", tokens))
+            tokens = _tokens(chunk, tokens)
             for choice in chunk.get("choices") or []:
                 piece = (choice.get("delta") or {}).get("content")
                 if piece:
@@ -165,9 +169,4 @@ def embed_batch(provider: ProviderConfig, texts: list[str]) -> tuple[list[list[f
         ) from exc
     if len(vectors) != len(texts):
         raise ProviderError(f"{provider.name} sent {len(vectors)} embeddings for {len(texts)}")
-    return vectors, int((reply.get("usage") or {}).get("total_tokens", 0))
-
-
-def embed_many(provider: ProviderConfig, texts: list[str]) -> list[list[float]]:
-    """The embeddings of a batch of texts, in their order."""
-    return embed_batch(provider, texts)[0]
+    return vectors, _tokens(reply)

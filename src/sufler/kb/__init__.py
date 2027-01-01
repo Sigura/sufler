@@ -170,7 +170,7 @@ class KB:
         found = (root / path).resolve()
         if not found.is_relative_to(root):
             return None
-        if any(p.startswith(".") for p in found.relative_to(root).parts):
+        if index.dotted(found, root):
             return None
         return found
 
@@ -181,9 +181,7 @@ class KB:
         root = self.root.resolve()
         if found.is_dir():
             files = sorted(found.rglob("*.md"), key=lambda p: (-p.stat().st_mtime, p))
-            files = [
-                p for p in files if not any(x.startswith(".") for x in p.relative_to(root).parts)
-            ]
+            files = [p for p in files if not index.dotted(p, root)]
         else:
             files = [found] if found.is_file() else []
         meetings: dict[Path, dict[str, str]] = {}

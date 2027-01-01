@@ -8,14 +8,14 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from functools import cache, partial
+from functools import cache
 from pathlib import Path
 
 import numpy as np
 import snowballstemmer
 
 from ..config import Config, Machine, ProviderConfig, on_battery_cpu
-from ..wire import embed_many
+from ..wire import embed_batch
 
 INDEX_DIR = ".index"
 DB_NAME = "index.sqlite"
@@ -34,6 +34,7 @@ SKIPPED = ("packs",)
 UNSCOPED = "private"
 
 Embed = Callable[[list[str]], list[list[float]]]
+EmbedBatch = Callable[[ProviderConfig, list[str]], tuple[list[list[float]], int]]
 
 SCHEMA = """
 create table if not exists meta(key text primary key, value text not null);
@@ -256,10 +257,15 @@ def _head(f: _File, part: Part) -> str:
     return "\n".join(x for x in (f.title, part.heading, ", ".join(f.keys)) if x)
 
 
+def dotted(path: Path, root: Path) -> bool:
+    """Whether a folder or file on the way from `root` to `path` is hidden, like `.git`."""
+    return any(p.startswith(".") for p in path.relative_to(root).parts)
+
+
 def _files(kb: Path) -> Iterator[Path]:
     for path in sorted(kb.rglob("*.md")):
         rel = path.relative_to(kb).parts
-        if rel[0] not in SKIPPED and not any(p.startswith(".") for p in rel):
+        if rel[0] not in SKIPPED and not dotted(path, kb):
             yield path
 
 
@@ -387,12 +393,16 @@ def query_provider(config: Config, model: str) -> ProviderConfig | None:
     return next((p for p in config.profile("private").providers if p.embed_model == model), None)
 
 
-def embedder(config: Config) -> tuple[str, Embed | None]:
-    """The model the index is embedded with, and how."""
+def embedder(config: Config, batch: EmbedBatch = embed_batch) -> tuple[str, Embed | None]:
+    """The model the index is embedded with, and how; `batch` makes the request."""
     provider = embedding_provider(config)
     if not provider:
         return "", None
-    return provider.embed_model, partial(embed_many, provider)
+
+    def embed(texts: list[str]) -> list[list[float]]:
+        return batch(provider, texts)[0]
+
+    return provider.embed_model, embed
 
 
 class Index:

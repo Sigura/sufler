@@ -113,7 +113,7 @@ def scan(kb: KB, path: Path, pack: str) -> list[Row]:
     knowledge base is skipped too."""
     path = path.resolve()
     found = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
-    found = [p for p in found if not any(x.startswith(".") for x in p.relative_to(path).parts)]
+    found = [p for p in found if not index.dotted(p, path)]
     notes = kb._docs("notes")
     mine = [d for d in notes if d.path.startswith(f"notes/{pack}/")]
     copies = {d.front["source"]: d for d in mine if d.front.get("source")}

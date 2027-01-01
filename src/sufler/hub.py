@@ -33,7 +33,6 @@ from .config import (
     SETTINGS_NAME,
     Config,
     Machine,
-    ProviderConfig,
     machine_for,
 )
 from .events import Event, EventLog, clock, read_log, spawn
@@ -445,17 +444,10 @@ class Hub:
         provider = kb_index.embedding_provider(self.config)
         if kb_index.embeds_on_battery(provider, self.machine()):
             return
-        spawn(self._index_now(provider), self.indexing)
+        spawn(self._index_now(), self.indexing)
 
-    async def _index_now(self, provider: ProviderConfig | None) -> None:
-        embed: kb_index.Embed | None = None
-        model = ""
-        if provider:
-            batch, model = self.embed, provider.embed_model
-
-            def embed(texts: list[str]) -> list[list[float]]:
-                return batch(provider, texts)[0]
-
+    async def _index_now(self) -> None:
+        model, embed = kb_index.embedder(self.config, self.embed)
         async with self._index_lock:
             try:
                 await asyncio.to_thread(
