@@ -1112,10 +1112,8 @@ async def test_brief_tiles_come_from_the_agenda_and_the_series(
     stored(config.kb, "2026-12-29-1000-other", "Other", ["Not this series"], ["Not mine"])
     async with Rig(tmp_path, config, script) as rig:
         await rig.send(rig.page, type="brief", title="Standup", profile="company")
-        brief = await rig.wait("brief")
-        tiles = [
-            (t["group"], t["size"], t["title"], t["line"], t["points"]) for t in brief["tiles"]
-        ]
+        desk = await rig.wait("brief")
+        tiles = [(t["group"], t["size"], t["title"], t["line"], t["points"]) for t in desk["tiles"]]
         assert tiles == [
             ("agenda", "card", "Release", "", ["date", "rollback"]),
             ("agenda", "card", "Budget", "", []),
@@ -1130,7 +1128,7 @@ async def test_brief_tiles_come_from_the_agenda_and_the_series(
         await rig.start(title="Standup", agenda="Release\nBudget")
         await asyncio.sleep(0.1)
         added = [m for m in rig.messages if m["type"] == "tile"]
-        assert [m["id"] for m in added] == [t["id"] for t in brief["tiles"]]
+        assert [m["id"] for m in added] == [t["id"] for t in desk["tiles"]]
         late = await rig.client(f"http://127.0.0.1:{rig.port}", "page")
         seen: list[dict[str, Any]] = []
         async with asyncio.timeout(2):

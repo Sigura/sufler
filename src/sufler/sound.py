@@ -57,6 +57,11 @@ def load_key(path: Path) -> bytes:
     return path.read_bytes()
 
 
+def kept_bytes(root: Path) -> int:
+    """Bytes of kept sound on disk, of every call."""
+    return sum(p.stat().st_size for p in root.glob("*/*.kept"))
+
+
 class Kept:
     """Sound no speech service could take, on disk until its text is written: a file per span
     of time, each chunk an AES-GCM record. `owner` names the meeting's log, so a hub that
@@ -79,8 +84,7 @@ class Kept:
         return self._aead
 
     def used(self) -> int:
-        """Bytes of kept sound on disk, of every call."""
-        return sum(p.stat().st_size for p in self.folder.parent.glob("*/*.kept"))
+        return kept_bytes(self.folder.parent)
 
     def write(self, stream: int, data: bytes) -> bool:
         """False, and nothing written, once the limit is reached."""

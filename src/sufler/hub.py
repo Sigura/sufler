@@ -41,7 +41,7 @@ from .kb import index as kb_index
 from .kb import write_whole
 from .meeting import Meeting
 from .provider import Chat, Embed, Gate, See
-from .sound import Kept, Sound, parec, started
+from .sound import Kept, Sound, kept_bytes, parec, started
 from .wire import ProviderError, chat_once, embed_batch, read_image
 
 TICK_S = 0.5
@@ -402,13 +402,7 @@ class Hub:
                 if sound.kept:
                     sound.kept.forget()
 
-        def written(task: asyncio.Task[None]) -> None:
-            self.waiting.discard(task)
-            self._announce()
-
-        task = asyncio.create_task(later())
-        self.waiting.add(task)
-        task.add_done_callback(written)
+        spawn(later(), self.waiting).add_done_callback(lambda _: self._announce())
         self._announce()
 
     def _resume_waiting(self) -> None:
@@ -496,7 +490,7 @@ class Hub:
         if not self.last or not self.config.profile(self.last.profile).store:
             return
         path = report.write(self.last.log.path, full)
-        await ws.send(json.dumps({"type": "report", "path": str(path)}, ensure_ascii=False))
+        await _send(ws, {"type": "report", "path": str(path)})
 
     def _send_debug(self) -> None:
         m = self.meeting
@@ -595,9 +589,7 @@ class Hub:
             "speech": self.speech_option if m else "",
             "cpu_ask": bool(m and self.sound and self.sound.cpu_ask),
             "waiting": len(self.waiting),
-            "kept_mb": round(
-                sum(p.stat().st_size for p in self.kept_root.glob("*/*.kept")) / 2**20, 2
-            ),
+            "kept_mb": round(kept_bytes(self.kept_root) / 2**20, 2),
             "kept_full": bool(m and self.sound and self.sound.kept and self.sound.kept.full),
             "kept_max_mb": self.config.settings.kept_max_mb,
             "kept_notice": self.kept_notice,
@@ -635,8 +627,8 @@ class Hub:
             # An untitled call has no series yet: its title comes from the talk.
             title = str(msg.get("title") or "")[:200]
             _, pack = self._preset(call_kind, str(msg.get("pack") or ""), title or "Call")
-            brief = self._brief(title, profile, pack)
-            await ws.send(json.dumps(brief, ensure_ascii=False))
+            tiles = self._brief(title, profile, pack)
+            await _send(ws, tiles)
         elif kind == "start" and not m and self.config.speech:
             agenda = [line.strip("-*• \t") for line in str(msg.get("agenda", "")).splitlines()]
             agenda = [line for line in agenda if line]
@@ -687,12 +679,8 @@ class Hub:
             m.focus(tile if isinstance(tile, str) else None)
         elif kind == "diagram_failed" and m and isinstance(msg.get("tile"), str):
             m.diagram_failed(msg["tile"], str(msg.get("error", ""))[:300])
-        elif kind == "divide" and m and isinstance(msg.get("tile"), str):
-            m.divide(msg["tile"])
-        elif kind == "pin" and m and isinstance(msg.get("tile"), str):
-            m.pin(msg["tile"])
-        elif kind == "dismiss" and m and isinstance(msg.get("tile"), str):
-            m.dismiss(msg["tile"])
+        elif kind in ("divide", "pin", "dismiss") and m and isinstance(msg.get("tile"), str):
+            {"divide": m.divide, "pin": m.pin, "dismiss": m.dismiss}[kind](msg["tile"])
         elif kind == "action" and m:
             name = msg.get("name")
             if name == "stop":
@@ -738,7 +726,7 @@ class Hub:
         """Tells the extension whether a call takes what it sends, for its badge."""
         m = self.meeting
         call = bool(m and not self.stopping)
-        await ws.send(json.dumps({"type": "status", "call": call, **({"why": why} if why else {})}))
+        await _send(ws, {"type": "status", "call": call, **({"why": why} if why else {})})
 
     async def _from_extension(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         m, kind = self.meeting, msg.get("type")
@@ -795,19 +783,19 @@ class Hub:
         else:
             reply["text"] = text[: tasks.MAX_TEXT]
         with contextlib.suppress(ConnectionClosed):
-            await ws.send(json.dumps(reply, ensure_ascii=False))
+            await _send(ws, reply)
 
     async def _welcome(self, ws: ServerConnection) -> None:
         """A screen is a view of the log: a page that opens late gets the whole log first."""
-        await ws.send(json.dumps(self._state(), ensure_ascii=False))
-        await ws.send(json.dumps({"type": "reset"}))
+        await _send(ws, self._state())
+        await _send(ws, {"type": "reset"})
         if self.meeting:
             for event in read_log(self.meeting.log.path):
-                await ws.send(json.dumps(event, ensure_ascii=False))
-            await ws.send(json.dumps(_outline_view(self.meeting), ensure_ascii=False))
-            await ws.send(json.dumps(_words_view(self.meeting), ensure_ascii=False))
+                await _send(ws, event)
+            await _send(ws, _outline_view(self.meeting))
+            await _send(ws, _words_view(self.meeting))
         elif self.done:
-            await ws.send(json.dumps(self.done, ensure_ascii=False))
+            await _send(ws, self.done)
         self.pages.add(ws)
 
     def _request(self, connection: ServerConnection, request: Request) -> Response | None:
@@ -867,6 +855,10 @@ def embeds_on_battery(provider: ProviderConfig | None, machine: Machine) -> bool
     """Whether the index would be embedded on the laptop's CPU on battery: `sufler index` and the
     hub never do that."""
     return bool(provider and on_battery_cpu(provider.url, machine))
+
+
+async def _send(ws: ServerConnection, message: dict[str, Any]) -> None:
+    await ws.send(json.dumps(message, ensure_ascii=False))
 
 
 def _outline_view(meeting: Meeting) -> dict[str, Any]:
