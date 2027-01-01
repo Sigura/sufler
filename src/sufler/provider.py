@@ -125,7 +125,15 @@ class Gate:
 
     async def chat(self, stage: str, system: str, material: str) -> str | None:
         """The first provider of the stage that answers; None when none does."""
-        return await self._first(stage, lambda p: self._chat(p, system, material), chat=True)
+        for provider in self.for_stage(stage):
+            if not provider.can_chat:
+                continue
+            if self.closed:
+                return None
+            reply = await self._attempt(stage, provider, lambda p: self._chat(p, system, material))
+            if reply is not None:
+                return reply
+        return None
 
     async def translate(self, text: str, source: str, target: str) -> str | None:
         """`text` in the language `target`, by the first translation provider that answers: a
@@ -172,19 +180,6 @@ class Gate:
                     await asyncio.to_thread(self._local_warm, provider, source, target)
                 except ProviderError as exc:
                     self._log("translation", provider, error=str(exc))
-
-    async def _first(
-        self, stage: str, call: Callable[[ProviderConfig], tuple[str, int]], chat: bool
-    ) -> str | None:
-        for provider in self.for_stage(stage):
-            if chat and not provider.can_chat:
-                continue
-            if self.closed:
-                return None
-            reply = await self._attempt(stage, provider, call)
-            if reply is not None:
-                return reply
-        return None
 
     async def _attempt(
         self,
