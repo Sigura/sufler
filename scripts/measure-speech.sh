@@ -13,7 +13,8 @@ START_TIMEOUT_S="${MEASURE_START_TIMEOUT_S:-1800}"
 END_TIMEOUT_S="${MEASURE_END_TIMEOUT_S:-120}"
 
 [[ $# -ge 1 ]] || { echo "usage: scripts/measure-speech.sh RECORDING [sufler-speech arguments]"; exit 1; }
-recording="$1"
+# A path you give is taken from the folder you ran the script in ($OLDPWD after the cd).
+recording="$(cd "$OLDPWD" && realpath -m -- "$1")"
 shift
 
 echo "== checking prerequisites"

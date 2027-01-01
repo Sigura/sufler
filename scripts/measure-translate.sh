@@ -17,7 +17,8 @@ SOURCE="${SOURCE:-en}"
 TARGET="${TARGET:-ru}"
 TARGET_S="${TARGET_S:-1.5}"
 T2A_DIR="${T2A_DIR-../text2audio}"
-events="${1:-}"
+# A path you give is taken from the folder you ran the script in ($OLDPWD after the cd).
+events="${1:+$(cd "$OLDPWD" && realpath -m -- "$1")}"
 
 echo "== checking prerequisites"
 command -v uv >/dev/null || { echo "measure-translate.sh needs 'uv' on PATH"; exit 1; }

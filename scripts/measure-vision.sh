@@ -17,6 +17,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# A path you give is taken from the folder you ran the script in ($OLDPWD after the cd).
+PAGES="${PAGES:+$(cd "$OLDPWD" && realpath -m -- "$PAGES")}"
 PAGES="${PAGES:-tests/fixtures/vision-pages.json}"
 PAUSE="${PAUSE:-0}"
 SCREEN="${SCREEN:-}"
@@ -30,7 +32,7 @@ command -v convert >/dev/null || { echo "measure-vision.sh needs ImageMagick's '
 [[ -z "$SCREEN" || "$SCREEN" == 4k ]] || { echo "SCREEN may only be 4k: $SCREEN"; exit 1; }
 [[ "$MAX_PIXELS" =~ ^[0-9]+$ ]] || { echo "MAX_PIXELS must be a count: $MAX_PIXELS"; exit 1; }
 [[ "$MAX_PIXELS" == 0 || -n "$SCREEN" ]] || { echo "MAX_PIXELS needs SCREEN=4k"; exit 1; }
-(($# > 0)) || { sed -n '2,12p' "$0"; exit 1; }
+(($# > 0)) || { sed -n '2,16p' "$0"; exit 1; }
 for target in "$@"; do
     [[ "$target" =~ ^[^=]+=[^,]+,[^,]+(,[A-Za-z_][A-Za-z0-9_]*)?$ ]] || { echo "bad target: $target"; exit 1; }
     key_env="$(cut -s -d, -f3 <<<"${target#*=}")"

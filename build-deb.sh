@@ -422,8 +422,9 @@ check_pkg "Architecture matches this machine (${PKG_ARCH})" '[[ "$PKG_ARCH" == "
 check_pkg "Launcher is in the package (${LAUNCHER#.})" '[[ -n "$LAUNCHER" ]]'
 check_pkg "Menu entry is in the package (${DESKTOP_ENTRY#.})" '[[ -n "$DESKTOP_ENTRY" ]]'
 check_pkg "Hub is in the package" 'grep -q "/lib/${PKG_NAME}/hub.py$" <<<"$PKG_FILES"'
-check_pkg "Compiled page is in the package" 'grep -q "/lib/${PKG_NAME}/web/page.js$" <<<"$PKG_FILES"'
-for module in common coding debug done; do
+# Every page module tsc compiles, page.js first among them.
+for module in web/*.ts; do
+    module="$(basename "$module" .ts)"
     check_pkg "Page module ${module}.js is in the package" "grep -q \"/lib/\${PKG_NAME}/web/${module}.js\$\" <<<\"\$PKG_FILES\""
 done
 check_pkg "Diagram renderer is in the package" 'grep -q "/lib/${PKG_NAME}/web/mermaid.js$" <<<"$PKG_FILES"'

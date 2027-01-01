@@ -28,9 +28,9 @@ keys() {
 
 default_kb() {
     local config="${XDG_CONFIG_HOME:-$HOME/.config}/sufler/config.toml" line
-    line="$(grep -E '^kb *=' "$config" 2>/dev/null | head -1 || true)"
+    # The quoted value, spaces and all; a comment after it is not part of it.
+    line="$(sed -nE "s/^kb *= *[\"']([^\"']*)[\"'].*/\1/p" "$config" 2>/dev/null | head -1 || true)"
     if [[ -n "$line" ]]; then
-        line="${line#*=}"; line="${line//\"/}"; line="${line// /}"
         echo "${line/#\~/$HOME}"
     else
         echo "$HOME/sufler-kb"
