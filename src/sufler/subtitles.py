@@ -91,6 +91,11 @@ class Subtitles:
             return
         spawn(self._translate(event), self.tasks)
 
+    def stop_warming(self) -> None:
+        """At the call's end: no model of another source language loads after it."""
+        if self._warming:
+            self._warming.cancel()
+
     async def _translate(self, event: Event) -> None:
         """Past translation_wait_s the phrase keeps no translation: a late one is dropped."""
         m = self.meeting
@@ -99,7 +104,7 @@ class Subtitles:
         wait = m.config.settings.translation_wait_s
         try:
             text = await asyncio.wait_for(
-                m.gate.translate(event["text"], event.get("lang", "en"), m.config.read),
+                m.gate.translate(event["text"], event.get("lang", "en"), m.config.read, wait),
                 wait,
             )
         except TimeoutError:

@@ -24,6 +24,8 @@ from .config import Machine, Settings, SpeechConfig, this_machine
 RATE = 16000  # as the speech service has it, with the stream bytes MIC and OTHERS
 CHUNK = RATE * 2 // 10  # 100 ms of 16-bit samples
 RETRY_S = 2
+# A recorder that ended on its own starts again after 1 s, doubling while it keeps dying.
+RECORDER_RETRY_S, RECORDER_RETRY_MAX_S, RECORDER_UP_S = 1.0, 60.0, 30.0
 END_WAIT_S = 30
 # How often a call on a lesser option looks for a better one, and whether it may stay.
 OPEN_S = 5
@@ -240,19 +242,13 @@ class Sound:
     async def _run(self) -> None:
         streams = {MIC: self.config.mic, OTHERS: self.config.others}
         for device in streams.values():
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    *self.recorder(device),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-            except OSError as exc:
-                self.on_trouble(f"Cannot record {device}: {exc}")
+            proc = await self._record(device)
+            if not proc:
                 return
             self.procs.append(proc)
         pumps = [
-            asyncio.create_task(self._pump(n, proc))
-            for n, proc in zip(streams, self.procs, strict=True)
+            asyncio.create_task(self._pump(n, device, proc))
+            for (n, device), proc in zip(streams.items(), self.procs, strict=True)
         ]
         try:
             while not self.ended.is_set() and not self.stopping:
@@ -444,27 +440,54 @@ class Sound:
         if ws is self.ws:
             self.ws = None
 
-    async def _pump(self, stream: int, proc: asyncio.subprocess.Process) -> None:
-        assert proc.stdout
+    async def _record(self, device: str) -> asyncio.subprocess.Process | None:
+        try:
+            return await asyncio.create_subprocess_exec(
+                *self.recorder(device),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        except OSError as exc:
+            self.on_trouble(f"Cannot record {device}: {exc}")
+            return None
+
+    async def _pump(self, stream: int, device: str, proc: asyncio.subprocess.Process) -> None:
         head = bytes([stream])
-        while chunk := await proc.stdout.read(CHUNK):
-            ws = self.ws
-            # A pause sends silence: nothing said leaves, and the service's clock keeps time.
-            data = bytes(len(chunk)) if self.paused() else chunk
-            if ws:
-                with contextlib.suppress(ConnectionClosed):  # the session loop reconnects
-                    await ws.send(head + data)
-            elif self.kept and self.option == KEEP and not self.private() and not self.stopping:
-                was = self.kept.full
-                self.kept.write(stream, data)
-                if self.kept.full != was:
-                    self.on_change()
-        # parec ended on its own (the sound server restarted, the device went away): say so, or
-        # the stream would fall silent with no sign.
-        if not self.stopping:
+        wait = RECORDER_RETRY_S
+        while True:
+            began = time.monotonic()
+            assert proc.stdout
+            while chunk := await proc.stdout.read(CHUNK):
+                ws = self.ws
+                # A pause sends silence: nothing said leaves, and the service's clock keeps time.
+                data = bytes(len(chunk)) if self.paused() else chunk
+                if ws:
+                    with contextlib.suppress(ConnectionClosed):  # the session loop reconnects
+                        await ws.send(head + data)
+                elif self.kept and self.option == KEEP and not self.private() and not self.stopping:
+                    was = self.kept.full
+                    self.kept.write(stream, data)
+                    if self.kept.full != was:
+                        self.on_change()
+            if self.stopping:
+                return
+            # parec ended on its own (the sound server restarted, the device went away): it is
+            # started again, sooner after a long run, and the page says why the stream paused.
             code = await proc.wait()
             what = "microphone" if stream == MIC else "speakers' sound"
-            self.on_trouble(f"The recorder of the {what} stopped (exit code {code}).")
+            self.on_trouble(f"The recorder of the {what} stopped (exit code {code}); restarting.")
+            wait = RECORDER_RETRY_S if time.monotonic() - began > RECORDER_UP_S else wait
+            await asyncio.sleep(wait)
+            wait = min(wait * 2, RECORDER_RETRY_MAX_S)
+            if self.stopping:
+                return
+            again = await self._record(device)
+            if again and self.stopping:
+                again.terminate()
+                await again.wait()
+                return
+            if again:
+                self.procs[self.procs.index(proc)] = proc = again
 
     async def label(self, voice: str, name: str) -> None:
         """Only the service that still holds the voice's group can keep its label."""

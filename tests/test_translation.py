@@ -136,7 +136,9 @@ async def test_a_text2audio_provider_translates_on_this_machine_also_in_private(
 ) -> None:
     asked: list[tuple[str, str, str, str]] = []
 
-    def local(p: ProviderConfig, text: str, source: str, target: str) -> tuple[str, int]:
+    def local(
+        p: ProviderConfig, text: str, source: str, target: str, wait: float | None
+    ) -> tuple[str, int]:
         asked.append((p.name, text, source, target))
         return f"[{target}] {text}", 0
 
@@ -172,7 +174,7 @@ async def test_the_model_is_warmed_before_the_first_translation(
         Profile("private", (T2A,), False),
         lambda **f: m.emit("call", **f),
         script,
-        local_translate=lambda p, text, source, target: (done.append("translate") or text, 0),
+        local_translate=lambda p, text, source, target, wait: (done.append("translate") or text, 0),
         local_warm=lambda p, source, target: done.append(f"warm {source}-{target}"),
     )
     await hear(m, 0, "Привет", "ru")
@@ -219,7 +221,7 @@ async def test_a_text2audio_model_only_translates(
         Profile("private", (T2A, LOCAL), False),
         lambda **f: m.emit("call", **f),
         script,
-        local_translate=lambda p, text, source, target: (text, 0),
+        local_translate=lambda p, text, source, target, wait: (text, 0),
         local_warm=lambda p, source, target: None,
     )
     await hear(m, 0, "Привет", "ru")

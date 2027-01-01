@@ -42,7 +42,12 @@ def _run(args: argparse.Namespace, config: config_module.Config) -> int:
 
     # A service stop sends SIGTERM, whose default ends Python without its finally blocks: the
     # speech service and the translators would go on holding their models and ports.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    def terminated(*_: object) -> None:
+        # A second SIGTERM would cut the cleanup the first one started.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, terminated)
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
@@ -70,6 +75,8 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
     url = speech.url
     child: list[subprocess.Popen[bytes]] = []
     stop = threading.Event()
+    # The watch thread may be starting a service while the hub exits: one of them at a time.
+    changing = threading.Lock()
     # Each start loads the speech models; one that dies soon after (port taken, out of memory)
     # waits twice as long before the next try, up to SPEECH_RETRY_MAX_S.
     started = retry_at = 0.0
@@ -98,14 +105,17 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
 
     def watch() -> None:
         while not stop.wait(config.settings.power_check_s):
-            follow_power()
+            with changing:
+                if not stop.is_set():
+                    follow_power()
 
     follow_power()
     threading.Thread(target=watch, daemon=True).start()
     try:
         return _run(args, config)
     finally:
-        stop.set()
+        with changing:
+            stop.set()
         for proc in child:
             proc.terminate()
             proc.wait()

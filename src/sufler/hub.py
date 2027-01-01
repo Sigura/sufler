@@ -408,6 +408,9 @@ class Hub:
                 await self._store(meeting, meeting.gate)
             finally:
                 sound.forget_kept()
+                # The models this call's late text loaded; a call running now keeps its own.
+                if not self.meeting and len(self.waiting) == 1:
+                    translate.close_all()
 
         spawn(later(), self.waiting).add_done_callback(lambda _: self._announce())
         self._announce()

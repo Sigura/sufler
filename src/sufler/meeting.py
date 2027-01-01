@@ -958,6 +958,7 @@ class Meeting:
             await asyncio.gather(self.gathered.ordering, return_exceptions=True)
         if self.subtitles.tasks:
             await asyncio.gather(*self.subtitles.tasks)
+        self.subtitles.stop_warming()
         # A tile removed or a task solved again while this waits cancels its call: that one is
         # skipped, an error is not.
         calls = [*self.gathered.tasks, *self.coding_space.tasks]

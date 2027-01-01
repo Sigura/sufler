@@ -17,8 +17,6 @@ from .config import ProviderConfig
 from .wire import ProviderError
 
 LANGUAGES = {"en": "English", "ru": "Russian"}
-# The default translation_wait_s in config.py: how long a subtitle may wait for its text.
-BUSY_WAIT_S = 3.0
 
 # Run by text2audio's Python: one translator stays loaded and answers one JSON line per line.
 # Its own output goes to stderr, so stdout carries the answers only.
@@ -86,6 +84,7 @@ class _Worker:
         self.target = target
         self.lock = threading.Lock()
         self.process: subprocess.Popen[str] | None = None
+        self.ended = False  # by close_all: a thread still waiting on the lock starts no model
         self.errors: deque[str] = deque(maxlen=5)  # the last lines text2audio wrote to stderr
 
     def _fail(self, what: str) -> ProviderError:
@@ -98,6 +97,8 @@ class _Worker:
             self.errors.append(line)
 
     def _start(self) -> subprocess.Popen[str]:
+        if self.ended:
+            raise ProviderError(f"{self.provider.name}: the call has ended")
         self.errors.clear()
         try:
             process = subprocess.Popen(
@@ -142,11 +143,11 @@ class _Worker:
             if self.process is None:
                 self._start()
 
-    def run(self, text: str) -> str:
+    def run(self, text: str, wait: float | None) -> str:
         """Loads the model on the first call, which takes as long as the load. A phrase that
-        waits behind a load or a hung model for longer than BUSY_WAIT_S gives up: the subtitle
+        waits behind a load or a hung model for longer than `wait` seconds gives up: its subtitle
         would be dropped as late anyway, and the waiting thread would hold a pool slot."""
-        if not self.lock.acquire(timeout=BUSY_WAIT_S):
+        if not self.lock.acquire(timeout=-1 if wait is None else wait):
             raise ProviderError(f"{self.provider.name}: busy loading or translating")
         try:
             process = self.process or self._start()
@@ -161,7 +162,8 @@ class _Worker:
         finally:
             self.lock.release()
 
-    def close(self) -> None:
+    def close(self, ended: bool = False) -> None:
+        self.ended = self.ended or ended
         # Taken first: close_all runs outside the lock, and a failing run may close meanwhile.
         process, self.process = self.process, None
         if process:
@@ -182,9 +184,12 @@ def _worker(provider: ProviderConfig, source: str, target: str) -> _Worker:
         return _workers[key]
 
 
-def local(provider: ProviderConfig, text: str, source: str, target: str) -> tuple[str, int]:
-    """A text2audio provider's translation and the tokens it cost, none."""
-    return _worker(provider, source, target).run(text), 0
+def local(
+    provider: ProviderConfig, text: str, source: str, target: str, wait: float | None
+) -> tuple[str, int]:
+    """A text2audio provider's translation and the tokens it cost, none. With `wait`, gives up
+    after that many seconds behind another translation or a load."""
+    return _worker(provider, source, target).run(text, wait), 0
 
 
 def warm(provider: ProviderConfig, source: str, target: str) -> None:
@@ -197,5 +202,5 @@ def close_all() -> None:
     late may still hold it, waiting on the process; the kill ends that wait too."""
     with _workers_lock:
         for worker in _workers.values():
-            worker.close()
+            worker.close(ended=True)
         _workers.clear()

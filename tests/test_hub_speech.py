@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import sys
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -80,6 +81,29 @@ async def test_a_call_moves_from_the_laptop_cpu_to_the_server_and_keeps_both_voi
     assert "**Person 1**: The laptop hears Anna." in transcript
     assert "**Boris**: The server hears Boris." in transcript
     assert {"type": "label", "voice": "v1", "name": "Boris"} in server.texts
+
+
+async def test_a_recorder_that_ends_on_its_own_starts_again(
+    tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sound_module, "RECORDER_RETRY_S", 0.05)
+    starts: list[str] = []
+
+    def recorder(device: str) -> list[str]:
+        starts.append(device)
+        # The first recorder, the microphone's, dies at once, like parec when the sound server
+        # restarts; the others keep running.
+        return [sys.executable, "-c", f"import time; time.sleep({0 if len(starts) == 1 else 60})"]
+
+    async with Rig(tmp_path, config, script) as rig:
+        rig.hub.recorder = recorder
+        await rig.send(rig.page, type="start", title="Sync")
+        await until(lambda: len(starts) == 3)
+        assert starts[0] == starts[2]
+        assert "recorder of the microphone stopped" in rig.hub.sound_trouble
+        await asyncio.sleep(0.3)
+        assert len(starts) == 3  # a recorder that keeps running is not started again
+        await rig.stop()
 
 
 async def test_a_laptop_with_a_gpu_keeps_speech_at_home_while_the_server_answers(
