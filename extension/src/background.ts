@@ -30,9 +30,15 @@ async function bound(): Promise<Bound | null> {
   return (bound as Bound | undefined) ?? null;
 }
 
-async function badge(text: string, title: string): Promise<void> {
-  await chrome.action.setBadgeText({ text });
-  await chrome.action.setTitle({ title: `Sufler: ${title}` });
+const BADGE_COLORS: Record<string, string> = { on: "#2e9d4f", off: "#d93025", no: "#d93025" };
+
+// Set on the tab it is about, so another tab never shows the bound tab's state; green while a
+// call reads it, red when the hub does not answer or the page is not read, grey otherwise.
+async function badge(text: string, title: string, tabId?: number): Promise<void> {
+  const where = tabId === undefined ? {} : { tabId };
+  await chrome.action.setBadgeText({ text, ...where });
+  if (text) await chrome.action.setBadgeBackgroundColor({ color: BADGE_COLORS[text] ?? "#6b7280", ...where });
+  await chrome.action.setTitle({ title: `Sufler: ${title}`, ...where });
 }
 
 async function hubUrl(): Promise<string> {
@@ -74,7 +80,7 @@ async function openSocket(): Promise<WebSocket> {
     if (msg.type !== "status") return;
     call = msg.call === true;
     void bound().then((b) => {
-      if (b) void badge(call ? "on" : "idle", call ? "reading the bound tab" : msg.why ?? "no call running");
+      if (b) void badge(call ? "on" : "idle", call ? "reading this tab for the call" : `bound; ${msg.why ?? "no call running"}`, b.tab);
     });
   };
   ws.onclose = () => {
@@ -85,13 +91,13 @@ async function openSocket(): Promise<WebSocket> {
   return ws;
 }
 
-// Why it could not send, or "" when it did.
-async function send(msg: object): Promise<string> {
+// Why it could not send, or "" when it did; the tab it was for shows the failure.
+async function send(msg: object, tabId?: number): Promise<string> {
   try {
     (await connect()).send(JSON.stringify(msg));
     return "";
   } catch (e) {
-    await badge("off", (e as Error).message);
+    await badge("off", (e as Error).message, tabId);
     return (e as Error).message;
   }
 }
@@ -163,13 +169,15 @@ async function bind(tab: chrome.tabs.Tab): Promise<void> {
   if (tab.id === undefined || !tab.url) return;
   if (current?.tab === tab.id) {
     await chrome.storage.session.remove("bound");
-    await badge("", "bind this tab");
+    await badge("", "bind this tab", tab.id);
     return;
   }
   if (blocked(tab.url) || !tab.url.startsWith("http")) {
-    await badge("no", "this page is not read");
+    await badge("no", "this page is not read", tab.id);
     return;
   }
+  // Only one tab is bound: the one bound before loses its badge.
+  if (current) await badge("", "bind this tab", current.tab);
   const nonce = crypto.randomUUID();
   const b: Bound = { tab: tab.id, origin: new URL(tab.url).origin, nonce };
   await chrome.storage.session.set({ bound: b });
@@ -183,13 +191,13 @@ async function bind(tab: chrome.tabs.Tab): Promise<void> {
     args: [nonce],
   });
   await chrome.scripting.executeScript({ target, files: ["dist/content.js"] });
-  await badge("…", "bound");
-  await connect().catch((e: Error) => badge("off", e.message));
+  await badge("…", "bound; connecting to the Sufler hub", tab.id);
+  await connect().catch((e: Error) => badge("off", e.message, tab.id));
 }
 
 // Shown inside the page, in a closed shadow root so the page's styles don't touch it; the text is
 // copied while the page still has the focus the hotkey left it.
-function showCopied(text: string, error: string): void {
+function showCopied(text: string, error: string, note = ""): void {
   const host = document.createElement("div");
   const root = host.attachShadow({ mode: "closed" });
   const box = document.createElement("div");
@@ -204,6 +212,7 @@ function showCopied(text: string, error: string): void {
     setTimeout(() => host.remove(), 5000);
   };
   if (error) return done(`Sufler: ${error}`);
+  if (note) return done(note);
   navigator.clipboard.writeText(text).then(
     () => done(`Sufler copied the text:\n${text.slice(0, 600)}`),
     () => done(`Sufler read the text, but could not copy it:\n${text.slice(0, 600)}`),
@@ -212,7 +221,7 @@ function showCopied(text: string, error: string): void {
 
 async function copyText(tab: chrome.tabs.Tab): Promise<void> {
   if (tab.id === undefined || !tab.url?.startsWith("http") || blocked(tab.url)) {
-    await badge("no", "this page is not read");
+    await badge("no", "this page is not read", tab.id);
     return;
   }
   const image = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
@@ -223,7 +232,7 @@ async function copyText(tab: chrome.tabs.Tab): Promise<void> {
       if (waiting.delete(id)) resolve({ error: "no answer from the vision model within 60 s" });
     }, 60_000);
   });
-  const failed = await send({ type: "read_image", id, url: tab.url, title: tab.title ?? "", image });
+  const failed = await send({ type: "read_image", id, url: tab.url, title: tab.title ?? "", image }, tab.id);
   if (failed && waiting.delete(id)) {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: showCopied, args: ["", failed] });
     return;
@@ -238,7 +247,9 @@ async function screenshot(tab: chrome.tabs.Tab): Promise<void> {
   if (!b || tab.id !== b.tab) return copyText(tab);
   if (!tab.url || blocked(tab.url)) return;
   const image = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-  await send({ type: "screenshot", url: tab.url, title: tab.title ?? "", image });
+  const failed = await send({ type: "screenshot", url: tab.url, title: tab.title ?? "", image }, b.tab);
+  const note = failed ? "" : "Sufler reads the picture into the task.";
+  await chrome.scripting.executeScript({ target: { tabId: b.tab }, func: showCopied, args: ["", failed, note] });
 }
 
 chrome.action.onClicked.addListener((tab) => void bind(tab));
@@ -251,7 +262,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   void bound().then((b) => {
     const url = sender.tab?.url ?? "";
     if (!b || sender.tab?.id !== b.tab || sender.id !== chrome.runtime.id || blocked(url)) return;
-    if (msg?.type === "task") void send({ ...msg, url, title: sender.tab?.title ?? "" });
+    if (msg?.type === "task") void send({ ...msg, url, title: sender.tab?.title ?? "" }, b.tab);
   });
 });
 
@@ -264,17 +275,14 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
     const left = change.url !== undefined && (blocked(change.url) || new URL(change.url).origin !== b.origin);
     if (change.status === "loading" || left) {
       await chrome.storage.session.remove("bound");
-      await badge("", "bind this tab");
+      await badge("", "bind this tab", tabId);
     }
   });
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   void bound().then(async (b) => {
-    if (b?.tab === tabId) {
-      await chrome.storage.session.remove("bound");
-      await badge("", "bind this tab");
-    }
+    if (b?.tab === tabId) await chrome.storage.session.remove("bound"); // its badge went with it
   });
 });
 

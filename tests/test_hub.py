@@ -194,6 +194,24 @@ class Rig:
         return [m for m in self.messages if m["type"] == "state"][-1]
 
 
+async def test_the_page_sees_the_outline_after_each_change_not_before_it(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(title="Sync", agenda="Release\nBudget")
+        await rig.say("Let us start with the release.")
+
+        def titles() -> list[str]:
+            views = [m["sections"] for m in rig.messages if m["type"] == "outline_view"]
+            return [s["title"] for s in views[-1]]
+
+        await rig.send(rig.page, type="action", name="new_section")
+        await until(lambda: "New section" in titles())
+        await rig.send(rig.page, type="action", name="undo_section")
+        await until(lambda: "New section" not in titles())
+        assert {"Release", "Budget"} <= set(titles())
+
+
 async def test_cap_06_listens_only_between_start_and_stop(
     tmp_path: Path, config: Config, script: Script
 ) -> None:

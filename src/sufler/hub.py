@@ -606,10 +606,19 @@ class Hub:
 
     def _on_event(self, event: Event) -> None:
         self._broadcast(event)
-        if self.meeting and event["type"] in VIEW_EVENTS:
-            self._broadcast({"type": "outline_view", "sections": self.meeting.outline.view()})
-        if self.meeting and event["type"] in WORD_EVENTS:
-            self._broadcast({"type": "words_view", "near": self.meeting.words()})
+        # The log tells its listeners before the meeting folds the event in: the views are
+        # built once the emit is over, or they would show the state before it.
+        outline, words = event["type"] in VIEW_EVENTS, event["type"] in WORD_EVENTS
+        if self.meeting and (outline or words):
+            asyncio.get_running_loop().call_soon(self._views, self.meeting, outline, words)
+
+    def _views(self, meeting: Meeting, outline: bool, words: bool) -> None:
+        if meeting is not self.meeting:
+            return
+        if outline:
+            self._broadcast({"type": "outline_view", "sections": meeting.outline.view()})
+        if words:
+            self._broadcast({"type": "words_view", "near": meeting.words()})
 
     async def _from_page(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         kind, m = msg.get("type"), self.meeting
