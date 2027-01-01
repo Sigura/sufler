@@ -183,6 +183,12 @@ def header(folder: Path) -> tuple[str, str, list[str]]:
     return title, found.get("profile", ""), [t for t in tags if t] or inline
 
 
+def summarized(kb: Path) -> list[Path]:
+    """The stored meeting folders that have a summary; `header` reads an empty profile and
+    title from one without its `meeting.md`."""
+    return [f.parent for f in (kb / "meetings").glob("*/*/*/summary.md")]
+
+
 def summary_lines(path: Path, part: str) -> list[tuple[str, str, str, str]]:
     """(time, speaker, text, source link) of each line under the `## {part}` heading of a
     `summary.md`; a line written before sources were kept has an empty link."""
@@ -220,9 +226,8 @@ def _person_part(kb: Path, stem: str, scope: str) -> list[str]:
     a scope takes only the meetings of that profile, so another profile's talk never reaches
     the calls that see the file; a file with no scope is private and takes them all."""
     out: list[str] = []
-    folders = sorted((f.parent for f in (kb / "meetings").glob("*/*/*/summary.md")), reverse=True)
-    for folder in folders:
-        if scope and not ((folder / "meeting.md").is_file() and header(folder)[1] == scope):
+    for folder in sorted(summarized(kb), reverse=True):
+        if scope and header(folder)[1] != scope:
             continue
         where = Path("..") / folder.relative_to(kb)
         rows: list[str] = []
@@ -233,7 +238,7 @@ def _person_part(kb: Path, stem: str, scope: str) -> list[str]:
                 if slug(name) == stem and row not in rows:
                     rows.append(row)
         if rows:
-            title = header(folder)[0] if (folder / "meeting.md").is_file() else folder.name
+            title = header(folder)[0] or folder.name
             meeting = (where / "summary.md").as_posix()
             out += ["", f"### [{title}, {folder.name[:10]}]({meeting})", "", *rows]
     return out

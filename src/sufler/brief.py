@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .kb import KB, PACK_NAME, Doc, Providers, Scope
-from .writer import header, slug, summary_lines, title_tags
+from .writer import header, slug, summarized, summary_lines, title_tags
 
 TITLE_WORDS = 12
 POINTS = 3
@@ -87,12 +87,7 @@ def brief(
     # the call through the index when the talk comes close to them.
     notes = KB(kb, Scope(profile, pack, providers or {})).read(f"notes/{pack}", DESK_NOTES)
     tiles += [_note_tile(doc) for doc in sorted(notes, key=lambda d: d.path)]
-    folders = [f.parent for f in (kb / "meetings").glob("*/*/*/summary.md")]
-    series = sorted(
-        (f for f in folders if (f / "meeting.md").is_file() and in_series(f)),
-        key=lambda f: f.name,
-        reverse=True,
-    )
+    series = sorted(filter(in_series, summarized(kb)), key=lambda f: f.name, reverse=True)
     seen: set[str] = set()
     for n, folder in enumerate(series):
         tile = {"points": [], "keys": [], "source": str((folder / "summary.md").relative_to(kb))}

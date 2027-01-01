@@ -83,8 +83,8 @@ def task_fields(msg: dict[str, Any]) -> dict[str, Any] | None:
     edited = msg.get("edited")
     if isinstance(edited, list) and len(edited) == 2 and all(_line(n) for n in edited):
         fields["edited"] = [min(edited), max(edited)]
-    hidden = msg.get("hidden")
-    if isinstance(hidden, int) and not isinstance(hidden, bool) and hidden > 0:
+    hidden = _line(msg.get("hidden"))  # a count of lines
+    if hidden:
         fields["hidden"] = hidden
     return {k: v for k, v in fields.items() if v != ""}
 
