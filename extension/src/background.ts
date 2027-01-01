@@ -25,6 +25,11 @@ function blocked(url: string): boolean {
   return BLOCKED_HOSTS.some((b) => host === b || host.endsWith("." + b));
 }
 
+// The pages Sufler reads: web pages, outside the blocked hosts.
+function readable(url: string | undefined): url is string {
+  return url !== undefined && url.startsWith("http") && !blocked(url);
+}
+
 async function bound(): Promise<Bound | null> {
   const { bound } = await chrome.storage.session.get("bound");
   return (bound as Bound | undefined) ?? null;
@@ -182,15 +187,19 @@ async function inject(tabId: number, nonce: string): Promise<void> {
   await chrome.scripting.executeScript({ target, files: ["dist/content.js"] });
 }
 
+async function unbind(tabId: number): Promise<void> {
+  await chrome.storage.session.remove("bound");
+  await badge("", "bind this tab", tabId);
+}
+
 async function bind(tab: chrome.tabs.Tab): Promise<void> {
   const current = await bound();
   if (tab.id === undefined || !tab.url) return;
   if (current?.tab === tab.id) {
-    await chrome.storage.session.remove("bound");
-    await badge("", "bind this tab", tab.id);
+    await unbind(tab.id);
     return;
   }
-  if (blocked(tab.url) || !tab.url.startsWith("http")) {
+  if (!readable(tab.url)) {
     await badge("no", "this page is not read", tab.id);
     return;
   }
@@ -228,7 +237,7 @@ function showCopied(text: string, error: string, note = ""): void {
   );
 }
 
-const MIN_FONT_PX = 10; // as MIN_FONT_PX in provider.py: text is not drawn smaller than this
+const MIN_FONT_PX = 10; // as MIN_FONT_PX in src/sufler/images.py: text is not drawn smaller than this
 
 interface Box {
   left: number;
@@ -339,7 +348,7 @@ async function toast(tabId: number, text: string, error: string, note = ""): Pro
 }
 
 async function copyText(tab: chrome.tabs.Tab): Promise<void> {
-  if (tab.id === undefined || !tab.url?.startsWith("http") || blocked(tab.url)) {
+  if (tab.id === undefined || !readable(tab.url)) {
     await badge("no", "this page is not read", tab.id);
     return;
   }
@@ -374,7 +383,7 @@ async function screenshot(tab: chrome.tabs.Tab): Promise<void> {
 chrome.action.onClicked.addListener((tab) => {
   // Asked before anything is awaited: the prompt needs the click's user gesture. With the site's
   // permission the tab stays bound when the page reloads; declined, a reload unbinds it.
-  if (tab.url?.startsWith("http") && !blocked(tab.url)) {
+  if (readable(tab.url)) {
     chrome.permissions.request({ origins: [site(tab.url)] }).catch(() => false);
   }
   void bind(tab);
@@ -410,8 +419,7 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
       );
       if (injected) return;
     }
-    await chrome.storage.session.remove("bound");
-    await badge("", "bind this tab", tabId);
+    await unbind(tabId);
   });
 });
 
