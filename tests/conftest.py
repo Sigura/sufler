@@ -34,6 +34,10 @@ class Script:
         self.order_s = 0.0  # how long the order stage takes
         self.title = "Release plan"
         self.translate_s = 0.0  # how long a translation takes
+        self.solution = (
+            "Approach: a sliding window.\n```python\ndef solve(nums, k):\n    return 0\n```\n"
+            "Complexity: O(n) time, O(1) memory."
+        )
 
     def __call__(
         self,
@@ -87,6 +91,9 @@ class Script:
             self.calls.append((provider.name, "translation"))
             time.sleep(self.translate_s)
             return f"({'en' if 'English' in system else 'ru'}) {material}", 4
+        elif system.startswith("You solve a coding task"):
+            self.calls.append((provider.name, "answer"))
+            return self.solution, 9
         elif "Name the meeting" in system:
             self.calls.append((provider.name, "title"))
             return self.title, 3
