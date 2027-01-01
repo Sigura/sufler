@@ -2958,6 +2958,7 @@ source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
     { name = "numpy" },
+    { name = "pillow" },
     { name = "snowballstemmer" },
     { name = "websockets" },
 ]
@@ -2979,6 +2980,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=46" },
     { name = "docling", marker = "extra == 'pdf'", specifier = ">=2.159.2" },
     { name = "numpy", specifier = ">=2.6.0" },
+    { name = "pillow", specifier = ">=12" },
     { name = "snowballstemmer", specifier = ">=3.2.1" },
     { name = "websockets", specifier = ">=15" },
 ]

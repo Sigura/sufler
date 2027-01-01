@@ -10,18 +10,26 @@
 # (edit distance over the expected length; line wraps, bullet signs and markdown fences ignored) for
 # Russian, English and mixed pages, the median and worst seconds per page, and each page it got
 # wrong with the words that differ. PAUSE=3 waits 3 s between a model's requests, to find how
-# closely a cloud key takes images.
+# closely a cloud key takes images. SCREEN=4k draws each page at twice its size on a 3840 x 2160
+# screen, as a 200% laptop screen shows it; with MAX_PIXELS=N the picture then goes as sufler
+# sends it (one pixel per CSS pixel, fitted to N pixels, in strips when its text would drop
+# under 10 px: provider.image_pieces), and without it as the raw 4K screenshot.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PAGES="${PAGES:-tests/fixtures/vision-pages.json}"
 PAUSE="${PAUSE:-0}"
+SCREEN="${SCREEN:-}"
+MAX_PIXELS="${MAX_PIXELS:-0}"
 
 echo "== checking prerequisites"
 command -v uv >/dev/null || { echo "measure-vision.sh needs 'uv' on PATH"; exit 1; }
 command -v convert >/dev/null || { echo "measure-vision.sh needs ImageMagick's 'convert'"; exit 1; }
 [[ -f "$PAGES" ]] || { echo "no such pages file: $PAGES"; exit 1; }
 [[ "$PAUSE" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "PAUSE must be seconds: $PAUSE"; exit 1; }
+[[ -z "$SCREEN" || "$SCREEN" == 4k ]] || { echo "SCREEN may only be 4k: $SCREEN"; exit 1; }
+[[ "$MAX_PIXELS" =~ ^[0-9]+$ ]] || { echo "MAX_PIXELS must be a count: $MAX_PIXELS"; exit 1; }
+[[ "$MAX_PIXELS" == 0 || -n "$SCREEN" ]] || { echo "MAX_PIXELS needs SCREEN=4k"; exit 1; }
 (($# > 0)) || { sed -n '2,12p' "$0"; exit 1; }
 for target in "$@"; do
     [[ "$target" =~ ^[^=]+=[^,]+,[^,]+(,[A-Za-z_][A-Za-z0-9_]*)?$ ]] || { echo "bad target: $target"; exit 1; }
@@ -33,24 +41,29 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 echo "== rendering the pages"
-uv run python - "$PAGES" "$work" <<'PY'
+uv run python - "$PAGES" "$work" "$SCREEN" <<'PY'
 import json
 import subprocess
 import sys
 
-pages, work = json.load(open(sys.argv[1])), sys.argv[2]
+pages, work, screen = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3]
+k = 2 if screen else 1
 for p in pages:
+    page = ["-bordercolor", p["bg"], "-border", str(24 * k), "-depth", "8"]
+    if screen:
+        page += ["-gravity", "northwest", "-extent", "3840x2160"]
     subprocess.run(
-        ["convert", "-background", p["bg"], "-fill", p["fg"], "-font", p["font"], "-pointsize", str(p["pt"]),
-         f"label:{p['text']}", "-bordercolor", p["bg"], "-border", "24", f"{work}/{p['name']}.png"],
+        ["convert", "-background", p["bg"], "-fill", p["fg"], "-font", p["font"], "-pointsize", str(p["pt"] * k),
+         f"label:{p['text']}", *page, f"{work}/{p['name']}.png"],
         check=True,
     )
 print(f"   {len(pages)} pages")
 PY
 
 echo "== asking the models"
-uv run python - "$PAGES" "$work" "$PAUSE" "$@" <<'PY'
+uv run python - "$PAGES" "$work" "$PAUSE" "$SCREEN" "$MAX_PIXELS" "$@" <<'PY'
 import base64
+import io
 import difflib
 import json
 import os
@@ -61,11 +74,16 @@ import time
 import urllib.error
 import urllib.request
 
+from PIL import Image
+
+from sufler.provider import MIN_FONT_PX, image_pieces, join_strips
+
 PROMPT = (
     "Transcribe all text in this image exactly, keeping line breaks and symbols as they are. "
     "Output only the text: plain text, no LaTeX, no markdown."
 )
-pages, work, pause, targets = json.load(open(sys.argv[1])), sys.argv[2], float(sys.argv[3]), sys.argv[4:]
+pages, work, pause = json.load(open(sys.argv[1])), sys.argv[2], float(sys.argv[3])
+screen, max_pixels, targets = sys.argv[4], int(sys.argv[5]), sys.argv[6:]
 
 
 def norm(s: str) -> str:
@@ -91,8 +109,21 @@ def distance(a: str, b: str) -> int:
     return prev[-1]
 
 
-def ask(url: str, model: str, key_env: str, png: str) -> tuple[str, float]:
-    image = base64.b64encode(open(png, "rb").read()).decode()
+def pieces(page: dict, path: str) -> list[str]:
+    """What sufler sends of the page: as the extension scales a 200% screen, then as the hub fits
+    it to max_pixels."""
+    png = base64.b64encode(open(path, "rb").read()).decode()
+    if not max_pixels:
+        return [png]
+    css = min(2.0, max(1.0, MIN_FONT_PX / page["pt"]))  # picture pixels per CSS pixel
+    with Image.open(path) as shot:
+        scaled = shot.convert("RGB").resize((round(shot.width * css / 2), round(shot.height * css / 2)), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    scaled.save(out, "PNG")
+    return image_pieces(base64.b64encode(out.getvalue()).decode(), max_pixels, page["pt"] * css)
+
+
+def ask(url: str, model: str, key_env: str, image: str) -> tuple[str, float]:
     body = {"model": model, "temperature": 0, "max_tokens": 1024, "messages": [{"role": "user", "content": [
         {"type": "text", "text": PROMPT},
         {"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}}]}]}
@@ -128,7 +159,8 @@ for target in targets:
             time.sleep(pause)
         ref = norm(p["text"])
         try:
-            answer, seconds = ask(url, model, key_env, f"{work}/{p['name']}.png")
+            read = [ask(url, model, key_env, png) for png in pieces(p, f"{work}/{p['name']}.png")]
+            answer, seconds = join_strips([text for text, _ in read]), sum(s for _, s in read)
         except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as e:
             print(f"   {p['name']}: no answer: {e}")
             failed += 1
