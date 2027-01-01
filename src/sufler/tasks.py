@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import binascii
 import io
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -25,6 +26,8 @@ MAX_CODE = 200_000
 MAX_IMAGE = 12 * 1024 * 1024  # base64 of a full-HD PNG screenshot, with room
 MAX_MESSAGE = MAX_IMAGE + 64 * 1024
 MAX_PIXELS = 7680 * 4320  # an 8K screen; a PNG that claims more is refused before decoding
+URL_CHARS = 2000
+TITLE_CHARS = 300
 
 READ_PROMPT = (
     "You copy the text of a screenshot of a coding task page. Write out the task statement and "
@@ -61,13 +64,13 @@ def _line(value: Any) -> int | None:
 def task_fields(msg: dict[str, Any]) -> dict[str, Any] | None:
     """The fields of a `task` event from the extension's message; None for a page it must not
     read or a message with nothing in it."""
-    url = _text(msg, "url", 2000)
+    url = _text(msg, "url", URL_CHARS)
     if not _readable(url):
         return None
     fields: dict[str, Any] = {
         "source": "extension",
         "url": url,
-        "title": _text(msg, "title", 300),
+        "title": _text(msg, "title", TITLE_CHARS),
         "text": _text(msg, "text", MAX_TEXT),
         "code": _text(msg, "code", MAX_CODE),
         "editor": _text(msg, "editor", 40),
@@ -89,9 +92,25 @@ def task_fields(msg: dict[str, Any]) -> dict[str, Any] | None:
     return {k: v for k, v in fields.items() if v != ""}
 
 
-def screenshot_png(msg: dict[str, Any]) -> str | None:
-    """The base64 PNG of the extension's screenshot message; None if it is not one."""
-    url = _text(msg, "url", 2000)
+@dataclass(frozen=True)
+class Shot:
+    png: str  # base64
+    font: float | None  # the smallest text on it, in its pixels; None when not known
+    url: str
+    title: str
+
+
+def screenshot(msg: dict[str, Any]) -> Shot | None:
+    """The extension's screenshot message; None if it is not one of a page Sufler reads."""
+    png = _png(msg)
+    if png is None:
+        return None
+    url, title = _text(msg, "url", URL_CHARS), _text(msg, "title", TITLE_CHARS)
+    return Shot(png, _font(msg), url, title)
+
+
+def _png(msg: dict[str, Any]) -> str | None:
+    url = _text(msg, "url", URL_CHARS)
     image = msg.get("image")
     prefix = "data:image/png;base64,"
     if not _readable(url):
@@ -113,8 +132,7 @@ def screenshot_png(msg: dict[str, Any]) -> str | None:
     return png
 
 
-def screenshot_font(msg: dict[str, Any]) -> float | None:
-    """The smallest text on the extension's screenshot, in its pixels; None when not known."""
+def _font(msg: dict[str, Any]) -> float | None:
     font = msg.get("min_font")
     if isinstance(font, bool) or not isinstance(font, int | float):
         return None

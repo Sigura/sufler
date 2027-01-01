@@ -721,43 +721,38 @@ class Hub:
             m.task(**fields)
             await self._status(ws)
         elif kind == "screenshot":
-            png = tasks.screenshot_png(msg)
-            if png is None:
+            shot = tasks.screenshot(msg)
+            if shot is None:
                 await self._status(ws, "not a screenshot of a task page")
                 return
-            url, title = str(msg["url"])[:2000], str(msg.get("title") or "")[:300]
-            font = tasks.screenshot_font(msg)
-            spawn(self._read_screenshot(m, png, font, url, title), self.reading)
+            spawn(self._read_screenshot(m, shot), self.reading)
             await self._status(ws)
 
-    async def _read_screenshot(
-        self, m: Meeting, png: str, font: float | None, url: str, title: str
-    ) -> None:
+    async def _read_screenshot(self, m: Meeting, shot: tasks.Shot) -> None:
         gate = m.gate
-        text = await gate.read_image(tasks.READ_PROMPT, png, font) if gate else None
+        text = await gate.read_image(tasks.READ_PROMPT, shot.png, shot.font) if gate else None
         if m is not self.meeting or m.ended:
             return
         if text is None:
-            m.emit("task_unread", source="screenshot", url=url)
+            m.emit("task_unread", source="screenshot", url=shot.url)
         else:
-            m.task(source="screenshot", url=url, title=title, text=text[: tasks.MAX_TEXT])
+            m.task(source="screenshot", url=shot.url, title=shot.title, text=text[: tasks.MAX_TEXT])
 
     async def _copy_text(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         """Image to text on any page you press the hotkey on, in a call or not: the text goes
         back to the extension only. A call's profile decides where the picture may go; outside
         a call the company profile does."""
         ask = str(msg.get("id") or "")[:64]
-        png = tasks.screenshot_png(msg)
+        shot = tasks.screenshot(msg)
         text = None
-        if png is not None:
+        if shot is not None:
             m = self.meeting if self.meeting and not self.stopping else None
             gate = m.gate if m else self._gate("company")
-            font = tasks.screenshot_font(msg)
-            text = await gate.read_image(tasks.COPY_PROMPT, png, font) if gate else None
+            text = await gate.read_image(tasks.COPY_PROMPT, shot.png, shot.font) if gate else None
         reply: dict[str, Any] = {"type": "image_text", "id": ask}
         if text is None:
             reply["error"] = (
-                "not a page Sufler reads" if png is None else "no vision model answered"
+                "not a page Sufler reads" if shot is None else "no vision model answered"
             )
         else:
             reply["text"] = text[: tasks.MAX_TEXT]
