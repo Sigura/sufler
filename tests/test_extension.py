@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import io
 import json
 import subprocess
 import textwrap
@@ -14,17 +15,32 @@ from typing import Any
 
 import pytest
 from conftest import LOCAL, OUTSIDE, Script, make_config
+from PIL import Image
 from test_hub import Rig
 from websockets.exceptions import InvalidStatus
 
 from sufler import config as config_module
+from sufler import provider as provider_module
 from sufler import tasks
 from sufler.config import Config, ConfigError, Profile, ProviderConfig
-from sufler.provider import Gate, ProviderError
+from sufler.provider import Gate, ProviderError, image_pieces, join_strips
 
 ROOT = Path(__file__).parent.parent
 PAGES = ROOT / "extension/test/pages"
-PNG = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n fake pixels").decode()
+
+
+def png_of(image: Image.Image) -> str:
+    out = io.BytesIO()
+    image.save(out, "PNG")
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def screen(width: int, height: int) -> Image.Image:
+    """A picture full of content, so nothing is cut off as empty margin."""
+    return Image.effect_noise((width, height), 80).convert("RGB")
+
+
+PNG = "data:image/png;base64," + png_of(Image.new("RGB", (8, 8), "white"))
 VISION_LOCAL = replace(LOCAL, vision_model="qwen-vl")
 VISION_OUTSIDE = replace(OUTSIDE, name="giga", vision_model="giga-vl")
 
@@ -161,6 +177,94 @@ async def test_a_screenshot_is_read_by_the_first_listed_vision_model(
     assert all(PNG[30:60] not in json.dumps(m) for m in rig.messages)  # the image is not logged
 
 
+def sizes(pieces: list[str]) -> list[tuple[int, int]]:
+    return [Image.open(io.BytesIO(base64.b64decode(p))).size for p in pieces]
+
+
+def test_a_4k_screenshot_is_shrunk_to_the_providers_size_while_its_text_stays_10_px() -> None:
+    shot = png_of(screen(3840, 2160))
+    assert sizes(image_pieces(shot, 2_000_000, 40)) == [(1885, 1060)]  # text 40 px -> 19.6 px
+    # Text of 14 px may shrink to 10 px only: 2742 x 1542 is 4.2 million pixels, so it goes in
+    # strips of 2,000,000 // 2742 = 729 rows, each starting 656 rows below the last.
+    assert sizes(image_pieces(shot, 2_000_000, 14)) == [(2742, 729), (2742, 729), (2742, 230)]
+    assert sizes(image_pieces(shot, 2_000_000, None)) == [(1885, 1060)]
+    small = png_of(screen(1200, 800))
+    assert image_pieces(small, 2_000_000, 8) == [small]  # fits: sent as it is
+
+
+def test_a_picture_too_wide_for_even_a_low_strip_shrinks_within_the_size() -> None:
+    wide = png_of(screen(4000, 400))
+    pieces = sizes(image_pieces(wide, 100_000, 20))
+    assert len(pieces) > 1 and all(w * h <= 100_000 for w, h in pieces)
+
+
+async def test_a_provider_without_a_slot_for_every_strip_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    giga = replace(VISION_OUTSIDE, rpm=2, max_image_pixels=1_000_000)
+    profile = Profile("company", (giga,), True, vision=(giga, VISION_LOCAL))
+    eyes = Eyes()
+    gate = Gate(profile, lambda **f: None, see=eyes)
+    shot = png_of(screen(1920, 2400))  # 3 strips at 1 MP with 12 px text
+    assert await gate.read_image("read", shot, 12) == "Problem 2. Shortest subarray."
+    # giga would need 3 requests with 2 a minute; the local one takes 2 MP, so 2 strips.
+    assert [name for name, _ in eyes.asked] == ["local", "local"]
+
+
+def test_a_16_bit_grey_picture_keeps_its_text_when_shrunk() -> None:
+    page = Image.new("I;16", (3000, 1000), 65535)
+    page.paste(0, (100, 100, 2900, 900))  # a black block where the text would be
+    [piece] = image_pieces(png_of(page), 1_000_000, None)
+    with Image.open(io.BytesIO(base64.b64decode(piece))) as shrunk:
+        assert shrunk.convert("L").getextrema() == (0, 255)
+
+
+def test_empty_margins_are_cut_off_and_an_empty_strip_is_not_sent() -> None:
+    page = Image.new("RGB", (3840, 2160), "white")
+    page.paste(screen(600, 100), (100, 100))  # a block of text in the corner of a 4K screen
+    assert sizes(image_pieces(png_of(page), 2_000_000, 24)) == [(632, 132)]
+    # A long page with a block at each end, in strips of 100,000 // 263 = 380 rows: the 8
+    # empty strips between the first and the last are left out.
+    long = Image.new("RGB", (1000, 8000), "white")
+    long.paste(screen(600, 100), (100, 100))
+    long.paste(screen(600, 100), (100, 7800))
+    assert sizes(image_pieces(png_of(long), 100_000, 24)) == [(263, 380), (263, 185)]
+
+
+def test_strips_are_joined_with_their_overlap_read_once() -> None:
+    first = "Задача 2. Кратчайший подмассив\nДан массив nums и число k.\nВерните длину"
+    second = "Дан массив nums и число k.\nВерните длину\nкратчайшего подмассива."
+    assert join_strips([first, second]) == (
+        "Задача 2. Кратчайший подмассив\nДан массив nums и число k.\nВерните длину\n"
+        "кратчайшего подмассива."
+    )
+    # The cut went through a line: its top half ends the first strip, misread.
+    cut = "def solve(nums, k):\n    best = len(nums) + 1\n    Ieft = O"
+    rest = "    best = len(nums) + 1\n    left = 0\n    return best"
+    assert join_strips([cut, rest]) == (
+        "def solve(nums, k):\n    best = len(nums) + 1\n    left = 0\n    return best"
+    )
+    assert join_strips(["a first line", "a second one"]) == "a first line\na second one"
+
+
+async def test_a_screenshot_with_small_text_is_read_in_strips(
+    tmp_path: Path, script: Script
+) -> None:
+    eyes = Eyes()
+    small = replace(VISION_LOCAL, max_image_pixels=1_000_000)
+    async with Rig(tmp_path, vision_config(tmp_path, small), script) as rig:
+        rig.hub.see = eyes
+        ext = await rig.client(tasks.EXTENSION_ORIGIN, "extension")
+        await rig.start(title="Interview")
+        shot = "data:image/png;base64," + png_of(screen(1920, 1080))
+        await rig.send(ext, type="screenshot", url="https://pad.example/1", image=shot, min_font=12)
+        await until(lambda: events(rig, "task"))
+        await ext.close()
+    assert sizes([png for _, png in eyes.asked]) == [(1600, 625), (1600, 338)]
+    assert events(rig, "task")[0]["text"] == "Problem 2. Shortest subarray."
+
+
 async def test_image_to_text_on_any_page_answers_the_extension_only(
     tmp_path: Path, script: Script
 ) -> None:
@@ -252,7 +356,7 @@ async def test_screenshots_follow_the_vision_order_and_retry_a_503_once() -> Non
     calls: list[dict[str, Any]] = []
     eyes = Eyes(busy_once=("gigachat",))
     gate = Gate(profile, lambda **f: calls.append(f), see=eyes)
-    assert await gate.read_image("read", "cG5n") == "Problem 2. Shortest subarray."
+    assert await gate.read_image("read", PNG.split(",")[1]) == "Problem 2. Shortest subarray."
     assert [name for name, _ in eyes.asked] == ["gigachat", "gigachat"]
     assert [(c["provider"], c.get("retry", False), "error" in c) for c in calls] == [
         ("gigachat", True, True),
@@ -260,7 +364,7 @@ async def test_screenshots_follow_the_vision_order_and_retry_a_503_once() -> Non
     ]
     eyes = Eyes(down=("gigachat",))
     gate = Gate(profile, lambda **f: None, see=eyes)
-    await gate.read_image("read", "cG5n")
+    await gate.read_image("read", PNG.split(",")[1])
     assert [name for name, _ in eyes.asked] == [
         "gigachat",
         "local",
@@ -268,10 +372,12 @@ async def test_screenshots_follow_the_vision_order_and_retry_a_503_once() -> Non
 
 
 async def test_the_extension_reads_the_bound_tab_in_chromium(
-    tmp_path: Path, script: Script
+    tmp_path: Path, script: Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """code-13, code-16, code-17 and the hidden-text filter, with the real extension and editors."""
     eyes = Eyes()
+    # The pictures as the extension sends them, not as the hub fits them to a provider.
+    monkeypatch.setattr(provider_module, "image_pieces", lambda png, pixels, font: [png])
     async with Rig(tmp_path, vision_config(tmp_path, VISION_LOCAL), script) as rig:
         rig.hub.see = eyes
         await rig.start(title="Interview")
@@ -312,6 +418,11 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
     shot = [t for t in tasks_by_page["monaco.html"] if t["source"] == "screenshot"]
     assert shot and shot[0]["text"] == "Problem 2. Shortest subarray."
     assert base64.b64decode(eyes.asked[0][1])[:8] == b"\x89PNG\r\n\x1a\n"
+    # A 200% screen of 1200 x 900 CSS pixels: sent at 1200 x 900, and a selection cropped to it.
+    full, selected, canvas = sizes([png for _, png in eyes.asked])
+    assert full == (1200, 900)
+    assert 600 < selected[0] < 1000 and selected[1] < 60
+    assert canvas == (632, 232)  # the 300 x 100 canvas and 8 px around it, at 2 screen px each
 
     reloaded = tasks_by_page["ace.html?reload"]
     assert any(t["code"].startswith("# typed after reload\n") for t in reloaded)
