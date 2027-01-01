@@ -44,7 +44,12 @@ from .provider import Chat, Embed, Gate, ProviderError, See, chat_once, embed_ba
 from .sound import Kept, Sound, parec, started
 
 TICK_S = 0.5
-STATIC = {"/": ("index.html", "text/html"), "/page.js": ("page.js", "text/javascript")}
+STATIC = {
+    "/": ("index.html", "text/html"),
+    "/page.js": ("page.js", "text/javascript"),
+    # Copied from the mermaid package by `npm run build`: the page never loads it from the web.
+    "/mermaid.js": ("mermaid.js", "text/javascript"),
+}
 VIEW_EVENTS = {"phrase", "outline", "compact"}
 WORD_EVENTS = {"tile", "signal"}
 # A wrong microphone or output device is costly to notice late.
@@ -682,6 +687,8 @@ class Hub:
         elif kind == "focus" and m:
             tile = msg.get("tile")
             m.focus(tile if isinstance(tile, str) else None)
+        elif kind == "diagram_failed" and m and isinstance(msg.get("tile"), str):
+            m.diagram_failed(msg["tile"], str(msg.get("error", ""))[:300])
         elif kind == "divide" and m and isinstance(msg.get("tile"), str):
             m.divide(msg["tile"])
         elif kind == "pin" and m and isinstance(msg.get("tile"), str):
@@ -748,7 +755,7 @@ class Hub:
             if fields is None:
                 await self._status(ws, "not a task page")
                 return
-            m.emit("task", **fields)
+            m.task(**fields)
             await self._status(ws)
         elif kind == "screenshot":
             png = tasks.screenshot_png(msg)
@@ -772,7 +779,7 @@ class Hub:
         if text is None:
             m.emit("task_unread", source="screenshot", url=url)
         else:
-            m.emit("task", source="screenshot", url=url, title=title, text=text[: tasks.MAX_TEXT])
+            m.task(source="screenshot", url=url, title=title, text=text[: tasks.MAX_TEXT])
 
     async def _copy_text(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         """Image to text on any page you press the hotkey on, in a call or not: the text goes

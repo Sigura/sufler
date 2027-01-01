@@ -172,6 +172,8 @@ The laptop scripts are in pull request #39 (merged). So the order became: the ex
 
 To do, added on 2026-12-31. Read docs/12-pieces.md (piece 6, part 2) and docs/04-answers.md first. Build two-language cards: a card's text in the language of the call and in yours, using the translator and the Gate rules of the subtitle strip. A translation never delays a tile's size or its first line. Add scenario tests, run scripts/check.sh, open one pull request and update the Progress table. Nothing for Wayland.
 
+State on 2027-01-01: built. While the others speak a language you do not read, a card's line gets its wording in their language, shown above your own line, to say aloud (`card_line` event). The call's language is the language of the others' last phrase; when it changes, the cards on screen get the new one. Decisions and tasks from earlier calls keep one language, since their line is who and when. tr-05 (the answer's first line) waits for the answers; `Say it in English` (tr-06) is not built.
+
 ### 12. Review the window for ease of use
 
 To do, added on 2026-12-31. Review the window (web/page.ts and the page it serves) to improve the experience of using it during a call.
@@ -201,6 +203,8 @@ To do, added on 2026-12-31. Read docs/01-overview.md (cards that show a picture)
 
 Add scenario tests in the style of tests/test_hub.py, including one for a source that does not parse. Run scripts/check.sh, open one pull request and update the Progress table in docs/12-pieces.md.
 
+State on 2027-01-01: built for level-2 details (the `diagram` field of the details reply), which show only when you gather a tile, so item 5's too-big case does not arise; a card at levels 0 and 1 carries no diagram yet. `npm run build` copies mermaid's own bundle to `src/sufler/web/mermaid.js`, the hub serves it, and the page loads it with the first diagram. Lines starting with `%%` are dropped, since a directive there could change the renderer's settings. A failure is the `diagram_failed` event, once per diagram; the report's Tiles table counts diagrams and the ones not drawn.
+
 ### 15. PDF into Markdown
 
 To do, added on 2026-12-31. Read docs/08-store.md, the `sufler add` task in section 9 of this page and src/sufler/cli.py first. `sufler add` takes Markdown and text today; add PDF.
@@ -216,6 +220,8 @@ Step 2, after the yes:
 
 Add tests with 2 or 3 small PDFs made for the test: one with headings, one with a table, one in Russian. No real documents in the repository. Run scripts/check.sh, open one pull request, and update docs/08-store.md and the dependency table in docs/09-architecture.md.
 
+State on 2027-01-01: docling chosen over PyMuPDF (AGPL), markitdown (no headings) and opendataloader-pdf (Java), and built as the optional `pdf` extra with no fallback tool and no OCR. The test PDFs are made from HTML by `tests/fixtures/pdf/make.mjs`. docling writes every heading as `##`, so heading depth is lost; the index splits the same.
+
 ### 16. Record the decisions
 
 To do, added on 2026-12-31. Read docs/12-pieces.md (Open questions), docs/09-architecture.md (Dependencies to approve) and docs/08-store.md first. Docs only, except item 5.
@@ -227,6 +233,8 @@ To do, added on 2026-12-31. Read docs/12-pieces.md (Open questions), docs/09-arc
 5. Do not build; give options and a recommendation. Item 1 has a gap: a company call is transcribed live, and someone may say a patient's name. That text would then go to the outside provider with the next keeper or details call. Give 2 or 3 ways to keep it from leaving your network, for example a local model that checks each phrase before an outside call, or a company call whose keeper is always local while only details go outside. For each: the delay it adds, what it misses, and what you see in the window when it holds something back. Say whether the pause button is enough on its own.
 
 Run scripts/check.sh and open one pull request.
+
+State on 2027-01-01: recorded in docs/04-answers.md (Profiles), docs/08-store.md (Where it lives), docs/09-architecture.md (Dependencies to approve) and docs/12-pieces.md (the answered questions removed). Item 3 is recorded by the later decision of 2027-01-01, from task 10: no Python in WebAssembly; a model checks the code. Mermaid is in since task 14. Item 5 is closed without a build: patient data does not come up in company calls (your answer of 2027-01-01).
 
 ## 1. Capture: sound only
 
@@ -301,7 +309,7 @@ Run scripts/check.sh and open one pull request.
   - Sends each change to the hub over the local WebSocket. Marks where my code differs from the checked solution.
 - Company profile: never send a screenshot to an outside provider. Answer from the selection, or from the talk and the knowledge base, showing the line "no selection; the screen was not read". Never block, never ask (cap-08).
 - No-help rule: a written rule pauses Sufler when it is in text the extension read or in a screenshot.
-- Not built yet: the coding view (win-18, win-19). It needs the page extension first.
+- The coding view is built in an interview (win-18): `Code` with a count and a badge, a tab per task (the same task marks its tab, a changed one is a new version with its difference, another one is a new tab), `Next task`, closing with `Undo close`, and the solution from the `answer` stage as it is written. A task heard while nothing was read opens a tab from the phrase. The tab follows the code you type through the extension's events and marks your lines that are not in the solution's code (code-15). Not built yet: the column view on a tile click (win-19), the checker, and following an image-only task by its picture (code-14).
 
 ## 8. Architecture, docs, packaging
 

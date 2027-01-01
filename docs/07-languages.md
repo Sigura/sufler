@@ -7,7 +7,7 @@ The preset sets the languages, and the whole window follows.
 | Preset language | You read | Subtitles | Cards | Code comments |
 |---|---|---|---|---|
 | English, and you read English | English | hidden | English | English |
-| English, and you read Russian | Russian | Russian only | first line English, the rest Russian | English |
+| English, and you read Russian | Russian | Russian only | the line in English to say aloud, above the Russian one; the rest Russian | English |
 | Russian | Russian | hidden | Russian | Russian |
 
 ## Three language settings

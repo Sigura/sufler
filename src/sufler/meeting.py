@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import keeper
+from . import coding, keeper
 from .config import Config
 from .events import Event, EventLog, elapsed, read_log
 from .kb import KB, Hit, embedding_provider, query_provider, scope_for
@@ -100,9 +100,14 @@ class Meeting:
         self.first_picked: str | None = None  # the title of the first tile you clicked
         self._details: set[asyncio.Task[None]] = set()
         self._translations: set[asyncio.Task[None]] = set()
+        self._call_lang = ""  # the language the others spoke last
+        self._saying: set[tuple[str, str]] = set()
         self._warming: asyncio.Task[None] | None = None
         self._warmed = False
         self._detailing: dict[str, asyncio.Task[None]] = {}
+        # The coding space of an interview: a tab per task, and the solving call of each.
+        self.coding: dict[str, dict[str, Any]] = {}
+        self._solving: dict[str, asyncio.Task[None]] = {}
         # Text still being written goes to the page only, never into the log.
         self.on_stream: Callable[[dict[str, Any]], None] | None = None
 
@@ -119,7 +124,47 @@ class Meeting:
     def emit(self, type_: str, t: str | None = None, **fields: Any) -> Event:
         event = self.log.append(type_, t, **fields)
         self._fold(event)
+        if type_ == "tile" and event["op"] == "add":
+            self._say_card(event["id"])
+        elif type_ == "phrase" and event.get("speaker") == "others":
+            lang = event.get("lang", "en")
+            if lang != self._call_lang:
+                self._call_lang = lang
+                for tile_id in list(self.tiles):
+                    self._say_card(tile_id)
         return event
+
+    def _say_card(self, tile_id: str) -> None:
+        """While the others speak a language you do not read, a card's line gets its wording in
+        their language, to say aloud. The card is shown without waiting for it."""
+        lang, tile = self._call_lang, self.tiles.get(tile_id)
+        if not tile or not tile.get("line") or not self.gate or self.ended:
+            return
+        # A decision or a task from an earlier call has "who, when" as its line.
+        if tile["group"] in ("last", "tasks"):
+            return
+        if lang in ("", self.config.read) or tile.get("call_lang") == lang:
+            return
+        if (tile_id, lang) in self._saying:
+            return
+        self._saying.add((tile_id, lang))
+        task = asyncio.create_task(self._card_line(tile_id, tile["line"], lang))
+        self._translations.add(task)
+        task.add_done_callback(self._translations.discard)
+
+    async def _card_line(self, tile_id: str, line: str, lang: str) -> None:
+        assert self.gate
+        start = time.monotonic()
+        try:
+            text = await self.gate.translate(line, self.config.read, lang)
+        finally:
+            self._saying.discard((tile_id, lang))
+        if lang != self._call_lang:
+            # The others changed language meanwhile: the card gets the current one instead.
+            self._say_card(tile_id)
+        elif text and tile_id in self.tiles and not self.ended:
+            ms = int((time.monotonic() - start) * 1000)
+            self.emit("card_line", tile=tile_id, lang=lang, text=text, ms=ms)
 
     def _fold(self, e: Event) -> None:
         kind = e["type"]
@@ -132,6 +177,8 @@ class Meeting:
             self.pack, self.skills = e["pack"], e["skills"]
         elif kind == "phrase":
             self.phrases[e["id"]] = e
+        elif kind == "coding":
+            self._fold_coding(e)
         elif kind == "mark":
             self.marks.append(e)
             # A question to you keeps its tile large past the next question.
@@ -159,6 +206,9 @@ class Meeting:
             self.voices[e["voice"]] = e["name"]
         elif kind == "tile":
             self._fold_tile(e)
+        elif kind == "card_line":
+            if e["tile"] in self.tiles:
+                self.tiles[e["tile"]] |= {"call_lang": e["lang"], "call_line": e["text"]}
         elif kind == "lookup":
             self._lookup_count += 1
             # A question's search can be logged before an earlier phrase's: the time never goes
@@ -192,6 +242,10 @@ class Meeting:
                 self.tiles[e["tile"]]["details"] = {
                     k: e[k] for k in ("explain", "example", "sources")
                 }
+                self.tiles[e["tile"]]["diagram"] = e.get("diagram", "")
+        elif kind == "diagram_failed":
+            if e["tile"] in self.tiles:
+                self.tiles[e["tile"]]["diagram_failed"] = self.tiles[e["tile"]].get("diagram")
         elif kind == "pin":
             if e["tile"] in self.tiles:
                 self.tiles[e["tile"]]["pinned"] = e["on"]
@@ -532,6 +586,109 @@ class Meeting:
             if self._detailing.get(tile_id) is asyncio.current_task():
                 del self._detailing[tile_id]
 
+    def _fold_coding(self, e: Event) -> None:
+        op, tab = e["op"], e["tab"]
+        if op == "tab":
+            self.coding[tab] = {
+                k: e.get(k, "") for k in ("title", "source", "text", "code", "language", "url")
+            } | {"versions": 1, "solution": ""}
+        elif op == "version":
+            self.coding[tab] |= {"text": e["text"], "versions": self.coding[tab]["versions"] + 1}
+        elif op == "code":
+            self.coding[tab] |= {"code": e["code"], "language": e.get("language", "")}
+        elif op == "solution":
+            self.coding[tab]["solution"] = e["text"]
+
+    def task(self, t: str | None = None, **fields: Any) -> None:
+        """A task read from the bound tab or a screenshot, kept as it came. In an interview it
+        goes to a coding tab: the same tab again (marked, unless the extension only read it
+        again), a new version of it, or a new tab; a new tab or version is solved."""
+        self.emit("task", t=t, **fields)
+        if self.header.get("kind") != "interview":
+            return
+        text, source = fields.get("text", ""), fields["source"]
+        code = (
+            {"code": fields["code"], "language": fields.get("language", "")}
+            if fields.get("code")
+            else {}
+        )
+        if not text:
+            return
+        op, tab = coding.place(self.coding, text)
+        if op == "same":
+            old = self.coding[tab]
+            if source != "extension":
+                self.emit("coding", t=t, op="same", tab=tab, source=source)
+            if code.get("code") and code["code"] != old.get("code"):
+                self.emit("coding", t=t, op="code", tab=tab, **code)
+            return
+        if op == "new":
+            self.emit(
+                "coding", t=t, op="tab", tab=tab, title=coding.title(fields), source=source,
+                text=text, url=fields.get("url", ""), **code,
+            )  # fmt: skip
+        else:
+            old_text = self.coding[tab]["text"]
+            self.emit(
+                "coding", t=t, op="version", tab=tab, source=source, text=text,
+                changes=coding.changes(old_text, text),
+            )  # fmt: skip
+            if code:
+                self.emit("coding", t=t, op="code", tab=tab, **code)
+        self._solve(tab)
+
+    def _spoken_task(self, t: str | None, phrase: int) -> None:
+        """A coding task heard while nothing was read opens a tab from the phrase; once a tab
+        exists, the bound tab or a screenshot is the better source."""
+        if self.header.get("kind") == "interview" and not self.coding and phrase in self.phrases:
+            self.task(t, source="speech", text=self.phrases[phrase]["text"])
+
+    def _solve(self, tab: str) -> None:
+        if not self.gate or self.ended:
+            return
+        old = self._solving.pop(tab, None)
+        if old:
+            old.cancel()
+        task = asyncio.create_task(self._solve_tab(tab))
+        self._solving[tab] = task
+        self._details.add(task)
+        task.add_done_callback(self._details.discard)
+
+    async def _solve_tab(self, tab: str) -> None:
+        """The approach, the code and its complexity, streamed to the page as they are written;
+        a newer version of the task cancels this one."""
+        assert self.gate
+        version = self.coding[tab]["versions"]
+        shown = written = False
+
+        def more(piece: str) -> None:
+            nonlocal shown
+            if self.on_stream:
+                self.on_stream(
+                    {"type": "coding_text", "tab": tab, "version": version, "more": piece}
+                )
+                shown = True
+
+        try:
+            reply = await self.gate.stream(
+                "answer",
+                coding.SOLVE_PROMPT.format(read=self.config.read),
+                coding.material(self.coding[tab]),
+                more,
+            )
+            if self.ended or self.coding[tab]["versions"] != version:
+                return
+            if reply:
+                self.emit("coding", op="solution", tab=tab, version=version, text=reply)
+                written = True
+            else:
+                self.emit("coding", op="unsolved", tab=tab, version=version)
+        finally:
+            if shown and not written and self.on_stream:
+                self.on_stream({"type": "coding_text", "tab": tab, "clear": True})
+            if self._solving.get(tab) is asyncio.current_task():
+                del self._solving[tab]
+
     def _remove(self, tile_id: str, t: str | None, **why: Any) -> None:
         """A removed tile takes its details call with it: nobody is left to read the answer."""
         task = self._detailing.pop(tile_id, None)
@@ -539,6 +696,13 @@ class Meeting:
             task.cancel()
             self._details.discard(task)
         self.emit("tile", t=t, op="remove", id=tile_id, **why)
+
+    def diagram_failed(self, tile_id: str, error: str, t: str | None = None) -> None:
+        """The page could not draw a tile's diagram: it shows the text only, with no retry; the
+        event lets the debug panel and the report count it, once per diagram."""
+        diagram = self.tiles.get(tile_id, {}).get("diagram")
+        if diagram and self.tiles[tile_id].get("diagram_failed") != diagram:
+            self.emit("diagram_failed", t=t, tile=tile_id, error=error)
 
     def pin(self, tile_id: str, t: str | None = None) -> None:
         """A pinned tile keeps its size for the whole call; pinning it again lets it go."""
@@ -1047,6 +1211,8 @@ class Meeting:
                 m["phrase"] == fields["phrase"] and m["mark"] == fields["mark"] for m in self.marks
             ):
                 self.emit("mark", t=t, **fields)
+                if fields["mark"] == "coding":
+                    self._spoken_task(t, fields["phrase"])
                 if fields["mark"] == "question_to_me":
                     asked.add(fields["phrase"])
                     for tile_id in self.matched.get(fields["phrase"], []):

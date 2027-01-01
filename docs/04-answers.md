@@ -90,12 +90,12 @@ A writer streams its reply: the details of a tile show on the page as they are w
 
 | Profile | Providers | Search | Stored |
 |---|---|---|---|
-| Company | only a provider the company has an agreement with, or local | off | yes |
+| Company | Claude, a provider the company has an agreement with, or local | off | yes, on the laptop and on your own server |
 | Interview | any | on | yes |
 | Personal | any | on | yes |
 | Private | local only | off | no |
 
 A private meeting still needs its event log to recover from a crash. The log is a temporary file on the notebook, and it is deleted when the meeting ends.
 
-The company rule on patient data applies to this tool as to any AI tool, in every profile, and the local model is an AI tool too. If a meeting turns to a patient, press `Pause`, then `Forget 2 minutes`. `Forget 2 minutes` clears the screen and the knowledge base. It cannot take back what a provider already received, so pause as soon as you hear it coming.
+The Company profile may send meeting content to Claude (decided 2027-01-01). One hard limit holds in every profile, and the local model counts as an AI tool too: patient data never goes to an AI tool in any form, whether names, contact details, clinical notes or photos. Patient IDs alone are fine. If a meeting turns to a patient, press `Pause`, then `Forget 2 minutes`. `Forget 2 minutes` clears the screen and the knowledge base. It cannot take back what a provider already received, so pause as soon as you hear it coming.
 

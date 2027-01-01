@@ -6,7 +6,7 @@ interface Section { id: number; title: string; level: number; open: boolean; gre
 interface Tile { id: string; group: string; size: string; title: string; line: string; points: string[]; source: string }
 interface Said { id: number; t: string; speaker: string; name: string; voice: string | null; text: string }
 interface Talk { title: string; level: number; phrases: Said[] }
-interface Details { explain: string; example: string; sources: { path: string; title: string }[] }
+interface Details { explain: string; example: string; sources: { path: string; title: string }[]; diagram?: string }
 interface Delay { last: number | null; median: number | null; worst: number | null; count: number }
 interface Rate { last_minute: number; average: number }
 interface Model { stage: string; provider: string; model: string; calls: number; errors: number; tokens: number }
@@ -95,6 +95,16 @@ let armed: { id: string; timer: number } | null = null;
 let sectionCount = 0;
 let soundReady = false;
 let titleTimer = 0;
+// The coding space: a tab per task, in the order they came; one is in front.
+interface CodeTab { id: string; title: string; source: string; text: string; versions: number; changes: string[];
+  solution: string; streaming: string; unsolved: boolean; marked: number; size: string; code: string }
+const codeTabs = new Map<string, CodeTab>();
+let codeOrder: string[] = [];
+let frontTab: string | null = null;
+let codingView = false;
+const unseen = new Set<string>();
+let lastClosed: string | null = null;
+const closedTabs = new Map<string, CodeTab>();
 const TITLE_WAIT_MS = 400;
 
 function send(message: object): void {
@@ -335,6 +345,61 @@ function showTile(m: Message): void {
 }
 
 // The details grow in place inside the tile: nothing else in the frame moves.
+// The card's line in the language the others speak, to say aloud, above your own line.
+function showCardLine(m: Message): void {
+  const box = tileNodes.get(String(m.tile));
+  const line = box?.querySelector(".line");
+  if (!box || !line) return;
+  box.querySelector(".say")?.remove();
+  const say = node("div", "say", String(m.text));
+  say.lang = String(m.lang);
+  say.title = "To say aloud";
+  line.before(say);
+}
+
+// Mermaid comes from the hub, copied from the project's own build, and loads with the first
+// diagram. Strict mode: no HTML labels, no links and no click handlers in model-written source.
+interface MermaidApi {
+  initialize(config: Record<string, unknown>): void;
+  parse(source: string): Promise<unknown>;
+  render(id: string, source: string): Promise<{ svg: string }>;
+}
+let mermaidReady: Promise<MermaidApi> | null = null;
+let diagramCount = 0;
+
+function loadMermaid(): Promise<MermaidApi> {
+  mermaidReady ??= new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "/mermaid.js";
+    script.onload = () => {
+      const api = (window as unknown as { mermaid: MermaidApi }).mermaid;
+      api.initialize({ startOnLoad: false, securityLevel: "strict", theme: "dark", htmlLabels: false,
+        flowchart: { htmlLabels: false } });
+      resolve(api);
+    };
+    script.onerror = () => reject(new Error("mermaid.js did not load"));
+    document.head.append(script);
+  });
+  return mermaidReady;
+}
+
+// A diagram that does not parse leaves the text alone; the hub logs it, with no retry.
+function drawDiagram(tile: string, part: HTMLElement, source: string): void {
+  const box = node("div", "diagram");
+  part.append(box);
+  loadMermaid()
+    .then(async (api) => {
+      await api.parse(source);
+      const { svg } = await api.render(`diagram-${++diagramCount}`, source);
+      const picture = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+      box.replaceChildren(document.importNode(picture, true));
+    })
+    .catch((error: unknown) => {
+      box.remove();
+      send({ type: "diagram_failed", tile, error: String(error).slice(0, 300) });
+    });
+}
+
 function showDetails(m: Message): void {
   const box = tileNodes.get(String(m.tile));
   if (!box) return;
@@ -345,6 +410,7 @@ function showDetails(m: Message): void {
   for (const s of d.sources) part.append(node("div", "src", s.path));
   for (const old of box.querySelectorAll(".details")) old.remove();
   box.append(part);
+  if (d.diagram) drawDiagram(String(m.tile), part, d.diagram);
 }
 
 // The explanation shows as it is written; the finished details take its place.
@@ -692,6 +758,148 @@ function showDone(m: Message): void {
   subtitles.replaceChildren();
 }
 
+// A block's type size is chosen once, from its length, in 3 steps, and never changes after.
+function sizeFor(text: string): string {
+  return text.length < 300 ? "size-l" : text.length < 1500 ? "size-m" : "size-s";
+}
+
+// A solution is text with fenced code blocks: the code goes in <pre>, all through textContent.
+function solutionNodes(text: string): HTMLElement[] {
+  return text.split(/```[\w+-]*\n?/).map((part, i) => {
+    if (i % 2) {
+      const pre = node("pre", "");
+      pre.append(node("code", "", part.replace(/\n$/, "")));
+      return pre;
+    }
+    return node("p", "", part.trim());
+  }).filter((n) => n.textContent);
+}
+
+// Which of your lines are not in the solution's code, by the longest common run of lines; spaces
+// at the ends and blank lines do not count.
+function differing(mine: string[], theirs: string[]): Set<number> {
+  const a = mine.map((l) => l.trim()), b = theirs.map((l) => l.trim()).filter(Boolean);
+  const run: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      run[i][j] = a[i] === b[j] ? run[i + 1][j + 1] + 1 : Math.max(run[i + 1][j], run[i][j + 1]);
+  const out = new Set<number>();
+  let i = 0, j = 0;
+  while (i < a.length) {
+    if (!a[i]) i++;
+    else if (j < b.length && a[i] === b[j]) { i++; j++; }
+    else if (j < b.length && run[i + 1][j] < run[i][j + 1]) j++;
+    else out.add(i++);
+  }
+  return out;
+}
+
+function yourCode(t: CodeTab): HTMLElement {
+  const lines = t.code.replace(/\n$/, "").split("\n");
+  const block = t.solution.split(/```[\w+-]*\n?/)[1];
+  const differs = block === undefined ? new Set<number>() : differing(lines, block.split("\n"));
+  const box = node("div", "mine");
+  const label = block === undefined ? "Your code" : differs.size ? `Your code · ${differs.size} of ${lines.length} lines differ from the solution` : "Your code · matches the solution";
+  box.append(node("div", "source", label));
+  const pre = node("pre", "");
+  lines.forEach((line, i) => pre.append(node("div", differs.has(i) ? "differs" : "", line || " ")));
+  box.append(pre);
+  return box;
+}
+
+function showCodeButtons(): void {
+  const open = codeOrder.filter((id) => codeTabs.has(id));
+  const button = el("code_view");
+  button.hidden = !inMeeting || codeTabs.size === 0;
+  button.textContent = codingView ? "Questions" : "Code";
+  button.append(node("span", "count", codingView || !open.length ? "" : String(open.length)));
+  button.classList.toggle("badge", !codingView && unseen.size > 0);
+  el("next_task").hidden = !codingView || open.length < 2;
+  el("undo_close").hidden = !codingView || lastClosed === null;
+  document.querySelector("main")?.classList.toggle("coding", codingView && inMeeting);
+}
+
+function showCode(): void {
+  const open = codeOrder.filter((id) => codeTabs.has(id));
+  if (frontTab === null || !codeTabs.has(frontTab)) frontTab = open[0] ?? null;
+  if (codingView && frontTab) unseen.delete(frontTab);
+  el("code-tabs").replaceChildren(...open.map((id) => {
+    const t = codeTabs.get(id) as CodeTab;
+    const tab = node("button", id === frontTab ? "tab front" : "tab");
+    tab.dataset.tab = id;
+    if (unseen.has(id)) tab.append(node("span", "new"));
+    tab.append(node("span", "", t.title));
+    const close = node("span", "close", "×");
+    close.dataset.close = id;
+    close.title = "Close this tab";
+    tab.append(close);
+    return tab;
+  }));
+  const body = el("code-body");
+  const t = frontTab ? codeTabs.get(frontTab) : undefined;
+  if (!t) {
+    body.replaceChildren();
+  } else {
+    const parts: HTMLElement[] = [];
+    const from = { extension: "from the bound tab", screenshot: "from a screenshot", speech: "heard", selection: "from the selection" };
+    const version = t.versions > 1 ? ` · version ${t.versions}` : "";
+    parts.push(node("div", "source", `${from[t.source as keyof typeof from] ?? t.source}${version}`));
+    if (t.marked) parts.push(node("div", "marked", `shown again ${t.marked}×`));
+    parts.push(node("div", `task ${t.size}`, t.text));
+    if (t.changes.length) {
+      const changes = node("div", "changes");
+      for (const line of t.changes) changes.append(node("div", line.startsWith("+") ? "add" : "del", line));
+      parts.push(changes);
+    }
+    const solution = node("div", "solution size-m");
+    const text = t.solution || t.streaming;
+    if (text) solution.append(...solutionNodes(text));
+    else solution.append(node("p", "waiting", t.unsolved ? "No model answered." : "Solving…"));
+    parts.push(solution);
+    if (t.code) parts.push(yourCode(t));
+    body.replaceChildren(...parts);
+  }
+  showCodeButtons();
+}
+
+function showCoding(m: Message): void {
+  const id = String(m.tab);
+  const t = codeTabs.get(id);
+  if (m.op === "tab") {
+    const text = String(m.text ?? "");
+    codeTabs.set(id, { id, title: String(m.title), source: String(m.source), text, versions: 1, changes: [],
+      solution: "", streaming: "", unsolved: false, marked: 0, size: sizeFor(text), code: String(m.code ?? "") });
+    codeOrder.push(id);
+    // A new task waits behind a badge; the tab you read stays in front.
+    if (frontTab === null) frontTab = id;
+    if (!codingView || frontTab !== id) unseen.add(id);
+  } else if (!t) {
+    return;
+  } else if (m.op === "version") {
+    Object.assign(t, { text: String(m.text), versions: t.versions + 1, changes: (m.changes as string[]) ?? [],
+      solution: "", streaming: "", unsolved: false });
+    if (!codingView || frontTab !== id) unseen.add(id);
+  } else if (m.op === "same") {
+    t.marked += 1;
+  } else if (m.op === "code") {
+    t.code = String(m.code ?? "");
+  } else if (m.op === "solution") {
+    Object.assign(t, { solution: String(m.text), streaming: "" });
+  } else if (m.op === "unsolved") {
+    t.unsolved = true;
+  } else if (m.op === "close") {
+    codeTabs.delete(id);
+  }
+  showCode();
+}
+
+function streamCoding(m: Message): void {
+  const t = codeTabs.get(String(m.tab));
+  if (!t) return;
+  t.streaming = m.clear === true ? "" : t.streaming + String(m.more ?? "");
+  if (t.id === frontTab) showCode();
+}
+
 function receive(m: Message): void {
   switch (m.type) {
     case "state": showState(m); break;
@@ -714,6 +922,12 @@ function receive(m: Message): void {
       wordHost.clear();
       asked.clear();
       sectionCount = 0;
+      codeTabs.clear();
+      codeOrder = [];
+      frontTab = lastClosed = null;
+      codingView = false;
+      unseen.clear();
+      showCode();
       if (debugOpen) setDebug(false);
       debugTile = null;
       outline.replaceChildren();
@@ -726,6 +940,7 @@ function receive(m: Message): void {
     case "order": orderCame(m); break;
     case "translation": showTranslation(m); break;
     case "details": showDetails(m); break;
+    case "card_line": showCardLine(m); break;
     case "details_text": streamDetails(m); break;
     case "divide": dividing = String(m.tile); break;
     case "pin": showPin(m); break;
@@ -751,6 +966,8 @@ function receive(m: Message): void {
       if (m.mark === "question_to_me") asked.add(Number(m.phrase));
       break;
     case "outline_view": showOutline(m.sections as Section[]); break;
+    case "coding": showCoding(m); break;
+    case "coding_text": streamCoding(m); break;
     case "done": showDone(m); break;
     case "debug": showDebug(m); break;
     case "report": el("report-path").textContent = `Wrote ${String(m.path)}`; break;
@@ -812,6 +1029,43 @@ for (const id of ACTIONS) {
     send({ type: "action", name: id });
   });
 }
+el("code_view").addEventListener("click", () => {
+  codingView = !codingView;
+  showCode();
+});
+el("next_task").addEventListener("click", () => {
+  const open = codeOrder.filter((id) => codeTabs.has(id));
+  frontTab = open[(open.indexOf(frontTab ?? "") + 1) % open.length] ?? null;
+  showCode();
+});
+el("code-tabs").addEventListener("click", (event) => {
+  const target = event.target as HTMLElement;
+  const close = target.closest<HTMLElement>("[data-close]")?.dataset.close;
+  if (close) {
+    // Closed here only: the log keeps the task, and Undo close brings the tab back.
+    closedTabs.set(close, codeTabs.get(close) as CodeTab);
+    codeTabs.delete(close);
+    lastClosed = close;
+    if (frontTab === close) frontTab = null;
+    showCode();
+    return;
+  }
+  const id = target.closest<HTMLElement>("[data-tab]")?.dataset.tab;
+  if (id) {
+    frontTab = id;
+    showCode();
+  }
+});
+el("undo_close").addEventListener("click", () => {
+  const t = lastClosed ? closedTabs.get(lastClosed) : undefined;
+  if (t) {
+    codeTabs.set(t.id, t);
+    closedTabs.delete(t.id);
+    frontTab = t.id;
+  }
+  lastClosed = null;
+  showCode();
+});
 el("help_open").addEventListener("click", () => { el("help").hidden = !el("help").hidden; });
 for (const id of ["confirm_cpu", "dismiss_cpu", "always_hq"]) el(id).addEventListener("click", () => send({ type: id }));
 el("undo_dismiss").addEventListener("click", () => send({ type: "action", name: "undo_dismiss" }));

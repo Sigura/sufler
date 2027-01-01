@@ -115,6 +115,8 @@ def numbers(
             "clicked": sum(1 for e in events if e["type"] == "focus" and e.get("tile")),
             "pinned": sum(1 for e in events if e["type"] == "pin" and e.get("on")),
             "dismissed": sum(1 for e in events if e["type"] == "dismiss"),
+            "diagrams": sum(1 for e in events if e["type"] == "details" and e.get("diagram")),
+            "diagrams_failed": sum(1 for e in events if e["type"] == "diagram_failed"),
         },
     }
     if tile is not None:
@@ -239,8 +241,13 @@ def markdown(found: dict[str, Any], full: bool) -> str:
     for key, name in (("embeddings", "Embeddings"), ("searches", "Searches")):
         rows.append(f"| {name} | {found[key]['last_minute']} | {found[key]['average']} |")
     t = found["tiles"]
-    rows += ["", "## Tiles", "", "| Clicked | Pinned | Dismissed |", "|---|---|---|"]
-    rows.append(f"| {t['clicked']} | {t['pinned']} | {t['dismissed']} |")
+    rows += ["", "## Tiles", ""]
+    rows += [
+        "| Clicked | Pinned | Dismissed | Diagrams | Diagrams not drawn |",
+        "|---|---|---|---|---|",
+    ]
+    cells = [t["clicked"], t["pinned"], t["dismissed"], t["diagrams"], t["diagrams_failed"]]
+    rows.append(f"| {' | '.join(str(c) for c in cells)} |")
     rows += ["", "## Lookups", ""]
     if full:
         rows += ["| Time | Query | Results | Tile |", "|---|---|---|---|"]

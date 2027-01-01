@@ -158,6 +158,9 @@ The link is written from the id of the phrase, so it points at the line as Sufle
 | Copies, not links | the knowledge base holds its own copy, so one folder is synced and backed up; the original stays where it was |
 | Run it again | the same path adds only new and changed files; a changed file replaces its copy and keeps your tags and aliases |
 | Long files | a file is kept whole; the index splits it by heading |
+| PDF | converted to Markdown by docling, the optional `pdf` extra (`uv sync --extra pdf`), which fetches its layout and table models from Hugging Face once; headings become `#` lines and tables Markdown tables, in Russian as in English. The copy's front matter names the PDF and its hash, so the same PDF is skipped next time and a changed one is offered as changed |
+| PDF without headings | added as one file; the review table says so |
+| PDF not read | a broken PDF, a scan with no text layer (no OCR), or a missing extra: listed as skipped with the reason, never added half |
 
 | Example | Scope | Pack | Used by |
 |---|---|---|---|
@@ -207,7 +210,7 @@ Prefers mail.                     <- yours
 
 ## Where it lives
 
-On both machines, kept in sync by Syncthing. The laptop works from its own copy, so a lookup needs no network and a call works offline. The server holds the same files and is the backup.
+On both machines, kept in sync by Syncthing. Company transcripts may be kept on your own server too (decided 2027-01-01). The laptop works from its own copy, so a lookup needs no network and a call works offline. The server holds the same files and is the backup.
 
 | Rule | Detail |
 |---|---|

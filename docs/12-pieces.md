@@ -55,14 +55,14 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 | 1 | 3/5 | piece 7 | capture and speech | 🟡 | microphone and monitor, silero and whisper, cut at 6 s and where the voice changes |
 | 1 | 4/5 | piece 10 | voice groups | 🟡 | Person 1, 2, 3, labels, suggestions |
 | 1 | 5/5 | exit | 5 real calls | ⬜ | waits for a run with the real models |
-| 2. Meeting helper | 1/3 | piece 3 | window, presets, cards | 🟡 | tile desk, presets, level-2 details, answers prepared (#9); no answer card yet |
+| 2. Meeting helper | 1/3 | piece 3 | window, presets, cards | 🟡 | tile desk, presets, level-2 details, answers prepared (#9), Mermaid diagrams in level-2 details; no answer card yet |
 | 2 | 2/3 | piece 4 | gather, divide, pin, dismiss | ✅ | dismiss spreads, near duplicates merge, order (#14) |
 | 2 | 3/3 | piece 6, part 1 | subtitle strip | 🔨 | live translation by any provider or a text2audio model (#35); GigaChat by default, nllb as fallback |
-| 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | 🔨 | extension: bound tab, visible text, editor code, where you work, screenshot through a vision model; laptop checks for capture and selection; no coding view yet |
+| 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | 🔨 | extension: bound tab, visible text, editor code, where you work, screenshot through a vision model; laptop checks for capture and selection; coding view with tabs, versions, streamed solution and your code against it; no checker, no column view (win-19) |
 | 3 | 2/4 | piece 8 | knowledge base | 🟡 | index, search, `sufler add`, lookup log (#5, #6, #12, #13); no Telegram |
 | 3 | 3/4 | piece 9 | packs, signals | 🟡 | Data Scientist pack, type changed during the call, signals size the tiles, the Interview profile; no Personal profile |
 | 3 | 4/4 | piece 12 | preparation | 🟡 | brief, series by tag or title (#15); no likely questions, no rehearsal |
-| 4. Rest | 1/1 | pieces 6 part 2, 11 | two-language cards, Wayland | ⬜ | |
+| 4. Rest | 1/1 | pieces 6 part 2, 11 | two-language cards, Wayland | 🔨 | two-language cards: a card's line in the language the others speak, through the subtitle strip's translators; `Say it in English` (tr-06) and Wayland not yet |
 | Next | 1–7/12 | tasks 1 to 7 | matching, answers, sources, kb module, lookup log, tiles, series | ✅ | #8 to #16 |
 | Next | 8/12 | task 8, step 1 | order of speech options | ✅ | server GPU, laptop GPU, laptop CPU on mains, move without stopping the call (#17) |
 | Next | 9/12 | task 8, step 2 | kept sound | ✅ | encrypted, transcribed later, calls that wait for their text (#17) |
@@ -83,17 +83,12 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 
 | Question | Why it matters |
 |---|---|
-| Which provider does the company allow for meeting content? | sets the Company profile; blocks company calls from milestone 1 on |
-| Is it allowed to keep transcripts of company meetings on your own server? | sets what the Company profile stores; blocks company calls from milestone 1 on |
 | Which speech model handles English and Russian in one call well enough? | mixed calls depend on it; needs a test on `mixed-10` |
 | Is faster-whisper on cut pieces fast enough, or is a streaming engine needed? | the delay target depends on it; needs a test on the laptop GPU |
-| Is a vision model's reading of a screenshot good enough for code? | coding tasks depend on it without the extension; needs a test on `code-pages` |
 | Who adds the `desktop` role to devbox, and when? | pieces 3 and 7 are built and tested in it, and devbox has no such role today |
 | Which findings of `llm_coder` and `burnish` carry over to the review and polish passes? | sets the reviewer's prompts, the round limit and the polish model |
 | Do documents about named colleagues, such as team self reviews, stay with local models for answers too? | they are in the company scope, which may allow an outside provider; decides whether a note needs a local only mark |
-| Which tool turns a PDF into Markdown for `sufler add`? | it is a new dependency; without it only Markdown and text are added |
 | New dependencies to approve, listed on the Architecture page | none is added without your yes |
-| Is the browser extension approved as a new part and dependency? | piece 5b starts only after your yes |
 | Does the platform you interview on allow a browser extension? | without it, the task is read from screenshots and the selection |
 
 ## Not checked yet
@@ -102,7 +97,6 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 - That a browser window in app mode can be kept from taking the keyboard on Plasma 5.27.
 - That the headphone monitor source records cleanly next to the microphone on this laptop.
 - That the phone's browser lets a page vibrate. iPhone browsers may not.
-- That Python in WebAssembly runs a typical interview solution fast enough, and that the worker can be kept without network access.
 - Everything on the Wayland page.
 - That Monaco's full text can be read from an extension in the laptop's own browser. In Playwright's Chromium it is, with a script inside the page (tests/test_extension.py), as are CodeMirror 6 and Ace.
 - That the primary selection holds all the code after Ctrl+A in Monaco. Run `scripts/laptop-check-selection.sh` on the laptop.
