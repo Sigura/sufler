@@ -446,7 +446,7 @@ class Hub:
         chosen = {"kind": kind, "profile": meeting.profile}
         if kind == "interview":
             chosen["pack"] = meeting.pack
-        writer.remember(self.config.kb, str(meeting.header.get("title", "")), chosen)
+        brief.remember(self.config.kb, str(meeting.header.get("title", "")), chosen)
         self._reindex()
         return written
 
@@ -534,7 +534,7 @@ class Hub:
 
     def _brief(self, title: str, profile: str, pack: str) -> dict[str, Any]:
         tiles = self._tiles(title, profile, pack) if profile in self.config.profiles else []
-        last = writer.preset(self.config.kb, title)
+        last = brief.preset(self.config.kb, title)
         if last and last.get("profile") not in self.config.profiles:
             last = None
         return {"type": "brief", "title": title, "profile": profile, "tiles": tiles, "preset": last}

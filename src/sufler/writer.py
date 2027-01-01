@@ -201,25 +201,6 @@ def summary_lines(path: Path, part: str) -> list[tuple[str, str, str, str]]:
     return found
 
 
-def _presets(kb: Path) -> dict[str, Any]:
-    path = kb / "presets.json"
-    if not path.is_file():
-        return {}
-    found = json.loads(path.read_text(encoding="utf-8"))
-    return found if isinstance(found, dict) else {}
-
-
-def preset(kb: Path, title: str) -> dict[str, str] | None:
-    """The preset last used with a call of this title (win-11)."""
-    found = _presets(kb).get(title)
-    return found if isinstance(found, dict) else None
-
-
-def remember(kb: Path, title: str, chosen: dict[str, str]) -> None:
-    presets = _presets(kb) | {title: chosen}
-    write_whole(kb / "presets.json", json.dumps(presets, ensure_ascii=False, indent=1) + "\n")
-
-
 def _person_part(kb: Path, stem: str, scope: str) -> list[str]:
     """What the person of `people/<stem>.md` asked and decided in the stored meetings, newest
     meeting first, each with links to the meeting and to the line in its transcript. A file of

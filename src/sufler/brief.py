@@ -3,11 +3,12 @@ meetings of its series."""
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
 
-from .kb import KB, PACK_NAME, Doc, Providers, Scope
+from .kb import KB, PACK_NAME, Doc, Providers, Scope, write_whole
 from .writer import header, slug, summarized, summary_lines, title_tags
 
 TITLE_WORDS = 12
@@ -106,3 +107,22 @@ def brief(
                     tile | {"group": "tasks", "size": "card", "title": _short(text), "line": line}
                 )
     return [t | {"id": f"{t['group']}-{n}"} for n, t in enumerate(tiles, 1)]
+
+
+def _presets(kb: Path) -> dict[str, Any]:
+    path = kb / "presets.json"
+    if not path.is_file():
+        return {}
+    found = json.loads(path.read_text(encoding="utf-8"))
+    return found if isinstance(found, dict) else {}
+
+
+def preset(kb: Path, title: str) -> dict[str, str] | None:
+    """The preset last used with a call of this title (win-11)."""
+    found = _presets(kb).get(title)
+    return found if isinstance(found, dict) else None
+
+
+def remember(kb: Path, title: str, chosen: dict[str, str]) -> None:
+    presets = _presets(kb) | {title: chosen}
+    write_whole(kb / "presets.json", json.dumps(presets, ensure_ascii=False, indent=1) + "\n")

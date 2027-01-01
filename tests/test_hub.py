@@ -493,7 +493,7 @@ async def test_an_interview_runs_in_the_interview_profile(tmp_path: Path, script
         done = await rig.wait("done")
     assert done["profile"] == "interview"
     assert {name for name, _ in script.calls} == {"outside"}  # none of the Company providers
-    assert writer.preset(config.kb, "Acme") == {
+    assert brief.preset(config.kb, "Acme") == {
         "kind": "interview",
         "profile": "interview",
         "pack": "data-scientist",
