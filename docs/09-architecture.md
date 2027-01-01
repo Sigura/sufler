@@ -120,7 +120,7 @@ Everything Sufler hears or reads during a call is untrusted: speech, the selecti
 | Code runs in memory only | the checker lints the code, then runs it on the task's examples in a sandbox with no file system, no network and no other processes, under a time and a memory limit; nothing it does reaches the disk |
 | No run, no pass | code that cannot run this way is linted only, and the tab says "not run" |
 
-A candidate for the sandbox: Python compiled to WebAssembly in a worker of the page, and SQLite in memory for SQL. Not checked.
+No sandbox runs the code (decided 2027-01-01): the strongest model a profile can reach solves the task and checks the code against its examples. Python in WebAssembly is not added.
 
 ## Development
 
@@ -139,8 +139,8 @@ The hub and the window are built and tested in a devbox container with a virtual
 | Kept sound, encrypted on disk | cryptography, AES-GCM (approved) |
 | Russian word forms in full text search | snowballstemmer, the Snowball stemmer for Russian and English (approved) |
 | Diagrams | Mermaid in the page, shipped from the project's own build as a dev dependency, never from a CDN (approved) |
-| Code checker sandbox | a WebAssembly Python runtime; SQLite in memory |
-| Window shell, only if needed | PySide6 |
+| Code checker sandbox | none: a model checks the code (not approved: a WebAssembly Python runtime) |
+| Window shell, only if needed | PySide6 (not approved until the browser window fails in a real call) |
 | Coding page reader | a browser extension of our own, TypeScript (approved); for its browser tests, real editors as dev dependencies: monaco-editor, codemirror with @codemirror/lang-python, ace-builds, and @types/chrome (approved) |
 
 None is added without your yes.

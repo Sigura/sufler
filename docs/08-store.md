@@ -207,7 +207,7 @@ Prefers mail.                     <- yours
 
 ## Where it lives
 
-On both machines, kept in sync by Syncthing. The laptop works from its own copy, so a lookup needs no network and a call works offline. The server holds the same files and is the backup.
+On both machines, kept in sync by Syncthing. Company transcripts may be kept on your own server too (decided 2027-01-01). The laptop works from its own copy, so a lookup needs no network and a call works offline. The server holds the same files and is the backup.
 
 | Rule | Detail |
 |---|---|

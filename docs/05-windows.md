@@ -164,7 +164,7 @@ An interview has two views. The questions view is the tiles. The coding view giv
 | Task changed a little | a new version inside the same tab, with the difference shown |
 | New task | a new tab with a badge; the tab you are reading stays in front |
 | Inside a tab | the task, the approach in 3 lines, the code, complexity, the check result, follow-up questions |
-| Check | the code checker lints the code, then runs it on the examples from the task in the in-memory sandbox described on the Architecture page; the tab says pass, fail or not run |
+| Check | the strongest model a profile can reach checks the code against the examples from the task; nothing runs the code (Architecture page); the tab says pass, fail or not checked |
 | Type size | chosen once for each block when it appears, from its length, in 3 fixed steps; a block on screen never changes size, and all text can be selected |
 | Languages | code and names in the language of the task; comments in the language you speak |
 | Close | a tab closes with a click; `Undo close` brings it back |

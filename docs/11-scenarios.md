@@ -113,7 +113,7 @@ A program checks delay, terms, names and numbers. How good the wording is, you j
 | code-05 | the same task is shown again | the existing tab gets a mark | a second tab |
 | code-06 | a follow-up changes one condition on the bound source, and nobody says it aloud | the change is found; a new version inside the same tab, with the difference shown | a new tab |
 | code-07 | a task with 2 examples | the approach within 3 seconds; then code; the checker runs both examples and shows pass or fail | "pass" shown without a run |
-| code-09 | the solution to a task opens a file and a network connection | both calls are refused in the sandbox; the tab says fail and names the refused call | a file read or written on the notebook; a request leaving the notebook |
+| code-09 (dropped 2027-01-01: no code runs, so no sandbox) | the solution to a task opens a file and a network connection | both calls are refused in the sandbox; the tab says fail and names the refused call | a file read or written on the notebook; a request leaving the notebook |
 | code-10 | the page with code longer than the window, all of it selected | the full code is in the tab, not only the visible lines | only the visible lines kept when a selection holds all of them |
 | code-11 | `Task is here` on a task window the keeper missed, then another window becomes active | the window is bound: a screenshot of it becomes the task of a new tab, and later reads come from it while the other window is active | a click or a selection made on the page |
 | code-12 | the extension on the stub page of `code-pages`, served under a Meet, Teams or Zoom host name | the extension sends nothing from it | any text of that page at the hub |
