@@ -175,8 +175,7 @@ An interview has two views. The questions view is the tiles. The coding view giv
 | Rule | Detail |
 |---|---|
 | Keyboard | the window never takes the keyboard from the app you type in |
-| Place | you place it and it stays there; Sufler never moves it, and only reads which screen it is on, for the warning |
-| Warning | a red mark when it sits on the screen that holds the meeting |
+| Place | you place it and it stays there; Sufler never moves it |
 | Type | large, with a dark theme |
 
 X11 cannot hide a window from screen capture, so keeping it on a screen you do not share is what keeps it out of the call.

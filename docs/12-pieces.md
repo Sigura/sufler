@@ -12,7 +12,7 @@ Each piece is useful alone and ends with its scenarios passing.
 | 5. Coding tasks: capture from the bound task source by screenshot and selection, tabs, solving, checker | the coding space | code-01 to code-11, code-14, win-13, win-18, win-19 |
 | 5b. Coding page extension (optional), needs piece 5 | the task and the whole code read from the bound tab, each change sent to the hub, your code compared with the checked solution | code-12, code-13, code-15, code-16, code-17 |
 | 6. Subtitles and two-language cards | live translation of others' speech | tr-01 to tr-06, tr-09 |
-| 7. Capture service and speech service | text from sound for every app and mixed-language calls, selection, screenshot, the sound check, the warning when the window sits on the meeting screen | cap-01, cap-02, cap-04, cap-06, cap-07, cap-08, tr-07, ans-03, win-06 |
+| 7. Capture service and speech service | text from sound for every app and mixed-language calls, selection, screenshot, the sound check | cap-01, cap-02, cap-04, cap-06, cap-07, cap-08, tr-07, ans-03 |
 | 8. Knowledge base, summary, Telegram | Markdown files, index, search | sto-01, sto-02, kb-01 to kb-05, kb-07 to kb-10, ui-02, ui-04, tr-08, arch-03 |
 | 9. Packs, interview types, subject documents with tags, the signals that size the tiles, the "next" forecast, search, the Interview and Personal profiles | tuned meetings, rehearsal on a recording | pack-01 to pack-09, ans-04, ans-09, ans-10, ans-12, win-12, win-14, flow-01, flow-02 |
 | 10. Voice groups | Person 1, 2, 3 per meeting, your labels, saved labels as suggestions | ppl-01, ppl-02 |

@@ -82,7 +82,6 @@ A program checks delay, terms, names and numbers. How good the wording is, you j
 | win-03 | you let go of a tile, then click it again | it returns to the size the talk gives it; on the next click the details show at once | details written again |
 | win-04 | 3 tiles arrive while one is gathered | the frame keeps its place; the counter shows 3 | the text under your eyes moved |
 | win-05 | a coding tab opens while you type in the editor | your typing continues in the editor | keys landing in Sufler |
-| win-06 | the window sits on the screen with the meeting | a red mark | silence |
 | win-07 | preset Interview with no type chosen | the `Data Scientist` pack is loaded | an empty pack |
 | win-08 | preset Meeting with no profile chosen | the Company profile is loaded | a call to a provider the Company profile does not list |
 | win-09 | compact layout, a question to you | the strip shows the title, the first line and the facts | the outline or other tiles in the strip |
@@ -169,7 +168,7 @@ The 2 seconds in code-16 is a first value to measure.
 
 ## Desktop
 
-Every scenario that touches the desktop (cap-01, cap-02, cap-04, cap-06, cap-07, cap-08, code-01, code-04, code-06, code-11, code-14, win-05, win-06) runs once per Desktop implementation.
+Every scenario that touches the desktop (cap-01, cap-02, cap-04, cap-06, cap-07, cap-08, code-01, code-04, code-06, code-11, code-14, win-05) runs once per Desktop implementation.
 
 | ID | Situation | Passes when | Never |
 |---|---|---|---|
