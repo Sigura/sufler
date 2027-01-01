@@ -56,6 +56,9 @@ STATIC = {
 }
 VIEW_EVENTS = {"phrase", "outline", "compact"}
 WORD_EVENTS = {"tile", "signal"}
+# Kept in the log but never shown: a task event alone carries up to 50k characters of page text,
+# and a page that opens late would get them all again.
+NOT_FOR_PAGE = {"task", "call", "lookup", "signal"}
 # A wrong microphone or output device is costly to notice late.
 NO_SPEECH_S = 20
 LATE_MS = 5000  # ui-03: text this late turns the top bar red
@@ -584,7 +587,8 @@ class Hub:
         self._broadcast(self._state())
 
     def _on_event(self, event: Event) -> None:
-        self._broadcast(event)
+        if event["type"] not in NOT_FOR_PAGE:
+            self._broadcast(event)
         # The log tells its listeners before the meeting folds the event in: the views are
         # built once the emit is over, or they would show the state before it.
         outline, words = event["type"] in VIEW_EVENTS, event["type"] in WORD_EVENTS
@@ -770,7 +774,8 @@ class Hub:
         await _send(ws, self._state())
         if self.meeting:
             for event in read_log(self.meeting.log.path):
-                await _send(ws, event)
+                if event["type"] not in NOT_FOR_PAGE:
+                    await _send(ws, event)
             await _send(ws, _outline_view(self.meeting))
             await _send(ws, _words_view(self.meeting))
         elif self.done:

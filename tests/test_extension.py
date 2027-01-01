@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, make_config, until
+from conftest import LOCAL, OUTSIDE, Script, logged, make_config, until
 from hub_rig import Rig
 from PIL import Image
 from websockets.exceptions import InvalidStatus
@@ -72,7 +72,8 @@ def vision_config(tmp_path: Path, *providers: ProviderConfig) -> Config:
 
 
 def events(rig: Rig, kind: str) -> list[dict[str, Any]]:
-    return [m for m in rig.messages if m.get("type") == kind]
+    """The call's logged events of one type: task and call events do not go to the page."""
+    return logged(rig.hub.meeting.log.path, kind) if rig.hub.meeting else []
 
 
 def test_the_hub_lets_in_the_extension_the_manifest_key_names() -> None:

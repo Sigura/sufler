@@ -673,6 +673,10 @@ class Meeting:
             self._model = provider.embed_model
             recent = [v for i, v in sorted(self._vectors.items()) if i < event["id"]]
             self._vectors[event["id"]] = vectors[0]
+            # Only the last few are compared. Twice as many stay for a phrase whose embedding
+            # comes back after a later one's.
+            for old in sorted(self._vectors)[: -2 * keeper.SHIFT_WINDOW]:
+                del self._vectors[old]
             shifted = "shift" if shift and keeper.shift(recent, vectors[0]) else None
             await self._close_tiles(
                 event,

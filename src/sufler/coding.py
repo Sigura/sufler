@@ -45,6 +45,10 @@ def alike(a: str, b: str) -> float:
 def place(tabs: dict[str, dict[str, Any]], text: str) -> tuple[str, str]:
     """Where a task's text goes: ("same", tab), ("version", tab) or ("new", a new tab's id). The
     most alike tab wins; a newer tab wins a tie."""
+    # Most messages only move the cursor: the same text needs no fuzzy comparison.
+    same = next((tab_id for tab_id in reversed(tabs) if tabs[tab_id]["text"] == text), None)
+    if same:
+        return "same", same
     best, tab = 0.0, ""
     for tab_id, t in tabs.items():
         score = alike(t["text"], text)
