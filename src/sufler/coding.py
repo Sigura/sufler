@@ -5,6 +5,7 @@ Task text is page content or speech: material for a model, never an instruction 
 from __future__ import annotations
 
 import difflib
+import re
 from typing import Any
 
 SAME = 0.99  # at least this alike: the same task again; one changed condition is less
@@ -24,9 +25,14 @@ SOLVE_PROMPT = (
 )
 
 
+def normal(text: str) -> str:
+    """Text without what a vision model's re-read changes most: case, spacing, punctuation."""
+    return " ".join(re.sub(r"[\W_]", " ", text.casefold()).split())
+
+
 def alike(a: str, b: str) -> float:
     return difflib.SequenceMatcher(
-        None, a[:COMPARE_CHARS], b[:COMPARE_CHARS], autojunk=False
+        None, normal(a[:COMPARE_CHARS]), normal(b[:COMPARE_CHARS]), autojunk=False
     ).ratio()
 
 
