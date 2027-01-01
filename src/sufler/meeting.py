@@ -109,6 +109,7 @@ class Meeting:
         # The coding space of an interview: a tab per task, and the solving call of each.
         self.coding: dict[str, dict[str, Any]] = {}
         self._solving: dict[str, asyncio.Task[None]] = {}
+        self._last_task: dict[tuple[str, str], dict[str, str]] = {}  # by source and url
         # Text still being written goes to the page only, never into the log.
         self.on_stream: Callable[[dict[str, Any]], None] | None = None
 
@@ -183,6 +184,9 @@ class Meeting:
             self.phrases[e["id"]] = e
         elif kind == "coding":
             self._fold_coding(e)
+        elif kind == "task":
+            last = self._last_task.setdefault((e["source"], e.get("url", "")), {})
+            last |= {k: e[k] for k in ("text", "code") if k in e}
         elif kind == "mark":
             self.marks.append(e)
             # A question to you keeps its tile large past the next question.
@@ -606,8 +610,12 @@ class Meeting:
     def task(self, t: str | None = None, **fields: Any) -> None:
         """A task read from the bound tab or a screenshot, kept as it came. In an interview it
         goes to a coding tab: the same tab again (marked, unless the extension only read it
-        again), a new version of it, or a new tab; a new tab or version is solved."""
-        self.emit("task", t=t, **fields)
+        again), a new version of it, or a new tab; a new tab or version is solved. The event
+        carries text and code only when they changed since the last task from the same source
+        and url; the signals of where you work go every time."""
+        last = self._last_task.get((fields["source"], fields.get("url", "")), {})
+        changed = {k: v for k, v in fields.items() if k not in last or v != last[k]}
+        self.emit("task", t=t, **changed)
         if self.header.get("kind") != "interview":
             return
         text, source = fields.get("text", ""), fields["source"]

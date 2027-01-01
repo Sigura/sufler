@@ -141,6 +141,29 @@ async def test_the_bound_tab_becomes_a_task_event_with_its_signals(
     assert task["hidden"] == 3 and task["focus"] == "editor"
 
 
+async def test_a_task_logs_text_and_code_only_when_they_changed(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    page = {"type": "task", "url": "https://pad.example/room/1", "title": "Pad", "focus": "editor"}
+    text, code = "Problem 2. Shortest subarray.", "def solve(nums, k):\n    pass\n"
+    async with Rig(tmp_path, config, script) as rig:
+        ext = await rig.client(tasks.EXTENSION_ORIGIN, "extension")
+        await rig.start(title="Interview")
+        await rig.send(ext, **page, text=text, code=code, cursor_line=2)
+        await rig.send(ext, **page, text=text, code=code, cursor_line=1, selection="def")
+        await rig.send(ext, **page, text=text, code=code + "    return 0\n", cursor_line=3)
+        await rig.send(ext, **page | {"url": "https://pad.example/room/2"}, text=text, code=code)
+        await until(lambda: len(events(rig, "task")) == 4)
+        await ext.close()
+    first, again, typed, other = events(rig, "task")
+    assert (first["text"], first["code"]) == (text, code)
+    assert "text" not in again and "code" not in again
+    assert (again["cursor_line"], again["selection"], again["focus"]) == (1, "def", "editor")
+    assert "text" not in typed and typed["code"] == code + "    return 0\n"
+    assert typed["cursor_line"] == 3
+    assert (other["text"], other["code"]) == (text, code)  # another url starts afresh
+
+
 async def test_code_12_nothing_from_a_call_app_is_kept(
     tmp_path: Path, config: Config, script: Script
 ) -> None:
@@ -392,7 +415,11 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
     steps = {s["step"] + " " + s["url"].split("/")[-1]: s for s in map(json.loads, lines[:-1])}
     tasks_by_page: dict[str, list[dict[str, Any]]] = {}
     for t in events(rig, "task"):
-        tasks_by_page.setdefault(t["url"].split("/")[-1], []).append(t)
+        before = last.get((t["source"], t["url"]), {})
+        whole = last[t["source"], t["url"]] = {
+            k: before[k] for k in ("text", "code") if k in before
+        } | t
+        tasks_by_page.setdefault(t["url"].split("/")[-1], []).append(whole)
 
     solution = (PAGES / "solution.txt").read_text()
     edited = solution.split("\n")
@@ -409,7 +436,10 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
         assert "shortest contiguous subarray" in read[0]["text"]
         last = read[-1]
         assert last["code"] == "\n".join(edited)
+    # A task event carries text and code only when they changed since the last one from the
+    # same source and url: carry them forward to see each task whole.
         assert last["edited"] == [3, 3] and last["cursor_line"] == 4
+    last: dict[tuple[str, str], dict[str, Any]] = {}
         assert (
             last["selection"] == edited[3][4:10]
         )  # line 4, characters 5 to 10, as drive.mjs selects
