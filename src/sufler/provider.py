@@ -51,6 +51,8 @@ CONTENT_DIFF = 24  # how far a pixel's colour is from the background to count as
 CONTENT_MARGIN_PX = 16
 
 RETRY_S = 1.0  # a 503 is often gone a second later (GigaChat, measured 2027-01-01)
+SLOT_WAIT_S = 1.0  # a strip past the provider's per-minute allowance waits in steps this long
+SLOT_WAIT_MAX_S = 61.0  # a minute's requests have aged out by then, unless a 429 paused the key
 
 
 class ProviderError(RuntimeError):
@@ -676,6 +678,21 @@ class Gate:
         listed = self.profile.vision or tuple(p for p in self.profile.providers if p.vision_model)
         return self._local_if_private(listed)
 
+    async def _wait_slot(self, provider: ProviderConfig) -> bool:
+        waited = 0.0
+        while not take_slot(provider):
+            if self.closed:
+                return False
+            if waited >= SLOT_WAIT_MAX_S:
+                self._log_call(
+                    stage="vision", provider=provider.name, model=provider.vision_model,
+                    skipped=f"{provider.rpm} requests a minute",
+                )  # fmt: skip
+                return False
+            await asyncio.sleep(SLOT_WAIT_S)
+            waited += SLOT_WAIT_S
+        return not self.closed
+
     async def _see_piece(
         self, provider: ProviderConfig, system: str, piece: str
     ) -> tuple[str, int] | None:
@@ -699,7 +716,8 @@ class Gate:
         """The text the first vision provider that answers reads off a PNG (base64); None when
         none does. The picture is fitted to each provider's size (`image_pieces`; `min_font` is
         its smallest text in pixels, when known), and a provider is tried only with a slot for
-        every strip. A 503 gets one more try of that strip after a second before the next
+        as many strips as its per-minute allowance; each strip past it waits up to a minute for
+        a slot of its own. A 503 gets one more try of that strip after a second before the next
         provider; a local model on a laptop on battery is skipped. The image itself is not
         logged."""
         for provider in self.vision:
@@ -712,12 +730,15 @@ class Gate:
                 )  # fmt: skip
                 continue
             pieces = await asyncio.to_thread(image_pieces, png, provider.max_image_pixels, min_font)
-            if not self._slot("vision", provider, len(pieces)):
+            ahead = min(len(pieces), provider.rpm) if provider.rpm else len(pieces)
+            if not self._slot("vision", provider, ahead):
                 continue
             start = time.monotonic()
             read: list[tuple[str, int]] = []
             try:
-                for piece in pieces:
+                for i, piece in enumerate(pieces):
+                    if i >= ahead and not await self._wait_slot(provider):
+                        break
                     got = await self._see_piece(provider, system, piece)
                     if got is None:
                         break

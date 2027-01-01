@@ -221,18 +221,37 @@ def test_a_picture_too_wide_for_even_a_low_strip_shrinks_within_the_size() -> No
     assert len(pieces) > 1 and all(w * h <= 100_000 for w, h in pieces)
 
 
-async def test_a_provider_without_a_slot_for_every_strip_is_skipped(
+async def test_more_strips_than_the_providers_rpm_wait_for_a_slot_each(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    clock = iter(range(1_000_000, 2_000_000, 5))  # each look at the limit file 5 s later
+    monkeypatch.setattr(provider_module.time, "time", lambda: float(next(clock)))
+    monkeypatch.setattr(provider_module, "SLOT_WAIT_S", 0.01)
     giga = replace(VISION_OUTSIDE, rpm=2, max_image_pixels=1_000_000)
     profile = Profile("company", (giga,), True, vision=(giga, VISION_LOCAL))
     eyes = Eyes()
     gate = Gate(profile, lambda **f: None, see=eyes)
-    shot = png_of(screen(1920, 2400))  # 3 strips at 1 MP with 12 px text
+    shot = png_of(screen(1920, 2400))  # 4 strips at 1 MP with 12 px text
     assert await gate.read_image("read", shot, 12) == "Problem 2. Shortest subarray."
-    # giga would need 3 requests with 2 a minute; the local one takes 2 MP, so 2 strips.
-    assert [name for name, _ in eyes.asked] == ["local", "local"]
+    # 2 a minute: the third and fourth strips go once the first two have aged out.
+    assert [name for name, _ in eyes.asked] == ["giga"] * 4
+
+
+async def test_a_strip_with_no_slot_within_a_minute_passes_to_the_next_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(provider_module, "SLOT_WAIT_S", 0.01)
+    monkeypatch.setattr(provider_module, "SLOT_WAIT_MAX_S", 0.05)
+    giga = replace(VISION_OUTSIDE, rpm=2, max_image_pixels=1_000_000)
+    profile = Profile("company", (giga,), True, vision=(giga, VISION_LOCAL))
+    eyes = Eyes()
+    gate = Gate(profile, lambda **f: None, see=eyes)
+    shot = png_of(screen(1920, 2400))
+    assert await gate.read_image("read", shot, 12) == "Problem 2. Shortest subarray."
+    # The clock stands still, so giga's third strip never gets a slot; local takes 2 MP.
+    assert [name for name, _ in eyes.asked] == ["giga", "giga", "local", "local"]
 
 
 def test_a_16_bit_grey_picture_keeps_its_text_when_shrunk() -> None:
@@ -413,7 +432,10 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
     lines = out.decode().splitlines()
     assert drive.returncode == 0 and lines[-1] == "done", out.decode()
     steps = {s["step"] + " " + s["url"].split("/")[-1]: s for s in map(json.loads, lines[:-1])}
+    # A task event carries text and code only when they changed since the last one from the
+    # same source and url: carry them forward to see each task whole.
     tasks_by_page: dict[str, list[dict[str, Any]]] = {}
+    last: dict[tuple[str, str], dict[str, Any]] = {}
     for t in events(rig, "task"):
         before = last.get((t["source"], t["url"]), {})
         whole = last[t["source"], t["url"]] = {
@@ -436,10 +458,7 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
         assert "shortest contiguous subarray" in read[0]["text"]
         last = read[-1]
         assert last["code"] == "\n".join(edited)
-    # A task event carries text and code only when they changed since the last one from the
-    # same source and url: carry them forward to see each task whole.
         assert last["edited"] == [3, 3] and last["cursor_line"] == 4
-    last: dict[tuple[str, str], dict[str, Any]] = {}
         assert (
             last["selection"] == edited[3][4:10]
         )  # line 4, characters 5 to 10, as drive.mjs selects
