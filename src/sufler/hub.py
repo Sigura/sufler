@@ -26,27 +26,30 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
-from . import report, tasks, translate, writer
+from . import brief, interview, report, tasks, translate, writer
+from .board import near_words
 from .config import (
     CONFIG_PATH,
     SETTINGS_NAME,
     Config,
     Machine,
-    ProviderConfig,
     machine_for,
-    on_battery_cpu,
 )
-from .events import Event, EventLog, clock, read_log
+from .events import Event, EventLog, clock, read_log, spawn
 from .kb import index as kb_index
 from .kb import write_whole
 from .meeting import Meeting
-from .provider import Chat, Embed, Gate, ProviderError, See, chat_once, embed_batch, read_image
-from .sound import Kept, Sound, parec, started
+from .provider import Chat, Embed, Gate, See
+from .sound import Kept, Sound, kept_bytes, parec, started
+from .wire import ProviderError, chat_once, embed_batch, read_image
 
 TICK_S = 0.5
 STATIC = {
     "/": ("index.html", "text/html"),
     "/page.js": ("page.js", "text/javascript"),
+    "/common.js": ("common.js", "text/javascript"),
+    "/coding.js": ("coding.js", "text/javascript"),
+    "/debug.js": ("debug.js", "text/javascript"),
     # Copied from the mermaid package by `npm run build`: the page never loads it from the web.
     "/mermaid.js": ("mermaid.js", "text/javascript"),
 }
@@ -123,10 +126,13 @@ class Hub:
 
     # ── meeting life ────────────────────────────────────────────────────────
 
-    def _gate(self, profile: str) -> Gate:
+    def _gate(self, profile: str, meeting: Meeting | None = None) -> Gate:
+        """A Gate whose calls go to `meeting`'s log while it is open; a call that ends and writes
+        its files later, while another call runs, must not log into that one."""
+
         def log_call(**fields: Any) -> None:
-            if self.meeting and not self.meeting.ended:
-                self.meeting.emit("call", **fields)
+            if meeting and not meeting.ended:
+                meeting.emit("call", **fields)
 
         return Gate(
             self.config.profile(profile), log_call, self.chat, self.embed, self.machine, self.see
@@ -134,7 +140,7 @@ class Hub:
 
     def _attach(self, meeting: Meeting) -> None:
         self.meeting = meeting
-        self.gate = meeting.gate = self._gate(meeting.profile)
+        self.gate = meeting.gate = self._gate(meeting.profile, meeting)
         meeting.on_stream = self._broadcast
         self.last_heard = time.monotonic()
         self.speech_logged, self.debug_tile = None, None
@@ -193,24 +199,19 @@ class Hub:
         meeting.profile = profile
         self._attach(meeting)
         meeting.emit("meeting", **header)
-        meeting.emit("pack", pack=pack, skills=writer.skills(self.config.kb, pack))
+        meeting.emit("pack", pack=pack, skills=interview.skills(self.config.kb, pack))
         for index, item in enumerate(agenda, 1):
             meeting.emit("outline", op="agenda", id=index, title=item)
         # The tiles of the brief go into the log, so replay and recovery keep their sizes.
-        shared = kb_index.providers_of(self.config)
-        for tile in writer.brief(self.config.kb, header["title"], profile, pack, shared):
+        for tile in self._tiles(header["title"], profile, pack):
             meeting.emit("tile", op="add", **tile)
         self._start_sound()
         self._announce()
 
-    def _profile(self, kind: str, profile: str) -> str:
-        """An interview runs in the Interview profile, whatever profile the page sends."""
-        return "interview" if kind == "interview" else profile
-
     def _preset(self, kind: str, pack: str, title: str) -> tuple[str, str]:
         if kind != "interview":
             return "meeting", writer.slug(writer.title_tags(title)[0])
-        return kind, pack if pack in writer.packs(self.config.kb) else writer.DEFAULT_PACK
+        return kind, pack if pack in interview.packs(self.config.kb) else interview.DEFAULT_PACK
 
     def _start_sound(self) -> None:
         meeting, speech = self.meeting, self.config.speech
@@ -244,14 +245,11 @@ class Hub:
             self._log_speech()
             self._announce()
 
-        def ask(cpu_ask: bool) -> None:
-            self._announce()
-
         def kept(start: datetime, phrases: list[tuple[dict[str, Any], datetime]]) -> None:
             self._kept_text(meeting, start, phrases)
 
         names = list(self.config.names)
-        terms = writer.terms(self.config.kb, meeting.pack)
+        terms = interview.terms(self.config.kb, meeting.pack)
         self.sound = Sound(
             speech,
             names + [w for w in terms if w not in names],
@@ -265,10 +263,9 @@ class Hub:
             None if meeting.profile == "private" else self._kept(meeting),
             kept,
             self.config.settings.speech_check_s,
-            ask,
+            self._announce,
             self.config.settings.always_hq,
             functools.partial(self._kept_lost, meeting),
-            lambda full: self._announce(),
         )
         self.sound.start()
 
@@ -320,8 +317,8 @@ class Hub:
             return
         meeting.emit("action", name="private")
         # A Private call keeps no sound, the sound kept before included.
-        if self.sound and self.sound.kept:
-            self.sound.kept.forget()
+        if self.sound:
+            self.sound.forget_kept()
             self.sound.kept = None
         old = meeting.log.path
         listeners = meeting.log.listeners
@@ -334,7 +331,7 @@ class Hub:
         meeting.log.listeners = listeners
         if self.gate:
             self.gate.close()
-        self.gate = meeting.gate = self._gate("private")
+        self.gate = meeting.gate = self._gate("private", meeting)
         self.pointer.write_text(str(new))
         self._announce()
 
@@ -355,8 +352,8 @@ class Hub:
         if sound and sound.has_kept():
             self._wait_for_text(meeting, sound, clock())
             return
-        if sound and sound.kept:
-            sound.kept.forget()
+        if sound:
+            sound.forget_kept()
         await meeting.finish(clock())
         meeting.log.close()
         self.done = {"type": "done", "profile": meeting.profile}
@@ -396,16 +393,9 @@ class Hub:
                 meeting.log.close()
                 await self._store(meeting, meeting.gate)
             finally:
-                if sound.kept:
-                    sound.kept.forget()
+                sound.forget_kept()
 
-        def written(task: asyncio.Task[None]) -> None:
-            self.waiting.discard(task)
-            self._announce()
-
-        task = asyncio.create_task(later())
-        self.waiting.add(task)
-        task.add_done_callback(written)
+        spawn(later(), self.waiting).add_done_callback(lambda _: self._announce())
         self._announce()
 
     def _resume_waiting(self) -> None:
@@ -423,13 +413,10 @@ class Hub:
                 continue
             meeting = Meeting.resume(path, self.config)
             self._drop_old(meeting, owner.parent)
-            meeting.gate = self._gate(meeting.profile)
+            meeting.gate = self._gate(meeting.profile, meeting)
             sound = Sound(
                 speech,
                 [],
-                self._no_phrase,
-                lambda text: None,
-                lambda: False,
                 machine=self.machine,
                 kept=self._kept(meeting),
                 on_kept=functools.partial(self._kept_text, meeting),
@@ -437,9 +424,6 @@ class Hub:
                 on_lost=functools.partial(self._kept_lost, meeting),
             )
             self._wait_for_text(meeting, sound, None)
-
-    async def _no_phrase(self, msg: dict[str, Any], at: datetime) -> None:
-        pass
 
     async def _store(self, meeting: Meeting, gate: Gate | None) -> dict[str, str]:
         folder = meeting.log.path.parent
@@ -450,7 +434,7 @@ class Hub:
         chosen = {"kind": kind, "profile": meeting.profile}
         if kind == "interview":
             chosen["pack"] = meeting.pack
-        writer.remember(self.config.kb, str(meeting.header.get("title", "")), chosen)
+        brief.remember(self.config.kb, str(meeting.header.get("title", "")), chosen)
         self._reindex()
         return written
 
@@ -461,21 +445,12 @@ class Hub:
         if not kb_index.path_of(self.config.kb).exists():
             return
         provider = kb_index.embedding_provider(self.config)
-        if provider and on_battery_cpu(provider.url, self.machine()):
+        if kb_index.embeds_on_battery(provider, self.machine()):
             return
-        task = asyncio.create_task(self._index_now(provider))
-        self.indexing.add(task)
-        task.add_done_callback(self.indexing.discard)
+        spawn(self._index_now(), self.indexing)
 
-    async def _index_now(self, provider: ProviderConfig | None) -> None:
-        embed: kb_index.Embed | None = None
-        model = ""
-        if provider:
-            batch, model = self.embed, provider.embed_model
-
-            def embed(texts: list[str]) -> list[list[float]]:
-                return batch(provider, texts)[0]
-
+    async def _index_now(self) -> None:
+        model, embed = kb_index.embedder(self.config, self.embed)
         async with self._index_lock:
             try:
                 await asyncio.to_thread(
@@ -491,11 +466,12 @@ class Hub:
                 )
 
     async def _report(self, ws: ServerConnection, full: bool) -> None:
-        """The report of the call that just ended, into its folder. A private call has none."""
-        if not self.last or not self.config.profile(self.last.profile).store:
+        """The report of the call that just ended, into its folder. A private call has none: it
+        is never `last`."""
+        if not self.last:
             return
         path = report.write(self.last.log.path, full)
-        await ws.send(json.dumps({"type": "report", "path": str(path)}, ensure_ascii=False))
+        await _send(ws, {"type": "report", "path": str(path)})
 
     def _send_debug(self) -> None:
         m = self.meeting
@@ -535,11 +511,12 @@ class Hub:
         self._done_view()
         self._broadcast({"type": "voice", "voice": voice, "name": label})
 
+    def _tiles(self, title: str, profile: str, pack: str) -> list[dict[str, Any]]:
+        return brief.brief(self.config.kb, title, profile, pack, kb_index.providers_of(self.config))
+
     def _brief(self, title: str, profile: str, pack: str) -> dict[str, Any]:
-        known = profile in self.config.profiles
-        shared = kb_index.providers_of(self.config)
-        tiles = writer.brief(self.config.kb, title, profile, pack, shared) if known else []
-        last = writer.preset(self.config.kb, title)
+        tiles = self._tiles(title, profile, pack) if profile in self.config.profiles else []
+        last = brief.preset(self.config.kb, title)
         if last and last.get("profile") not in self.config.profiles:
             last = None
         return {"type": "brief", "title": title, "profile": profile, "tiles": tiles, "preset": last}
@@ -552,15 +529,13 @@ class Hub:
         kb = self.config.kb
         if not m or m.header.get("kind") != "interview" or pack == m.pack:
             return
-        if pack in writer.packs(kb):
+        if pack in interview.packs(kb):
             old = m.pack
-            m.emit("pack", pack=pack, skills=writer.skills(kb, pack))
+            m.emit("pack", pack=pack, skills=interview.skills(kb, pack))
             title = str(m.header.get("title", ""))
             tiles = [
                 t | {"id": f"{t['group']}-{pack}-{n}"}
-                for n, t in enumerate(
-                    writer.brief(kb, title, m.profile, pack, kb_index.providers_of(self.config)), 1
-                )
+                for n, t in enumerate(self._tiles(title, m.profile, pack), 1)
                 if t["group"] in ("prep", "agenda")
             ]
             m.swap_notes(old, tiles)
@@ -585,8 +560,8 @@ class Hub:
             "title": m.header.get("title") if m else None,
             "kind": m.header.get("kind", "meeting") if m else None,
             "pack": m.pack if m else None,
-            "packs": writer.packs(self.config.kb),
-            "default_pack": writer.DEFAULT_PACK,
+            "packs": interview.packs(self.config.kb),
+            "default_pack": interview.DEFAULT_PACK,
             "me": list(self.config.names),
             "no_speech": bool(m and not m.paused and self.no_speech),
             "late": bool(m and not m.paused and self.late),
@@ -595,9 +570,7 @@ class Hub:
             "speech": self.speech_option if m else "",
             "cpu_ask": bool(m and self.sound and self.sound.cpu_ask),
             "waiting": len(self.waiting),
-            "kept_mb": round(
-                sum(p.stat().st_size for p in self.kept_root.glob("*/*.kept")) / 2**20, 2
-            ),
+            "kept_mb": round(kept_bytes(self.kept_root) / 2**20, 2),
             "kept_full": bool(m and self.sound and self.sound.kept and self.sound.kept.full),
             "kept_max_mb": self.config.settings.kept_max_mb,
             "kept_notice": self.kept_notice,
@@ -621,25 +594,24 @@ class Hub:
         if meeting is not self.meeting:
             return
         if outline:
-            self._broadcast({"type": "outline_view", "sections": meeting.outline.view()})
+            self._broadcast(_outline_view(meeting))
         if words:
-            self._broadcast({"type": "words_view", "near": meeting.words()})
+            self._broadcast(_words_view(meeting))
 
     async def _from_page(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         kind, m = msg.get("type"), self.meeting
         if self.stopping:
             return
+        call_kind = str(msg.get("kind"))
+        # An interview runs in the Interview profile, whatever profile the page sends.
+        profile = "interview" if call_kind == "interview" else str(msg.get("profile") or "company")
         if kind == "brief" and not m:
             # An untitled call has no series yet: its title comes from the talk.
             title = str(msg.get("title") or "")[:200]
-            _, pack = self._preset(
-                str(msg.get("kind")), str(msg.get("pack") or ""), title or "Call"
-            )
-            profile = self._profile(str(msg.get("kind")), str(msg.get("profile") or "company"))
-            brief = self._brief(title, profile, pack)
-            await ws.send(json.dumps(brief, ensure_ascii=False))
+            _, pack = self._preset(call_kind, str(msg.get("pack") or ""), title or "Call")
+            tiles = self._brief(title, profile, pack)
+            await _send(ws, tiles)
         elif kind == "start" and not m and self.config.speech:
-            profile = self._profile(str(msg.get("kind")), str(msg.get("profile") or "company"))
             agenda = [line.strip("-*• \t") for line in str(msg.get("agenda", "")).splitlines()]
             agenda = [line for line in agenda if line]
             if profile in self.config.profiles:
@@ -689,12 +661,8 @@ class Hub:
             m.focus(tile if isinstance(tile, str) else None)
         elif kind == "diagram_failed" and m and isinstance(msg.get("tile"), str):
             m.diagram_failed(msg["tile"], str(msg.get("error", ""))[:300])
-        elif kind == "divide" and m and isinstance(msg.get("tile"), str):
-            m.divide(msg["tile"])
-        elif kind == "pin" and m and isinstance(msg.get("tile"), str):
-            m.pin(msg["tile"])
-        elif kind == "dismiss" and m and isinstance(msg.get("tile"), str):
-            m.dismiss(msg["tile"])
+        elif kind in ("divide", "pin", "dismiss") and m and isinstance(msg.get("tile"), str):
+            {"divide": m.divide, "pin": m.pin, "dismiss": m.dismiss}[kind](msg["tile"])
         elif kind == "action" and m:
             name = msg.get("name")
             if name == "stop":
@@ -740,14 +708,12 @@ class Hub:
         """Tells the extension whether a call takes what it sends, for its badge."""
         m = self.meeting
         call = bool(m and not self.stopping)
-        await ws.send(json.dumps({"type": "status", "call": call, **({"why": why} if why else {})}))
+        await _send(ws, {"type": "status", "call": call, **({"why": why} if why else {})})
 
     async def _from_extension(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         m, kind = self.meeting, msg.get("type")
         if kind == "read_image":
-            task = asyncio.create_task(self._copy_text(ws, msg))
-            self.reading.add(task)
-            task.add_done_callback(self.reading.discard)
+            spawn(self._copy_text(ws, msg), self.reading)
         elif not m or self.stopping:
             await self._status(ws, "no call running")
         elif kind == "task":
@@ -758,64 +724,55 @@ class Hub:
             m.task(**fields)
             await self._status(ws)
         elif kind == "screenshot":
-            png = tasks.screenshot_png(msg)
-            if png is None:
+            shot = tasks.screenshot(msg)
+            if shot is None:
                 await self._status(ws, "not a screenshot of a task page")
                 return
-            url, title = str(msg["url"])[:2000], str(msg.get("title") or "")[:300]
-            font = tasks.screenshot_font(msg)
-            task = asyncio.create_task(self._read_screenshot(m, png, font, url, title))
-            self.reading.add(task)
-            task.add_done_callback(self.reading.discard)
+            spawn(self._read_screenshot(m, shot), self.reading)
             await self._status(ws)
 
-    async def _read_screenshot(
-        self, m: Meeting, png: str, font: float | None, url: str, title: str
-    ) -> None:
+    async def _read_screenshot(self, m: Meeting, shot: tasks.Shot) -> None:
         gate = m.gate
-        text = await gate.read_image(tasks.READ_PROMPT, png, font) if gate else None
+        text = await gate.read_image(tasks.READ_PROMPT, shot.png, shot.font) if gate else None
         if m is not self.meeting or m.ended:
             return
         if text is None:
-            m.emit("task_unread", source="screenshot", url=url)
+            m.emit("task_unread", source="screenshot", url=shot.url)
         else:
-            m.task(source="screenshot", url=url, title=title, text=text[: tasks.MAX_TEXT])
+            m.task(source="screenshot", url=shot.url, title=shot.title, text=text[: tasks.MAX_TEXT])
 
     async def _copy_text(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         """Image to text on any page you press the hotkey on, in a call or not: the text goes
         back to the extension only. A call's profile decides where the picture may go; outside
         a call the company profile does."""
         ask = str(msg.get("id") or "")[:64]
-        png = tasks.screenshot_png(msg)
+        shot = tasks.screenshot(msg)
         text = None
-        if png is not None:
+        if shot is not None:
             m = self.meeting if self.meeting and not self.stopping else None
             gate = m.gate if m else self._gate("company")
-            font = tasks.screenshot_font(msg)
-            text = await gate.read_image(tasks.COPY_PROMPT, png, font) if gate else None
+            text = await gate.read_image(tasks.COPY_PROMPT, shot.png, shot.font) if gate else None
         reply: dict[str, Any] = {"type": "image_text", "id": ask}
         if text is None:
             reply["error"] = (
-                "not a page Sufler reads" if png is None else "no vision model answered"
+                "not a page Sufler reads" if shot is None else "no vision model answered"
             )
         else:
             reply["text"] = text[: tasks.MAX_TEXT]
         with contextlib.suppress(ConnectionClosed):
-            await ws.send(json.dumps(reply, ensure_ascii=False))
+            await _send(ws, reply)
 
     async def _welcome(self, ws: ServerConnection) -> None:
         """A screen is a view of the log: a page that opens late gets the whole log first."""
-        await ws.send(json.dumps(self._state(), ensure_ascii=False))
-        await ws.send(json.dumps({"type": "reset"}))
+        await _send(ws, self._state())
+        await _send(ws, {"type": "reset"})
         if self.meeting:
             for event in read_log(self.meeting.log.path):
-                await ws.send(json.dumps(event, ensure_ascii=False))
-            view = {"type": "outline_view", "sections": self.meeting.outline.view()}
-            await ws.send(json.dumps(view, ensure_ascii=False))
-            words = {"type": "words_view", "near": self.meeting.words()}
-            await ws.send(json.dumps(words, ensure_ascii=False))
+                await _send(ws, event)
+            await _send(ws, _outline_view(self.meeting))
+            await _send(ws, _words_view(self.meeting))
         elif self.done:
-            await ws.send(json.dumps(self.done, ensure_ascii=False))
+            await _send(ws, self.done)
         self.pages.add(ws)
 
     def _request(self, connection: ServerConnection, request: Request) -> Response | None:
@@ -869,6 +826,18 @@ class Hub:
         finally:
             # A loaded text2audio translator is a process of its own: it goes with the hub.
             translate.close_all()
+
+
+async def _send(ws: ServerConnection, message: dict[str, Any]) -> None:
+    await ws.send(json.dumps(message, ensure_ascii=False))
+
+
+def _outline_view(meeting: Meeting) -> dict[str, Any]:
+    return {"type": "outline_view", "sections": meeting.outline.view()}
+
+
+def _words_view(meeting: Meeting) -> dict[str, Any]:
+    return {"type": "words_view", "near": near_words(meeting.tiles, meeting.matched)}
 
 
 def _lag_ms(msg: dict[str, Any], at: datetime, arrived: datetime) -> int | None:

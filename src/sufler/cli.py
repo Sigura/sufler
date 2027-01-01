@@ -19,8 +19,9 @@ from .events import read_log
 from .hub import Hub
 from .kb import folder
 from .meeting import Meeting
-from .provider import Gate, ProviderError, chat_once
+from .provider import Gate
 from .replay import load_marks, replay, score
+from .wire import ProviderError, chat_once
 
 
 def _run(args: argparse.Namespace, config: config_module.Config) -> int:
@@ -52,8 +53,7 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
     your network; the laptop runs the hub, and its own speech service when `[speech] url` is
     on this machine, for when the server does not answer."""
     if not SPEECH_SCRIPT.exists():
-        print("sufler serve runs from the project checkout: scripts/ is missing.", file=sys.stderr)
-        return 1
+        return _fail("sufler serve runs from the project checkout: scripts/ is missing.")
     env = {**os.environ, "SUFLER_CPU_WHISPER": config.settings.cpu_whisper_model}
     if args.role == "server":
         os.execve(SPEECH_SCRIPT, [str(SPEECH_SCRIPT), "--host", "0.0.0.0"], env)
@@ -97,8 +97,7 @@ def _replay(args: argparse.Namespace, config: config_module.Config) -> int:
     events = read_log(args.log)
     out = args.out or Path(tempfile.mkdtemp(prefix="sufler-replay-")) / "events.jsonl"
     if out.exists():
-        print(f"{out} exists; a replay never writes into an existing log.", file=sys.stderr)
-        return 1
+        return _fail(f"{out} exists; a replay never writes into an existing log.")
     meeting = asyncio.run(replay(events, out, config, args.phrases_only, args.speed))
     meeting.log.close()
     print(f"{len(meeting.phrases)} phrases, {len(meeting.outline.sections)} sections -> {out}")
@@ -106,38 +105,33 @@ def _replay(args: argparse.Namespace, config: config_module.Config) -> int:
 
 
 def _write(args: argparse.Namespace, config: config_module.Config) -> int:
-    folder = args.log.parent
-    existing = [n for n in ("summary.md", "transcript.md") if (folder / n).exists()]
+    meeting_folder = args.log.parent
+    existing = [n for n in ("summary.md", "transcript.md") if (meeting_folder / n).exists()]
     if existing and not args.force:
-        print(
-            f"{folder} already has {', '.join(existing)}. Your edits there would be lost; "
+        return _fail(
+            f"{meeting_folder} already has {', '.join(existing)}. Your edits there would be lost; "
             "pass --force to write them again.",
-            file=sys.stderr,
         )
-        return 1
     meeting = Meeting.resume(args.log, config)
     meeting.log.close()
     if meeting.profile == "private":
-        print("A private meeting is never written to files.", file=sys.stderr)
-        return 1
+        return _fail("A private meeting is never written to files.")
     gate = Gate(
         config.profile(meeting.profile),
         lambda **fields: None,
         machine=lambda: config_module.machine_for(config),
     )
-    files = asyncio.run(writer.write(meeting, folder, gate))
-    print(f"Wrote {', '.join(files)} to {folder}")
+    files = asyncio.run(writer.write(meeting, meeting_folder, gate))
+    print(f"Wrote {', '.join(files)} to {meeting_folder}")
     return 0
 
 
 def _report(args: argparse.Namespace, config: config_module.Config) -> int:
     log = args.path / "events.jsonl" if args.path.is_dir() else args.path
     if not log.is_file():
-        print(f"{log} does not exist", file=sys.stderr)
-        return 1
+        return _fail(f"{log} does not exist")
     if report.private(read_log(log)):
-        print("A private meeting has no report.", file=sys.stderr)
-        return 1
+        return _fail("A private meeting has no report.")
     print(f"Wrote {report.write(log, args.full)}")
     return 0
 
@@ -148,65 +142,61 @@ def _score(args: argparse.Namespace, config: config_module.Config) -> int:
 
 
 def _on_battery_cpu(config: config_module.Config) -> bool:
-    provider = kb.embedding_provider(config)
-    return bool(
-        provider and config_module.on_battery_cpu(provider.url, config_module.machine_for(config))
-    )
+    return kb.embeds_on_battery(kb.embedding_provider(config), config_module.machine_for(config))
 
 
 def _index(args: argparse.Namespace, config: config_module.Config) -> int:
     if _on_battery_cpu(config):
-        print(
+        return _fail(
             "On battery with no GPU, this laptop does not embed the index on its CPU. "
             "Run `sufler index` again on mains power, or allow it with "
             f'"cpu_work_on_battery": true in {config.kb / config_module.SETTINGS_NAME}.',
-            file=sys.stderr,
         )
-        return 1
     model, embed = kb.embedder(config)
     if args.rebuild:
         kb.index.path_of(config.kb).unlink(missing_ok=True)
     try:
-        report = kb.update(config.kb, embed, model, kb.providers_of(config))
+        done = kb.update(config.kb, embed, model, kb.providers_of(config))
     except ProviderError as exc:
-        print(f"{exc}. Files indexed before it are kept; run again to go on.", file=sys.stderr)
-        return 1
+        return _fail(f"{exc}. Files indexed before it are kept; run again to go on.")
     print(
-        f"{report.indexed} files indexed, {report.removed} removed, {report.unchanged} unchanged; "
-        f"vectors: {report.model or 'none, full text only'}"
+        f"{done.indexed} files indexed, {done.removed} removed, {done.unchanged} unchanged; "
+        f"vectors: {done.model or 'none, full text only'}"
     )
-    if report.unscoped:
+    if done.unscoped:
         print(
-            f"{len(report.unscoped)} files name no scope, so only private calls see them; "
+            f"{len(done.unscoped)} files name no scope, so only private calls see them; "
             "add `scope: company` to the front matter of those a company call may use:"
         )
-        for path in report.unscoped:
+        for path in done.unscoped:
             print(f"  {path}")
-    if report.unshared:
+    if done.unshared:
         print(
-            f"{len(report.unshared)} files list a scope whose profile may call a provider their "
+            f"{len(done.unshared)} files list a scope whose profile may call a provider their "
             "first scope may not, or a profile that stores no calls, so only private calls see "
             "them:"
         )
-        for path in report.unshared:
+        for path in done.unshared:
             print(f"  {path}")
     return 0
 
 
-def _stored(config: config_module.Config) -> list[str]:
-    """The profiles that store calls: the scopes a file of the knowledge base can name."""
-    return [p for p in config.profiles if config.profiles[p].store]
+def _fail(message: object) -> int:
+    print(message, file=sys.stderr)
+    return 1
+
+
+def _kb(config: config_module.Config, scope: str, pack: str) -> kb.KB:
+    return kb.KB(config.kb, kb.scope_for(config, scope, pack))
 
 
 def _search(args: argparse.Namespace, config: config_module.Config) -> int:
-    scopes = [*_stored(config), kb.index.UNSCOPED]
+    scopes = [*kb.providers_of(config), kb.index.UNSCOPED]
     if args.scope and args.scope not in scopes:
-        print(f"--scope is one of {', '.join(scopes)}", file=sys.stderr)
-        return 1
-    found = kb.KB(config.kb, kb.scope_for(config, args.scope, args.pack))
+        return _fail(f"--scope is one of {', '.join(scopes)}")
+    found = _kb(config, args.scope, args.pack)
     if not found.indexed:
-        print("No index yet: run `sufler index` first.", file=sys.stderr)
-        return 1
+        return _fail("No index yet: run `sufler index` first.")
     model, embed = kb.embedder(config)
     if embed and _on_battery_cpu(config):
         print("On battery with no GPU: full text only.", file=sys.stderr)
@@ -214,8 +204,7 @@ def _search(args: argparse.Namespace, config: config_module.Config) -> int:
     try:
         vector = embed([args.text])[0] if embed and model == found.model else None
     except ProviderError as exc:
-        print(exc, file=sys.stderr)
-        return 1
+        return _fail(exc)
     for hit in found.search(args.text, vector, args.limit):
         print(f"{hit.path}:{hit.line}  {hit.heading or hit.title}\n    {hit.snippet}")
     found.close()
@@ -258,7 +247,6 @@ def _table(rows: list[folder.Row], scope: str, pack: str) -> None:
         )
 
 
-DROPPED = "dropped in the review"
 REVIEW_HELP = """Review: y adds the files; n or an empty line closes without adding any.
   drop N | hide N (index: false) | tags N a, b | scope NAME"""
 
@@ -284,7 +272,7 @@ def _review(rows: list[folder.Row], scope: str, pack: str, scopes: list[str]) ->
         elif word == "scope" and rest.strip() in scopes:
             scope = rest.strip()
         elif word == "drop" and row:
-            row.state, row.why = "skipped", DROPPED
+            row.state, row.why = "skipped", folder.DROPPED
         elif word == "hide" and row:
             row.hidden = True
         elif word == "tags" and row:
@@ -294,19 +282,15 @@ def _review(rows: list[folder.Row], scope: str, pack: str, scopes: list[str]) ->
 
 
 def _add(args: argparse.Namespace, config: config_module.Config) -> int:
-    scopes = _stored(config)
+    # The profiles that store calls: the scopes a file of the knowledge base can name.
+    scopes = list(kb.providers_of(config))
     if args.scope and args.scope not in scopes:
-        print(f"--scope is one of {', '.join(scopes)}", file=sys.stderr)
-        return 1
+        return _fail(f"--scope is one of {', '.join(scopes)}")
     if not kb.PACK_NAME.match(args.pack):
-        print(f"--pack '{args.pack}' is not a folder name", file=sys.stderr)
-        return 1
+        return _fail(f"--pack '{args.pack}' is not a folder name")
     if not args.path.exists():
-        print(f"{args.path} does not exist", file=sys.stderr)
-        return 1
-    rows = folder.scan(
-        kb.KB(config.kb, kb.scope_for(config, args.scope, args.pack)), args.path, args.pack
-    )
+        return _fail(f"{args.path} does not exist")
+    rows = folder.scan(_kb(config, args.scope, args.pack), args.path, args.pack)
     folder.propose(rows, _proposer(config))
     scope = args.scope if args.yes else _review(rows, args.scope, args.pack, scopes)
     if not scope:
@@ -320,31 +304,11 @@ def _add(args: argparse.Namespace, config: config_module.Config) -> int:
         )
         return 1
     if scope != args.scope:
-        # The copies the chosen scope holds decide again what is new, changed or skipped; what
-        # you set in the review stays.
-        reviewed = {r.source: r for r in rows}
-        rows = folder.scan(
-            kb.KB(config.kb, kb.scope_for(config, scope, args.pack)), args.path, args.pack
-        )
-        for row in rows:
-            old = reviewed.get(row.source)
-            if not old:
-                continue
-            row.hidden = old.hidden
-            if row.state == "new":
-                row.title, row.tags, row.tags_auto, row.aliases = (
-                    old.title,
-                    old.tags,
-                    old.tags_auto,
-                    old.aliases,
-                )
-            if old.why == DROPPED:
-                row.state, row.why = "skipped", DROPPED
+        rows = folder.carry(rows, folder.scan(_kb(config, scope, args.pack), args.path, args.pack))
     try:
-        folder.write(kb.KB(config.kb, kb.scope_for(config, scope, args.pack)), rows)
+        folder.write(_kb(config, scope, args.pack), rows)
     except kb.OutOfScope as exc:
-        print(f"{exc}. The files before it are written.", file=sys.stderr)
-        return 1
+        return _fail(f"{exc}. The files before it are written.")
     written = [r for r in rows if r.state in ("new", "changed")]
     added = sum(r.state == "new" for r in rows)
     print(
@@ -360,8 +324,7 @@ def _add(args: argparse.Namespace, config: config_module.Config) -> int:
 def _init(args: argparse.Namespace, config: config_module.Config) -> int:
     path = config_module.CONFIG_PATH
     if path.exists():
-        print(f"{path} exists; it is left as it is.", file=sys.stderr)
-        return 1
+        return _fail(f"{path} exists; it is left as it is.")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(config_module.SAMPLE, encoding="utf-8")
     print(f"Wrote {path}. Set your names and the providers there.")
@@ -445,8 +408,7 @@ def main() -> int:
     try:
         config = config_module.load(args.config)
     except config_module.ConfigError as exc:
-        print(exc, file=sys.stderr)
-        return 1
+        return _fail(exc)
     return int(args.func(args, config))
 
 

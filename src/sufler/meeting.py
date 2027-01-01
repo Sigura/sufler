@@ -3,26 +3,25 @@
 from __future__ import annotations
 
 import asyncio
-import json
-import re
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from . import coding, keeper
+from .board import CARD, LARGE, SIZES, STICKER, WORD, related_tiles, tile_keys
+from .compactor import Compactor
 from .config import Config
-from .events import Event, EventLog, elapsed, read_log
+from .events import Event, EventLog, elapsed, read_log, since, spawn
+from .gathered import Gathered
 from .kb import KB, Hit, embedding_provider, query_provider, scope_for
 from .names import NameAlert
 from .outline import Outline
 from .provider import Gate
+from .subtitles import Subtitles
 
 KEEPER_EVERY_S = 3
 KEEPER_PHRASES = 10
 HOLD_PHRASES = 5
-SIZES = ("word", "sticker", "card", "large")
-WORD, STICKER, CARD, LARGE = range(4)
 LIMITS = {LARGE: 2, CARD: 5}
 FADE_S = 120
 OUT_OF_ORDER_S = 60  # how far back a phrase of the other stream can come
@@ -37,12 +36,42 @@ MUTE_AFTER = 2
 # Starting values, to be tuned on real calls.
 SIBLING_CLOSE = 0.8
 DUPLICATE_CLOSE = 0.92
-# A gather waits this long for the stronger model to order the related tiles.
-ORDER_WAIT_S = 0.3
 MADE_IN_CALL = ("talk", "store")
 # Tiles that are a part of a document: the same source makes them siblings. An agenda or a
 # summary is one file of many subjects.
 DOCUMENT_GROUPS = ("prep", "store")
+
+
+class Penalties:
+    """Signals each tile still needs before it grows, from the dismiss of a sibling. A click, a
+    pin or a question to you that names the tile takes it away, and so does the undo."""
+
+    def __init__(self) -> None:
+        self.left: dict[str, int] = {}
+        self.matched: dict[int, list[str]] = {}  # phrase id -> tiles it gave a signal
+        self._dismissed: list[list[str]] = []  # the siblings of each dismiss, for its undo
+
+    def fold(self, e: Event) -> None:
+        kind = e["type"]
+        freed: list[str] = []
+        if kind == "signal" and e.get("phrase") is not None:
+            self.matched.setdefault(e["phrase"], []).append(e["tile"])
+        if kind == "signal" and e.get("penalty"):
+            self.left[e["tile"]] = self.left.get(e["tile"], 1) - 1
+        elif kind == "dismiss":
+            self._dismissed.append(e.get("siblings", []))
+            for tile_id in e.get("siblings", []):
+                self.left[tile_id] = DISMISS_PENALTY
+        elif kind == "action" and e.get("name") == "undo_dismiss" and self._dismissed:
+            freed = self._dismissed.pop()
+        elif kind == "focus" and e.get("tile"):
+            freed = [e["tile"], *e.get("related", [])]
+        elif kind == "pin" and e["on"]:
+            freed = [e["tile"]]
+        elif kind == "mark" and e.get("mark") == "question_to_me":
+            freed = self.matched.get(e["phrase"], [])
+        for tile_id in freed:
+            self.left.pop(tile_id, None)
 
 
 class Meeting:
@@ -67,8 +96,6 @@ class Meeting:
         self._last_keeper = ""
         self._hold_until = 0
         self._keeper_task: asyncio.Task[None] | None = None
-        self._compacts: set[asyncio.Task[None]] = set()
-        self._compacting: set[int] = set()
         self._vectors: dict[int, list[float]] = {}
         self._tile_vectors: dict[str, list[float]] = {}
         self._keyed: set[tuple[int, str]] = set()  # (phrase, tile) of each key word signal
@@ -77,15 +104,14 @@ class Meeting:
         self._shifts: set[asyncio.Task[None]] = set()
         self._shift_lock = asyncio.Lock()
         self.tiles: dict[str, Event] = {}  # id -> the tile, with its size, `last` and `since`
-        self.matched: dict[int, list[str]] = {}  # phrase id -> tiles it gave a signal
         self.dismissed: list[Event] = []  # tiles you dismissed, as they were: not useful
         self._dismisses: list[Event] = []  # the dismiss events, one per tile in `dismissed`
         self._can_undo = False
-        self._penalty: dict[str, int] = {}  # tile -> signals it still needs before it grows
+        self._penalties = Penalties()
+        self.matched = self._penalties.matched
         self._mutes: list[list[str]] = []  # each muted group, as the dismissed tiles that make it
         self._freed: set[str] = set()  # tiles a click, a pin or a question to you brought back
         self.merged: list[Event] = []  # tiles merged into a near duplicate, as they were
-        self._ordering: asyncio.Task[None] | None = None
         self._tile_order = 0
         self._talk_count = 0
         self._store_count = 0
@@ -98,17 +124,10 @@ class Meeting:
         self._last_search = ""  # the time of the phrase the last search was made for
         self.focused: str | None = None  # the gathered tile
         self.first_picked: str | None = None  # the title of the first tile you clicked
-        self._details: set[asyncio.Task[None]] = set()
-        self._translations: set[asyncio.Task[None]] = set()
-        self._call_lang = ""  # the language the others speak
-        self._other_lang = ""  # another language, heard in the last phrase only
-        self._saying: set[tuple[str, str]] = set()
-        self._warming: asyncio.Task[None] | None = None
-        self._warmed = False
-        self._detailing: dict[str, asyncio.Task[None]] = {}
-        # The coding space of an interview: a tab per task, and the solving call of each.
-        self.coding: dict[str, dict[str, Any]] = {}
-        self._solving: dict[str, asyncio.Task[None]] = {}
+        self.coding_space = coding.CodingSpace(self)
+        self.gathered = Gathered(self)
+        self.compactor = Compactor(self)
+        self.subtitles = Subtitles(self)
         # Text still being written goes to the page only, never into the log.
         self.on_stream: Callable[[dict[str, Any]], None] | None = None
 
@@ -126,52 +145,14 @@ class Meeting:
         event = self.log.append(type_, t, **fields)
         self._fold(event)
         if type_ == "tile" and event["op"] == "add":
-            self._say_card(event["id"])
+            self.subtitles.say_card(event["id"])
         elif type_ == "phrase" and event.get("speaker") == "others":
-            lang = event.get("lang", "en")
-            # One phrase in another language may be a misheard one or a quote: the call's
-            # language changes on the second phrase in a row, or on the first of the call.
-            self._other_lang = lang if lang != self._call_lang and lang != self._other_lang else ""
-            if lang != self._call_lang and (not self._call_lang or not self._other_lang):
-                self._call_lang = lang
-                for tile_id in list(self.tiles):
-                    self._say_card(tile_id)
+            self.subtitles.heard(event)
         return event
-
-    def _say_card(self, tile_id: str) -> None:
-        """While the others speak a language you do not read, a card's line gets its wording in
-        their language, to say aloud. The card is shown without waiting for it."""
-        lang, tile = self._call_lang, self.tiles.get(tile_id)
-        if not tile or not tile.get("line") or not self.gate or self.ended:
-            return
-        # A decision or a task from an earlier call has "who, when" as its line.
-        if tile["group"] in ("last", "tasks"):
-            return
-        if lang in ("", self.config.read) or tile.get("call_lang") == lang:
-            return
-        if (tile_id, lang) in self._saying:
-            return
-        self._saying.add((tile_id, lang))
-        task = asyncio.create_task(self._card_line(tile_id, tile["line"], lang))
-        self._translations.add(task)
-        task.add_done_callback(self._translations.discard)
-
-    async def _card_line(self, tile_id: str, line: str, lang: str) -> None:
-        assert self.gate
-        start = time.monotonic()
-        try:
-            text = await self.gate.translate(line, self.config.read, lang)
-        finally:
-            self._saying.discard((tile_id, lang))
-        if lang != self._call_lang:
-            # The others changed language meanwhile: the card gets the current one instead.
-            self._say_card(tile_id)
-        elif text and tile_id in self.tiles and not self.ended:
-            ms = int((time.monotonic() - start) * 1000)
-            self.emit("card_line", tile=tile_id, lang=lang, text=text, ms=ms)
 
     def _fold(self, e: Event) -> None:
         kind = e["type"]
+        self._penalties.fold(e)
         if kind == "meeting":
             self.header = e
             self.profile = e["profile"]
@@ -181,8 +162,8 @@ class Meeting:
             self.pack, self.skills = e["pack"], e["skills"]
         elif kind == "phrase":
             self.phrases[e["id"]] = e
-        elif kind == "coding":
-            self._fold_coding(e)
+        elif kind in ("coding", "task"):
+            self.coding_space.fold(e)
         elif kind == "mark":
             self.marks.append(e)
             # A question to you keeps its tile large past the next question.
@@ -190,16 +171,13 @@ class Meeting:
             if e["mark"] == "question_to_me":
                 for tile_id in self.matched.get(e["phrase"], []):
                     self._questioned.pop(tile_id, None)
-                    self._free(tile_id)
+                    self._freed.add(tile_id)
         elif kind == "action":
             if e["name"] == "pause":
                 self.paused = e["on"]
             elif e["name"] == "undo_dismiss":
                 self.dismissed.pop()
-                last = self._dismisses.pop()
-                for tile_id in last["siblings"]:
-                    self._penalty.pop(tile_id, None)
-                if last.get("mute"):
+                if self._dismisses.pop().get("mute"):
                     self._mutes.pop()
                 self._can_undo = False
             elif e["name"] == "private":
@@ -218,7 +196,7 @@ class Meeting:
             # A question's search can be logged before an earlier phrase's: the time never goes
             # back.
             said = self.phrases[e["phrase"]]["t"]
-            if not self._last_search or elapsed(self._last_search, said) < 43200:
+            if not self._last_search or since(self._last_search, said) >= 0:
                 self._last_search = said
         elif kind == "store_off":
             self._store_off = True
@@ -229,16 +207,12 @@ class Meeting:
             if e["tile"] in self.tiles and self.first_picked is None:
                 self.first_picked = self.tiles[e["tile"]]["title"]
             if e["tile"]:
-                self._free(e["tile"])
-                for tile_id in e["related"]:
-                    self._penalty.pop(tile_id, None)
+                self._freed.add(e["tile"])
         elif kind == "dismiss":
             if e["tile"] in self.tiles:
                 self.dismissed.append(self.tiles[e["tile"]])
                 self._dismisses.append(e)
                 self._can_undo = True
-                for tile_id in e.get("siblings", []):
-                    self._penalty[tile_id] = DISMISS_PENALTY
                 if e.get("mute"):
                     self._mutes.append(e["mute"])
         elif kind == "details":
@@ -254,14 +228,10 @@ class Meeting:
             if e["tile"] in self.tiles:
                 self.tiles[e["tile"]]["pinned"] = e["on"]
             if e["on"]:
-                self._free(e["tile"])
+                self._freed.add(e["tile"])
         elif kind == "signal":
-            if e.get("penalty"):
-                self._penalty[e["tile"]] = self._penalty.get(e["tile"], 1) - 1
-            if e["phrase"] is not None:
-                self.matched.setdefault(e["phrase"], []).append(e["tile"])
-                if e["why"] in ("own", "others", "question"):
-                    self._keyed.add((e["phrase"], e["tile"]))
+            if e["phrase"] is not None and e["why"] in ("own", "others", "question"):
+                self._keyed.add((e["phrase"], e["tile"]))
             if e["tile"] in self.tiles:
                 self.tiles[e["tile"]]["last"] = e["t"]
         elif kind == "end":
@@ -309,22 +279,21 @@ class Meeting:
         self._resize(t, tile_id, size, why)
         self._limit(t)
 
-    def _free(self, tile_id: str) -> None:
-        self._freed.add(tile_id)
-        self._penalty.pop(tile_id, None)
+    def _held(self, tile_id: str) -> bool:
+        return tile_id == self.focused or bool(self.tiles.get(tile_id, {}).get("pinned"))
 
     def _signal(self, t: str | None, tile_id: str, **fields: Any) -> bool:
         """A signal on a tile; False when it only paid the penalty of a dismissed sibling."""
-        paid = self._penalty.get(tile_id, 0) > 0
+        paid = self._penalties.left.get(tile_id, 0) > 0
         self.emit("signal", t=t, tile=tile_id, **fields, **({"penalty": True} if paid else {}))
         return not paid
 
     def _siblings(self, a: Event, b: Event) -> bool:
         """Tiles with a shared key word that is not broad, a close meaning or the same source
         document."""
-        shared = _keys(a) & _keys(b)
+        shared = tile_keys(a) & tile_keys(b)
         if shared:
-            carriers = {t["id"]: _keys(t) for t in [*self.dismissed, *self.tiles.values()]}
+            carriers = {t["id"]: tile_keys(t) for t in [*self.dismissed, *self.tiles.values()]}
             # Dismissed tiles count, so a dismiss does not make a word rare.
             broad = self.config.settings.broad_key
             if any(sum(k in keys for keys in carriers.values()) <= broad for k in shared):
@@ -338,9 +307,9 @@ class Meeting:
     def _muted(self, tile_id: str) -> bool:
         """In a muted group: a sibling of a dismissed tile that made it, and not brought back
         since. A pinned or a gathered tile keeps its size."""
-        tile = self.tiles[tile_id]
-        if tile_id in self._freed or tile.get("pinned") or tile_id == self.focused:
+        if tile_id in self._freed or self._held(tile_id):
             return False
+        tile = self.tiles[tile_id]
         anchors = {i for group in self._mutes for i in group}
         return any(self._siblings(d, tile) for d in self.dismissed if d["id"] in anchors)
 
@@ -372,7 +341,7 @@ class Meeting:
                 continue
             gone = max(made, key=added.index)
             kept = new if gone == old else old
-            if self.tiles[gone].get("pinned") or gone == self.focused:
+            if self._held(gone):
                 continue
             size = self._size(gone)
             self._remove(gone, t, why="duplicate", into=kept)
@@ -397,10 +366,7 @@ class Meeting:
         found = [
             tile_id
             for tile_id, tile in self.tiles.items()
-            if any(
-                re.search(rf"(?<!\w){re.escape(k)}(?!\w)", text, re.I)
-                for k in tile.get("keys") or []
-            )
+            if any(keeper.said_in(k, text.lower()) for k in tile_keys(tile))
         ]
         # A strong signal in the last question of the open section makes its tile the subject
         # of the talk now: large, until the next such question or the end of the section.
@@ -424,8 +390,7 @@ class Meeting:
             ):
                 continue
             self._questioned.pop(tile_id)
-            tile = self.tiles.get(tile_id)
-            held = not tile or tile.get("pinned") or tile_id == self.focused
+            held = tile_id not in self.tiles or self._held(tile_id)
             if not held and self._size(tile_id) == LARGE:
                 self._resize(t, tile_id, CARD, "next_question")
         self._limit(t)
@@ -435,57 +400,9 @@ class Meeting:
         for tile_id, tile in self.tiles.items():
             # Phrases of the two streams can arrive a little out of order: a `t` before the
             # last signal is not a day later.
-            fades = (
-                tile_id != self.focused and not tile.get("pinned") and self._size(tile_id) > WORD
-            )
-            if fades and FADE_S <= elapsed(tile["last"], t) < 43200:
+            fades = not self._held(tile_id) and self._size(tile_id) > WORD
+            if fades and since(tile["last"], t) >= FADE_S:
                 self._resize(t, tile_id, self._size(tile_id) - 1, "fade")
-
-    def related(self, tile_id: str) -> list[str]:
-        """Tiles that share a key word with this one, or got a signal from the same phrase."""
-
-        def keys(tile: Event) -> set[str]:
-            return {k.lower() for k in tile.get("keys") or []}
-
-        mine = keys(self.tiles[tile_id])
-        together = {i for ids in self.matched.values() if tile_id in ids for i in ids}
-        return [
-            i
-            for i, tile in self.tiles.items()
-            if i != tile_id and (i in together or mine & keys(tile))
-        ]
-
-    def words(self) -> dict[str, dict[str, list[str]]]:
-        """Where each tile at the size of a word goes: beside the larger tile closest to it,
-        2 words by a sticker, 4 by a card, 6 by a large tile. Closeness is the key words two
-        tiles share plus the phrases that gave both a signal. The closest word sits next to
-        the tile, the next one on the other side; a word with no close tile is not listed."""
-        keys = {i: {k.lower() for k in t.get("keys") or []} for i, t in self.tiles.items()}
-        together: dict[str, list[int]] = {}
-        for phrase, ids in self.matched.items():
-            for i in set(ids):
-                together.setdefault(i, []).append(phrase)
-        words = [i for i in self.tiles if self._size(i) == WORD]
-        hosts = [i for i in self.tiles if self._size(i) > WORD]
-        pairs = []
-        for w in words:
-            for h in hosts:
-                close = len(keys[w] & keys[h]) + len(
-                    set(together.get(w, [])) & set(together.get(h, []))
-                )
-                if close:
-                    rank = (-close, -self._size(h), self.tiles[h]["since"], words.index(w))
-                    pairs.append((*rank, h, w))
-        placed: dict[str, list[str]] = {}
-        taken: set[str] = set()
-        for *_, h, w in sorted(pairs):
-            beside = placed.setdefault(h, [])
-            if w not in taken and len(beside) < 2 * self._size(h):
-                beside.append(w)
-                taken.add(w)
-        return {
-            h: {"above": beside[::2][::-1], "below": beside[1::2]} for h, beside in placed.items()
-        }
 
     def focus(self, tile_id: str | None, t: str | None = None) -> None:
         """Your click gathers a tile with its related ones, and counts as a strong signal for
@@ -493,212 +410,25 @@ class Meeting:
         if tile_id is not None and tile_id not in self.tiles:
             return
         # A muted tile stays a word until you click it.
-        related = [i for i in self.related(tile_id) if not self._muted(i)] if tile_id else []
+        related = (
+            [i for i in related_tiles(self.tiles, self.matched, tile_id) if not self._muted(i)]
+            if tile_id
+            else []
+        )
         self.emit("focus", t=t, tile=tile_id, related=related)
         for i in [tile_id, *related] if tile_id else []:
             self.emit("signal", t=t, tile=i, phrase=None, why="click", **self._lookup_of(i))
             self._grow(t, i, CARD)
         if tile_id:
-            self._write_details(tile_id)
-        self._order_later(tile_id, related)
-
-    def _order_later(self, tile_id: str | None, related: list[str]) -> None:
-        if self._ordering:
-            self._ordering.cancel()
-        self._ordering = None
-        if tile_id and self.gate and len(related) > 1:
-            self._ordering = asyncio.create_task(self._order(tile_id, related))
-
-    async def _order(self, tile_id: str, related: list[str]) -> None:
-        """A stronger model orders the gathered tiles. Past ORDER_WAIT_S the frame keeps the
-        first order; tile sizes never wait for it."""
-        assert self.gate
-        said = [self.phrases[p] for p in sorted(self.phrases)[-keeper.SAID_PHRASES :]]
-        material = keeper.order_material(
-            self.tiles[tile_id], self._context(), said, [self.tiles[i] for i in related]
-        )
-        try:
-            reply = await asyncio.wait_for(
-                self.gate.chat("order", keeper.ORDER_PROMPT, material), ORDER_WAIT_S
-            )
-        except TimeoutError:
-            if not self.ended:
-                self.emit("order", tile=tile_id, related=None, late=True)
-            return
-        parsed = keeper.parse_json(reply) if reply else None
-        if parsed and self.focused == tile_id and not self.ended:
-            self.emit("order", tile=tile_id, related=keeper.order(parsed, related))
-
-    def _write_details(self, tile_id: str) -> None:
-        """Level 2 is written once per tile: gathered again, it shows what was written. A sub
-        agent still writing for a tile you let go finishes, and its text is kept."""
-        if not self.gate or "details" in self.tiles[tile_id] or tile_id in self._detailing:
-            return
-        task = asyncio.create_task(self._details_for(tile_id))
-        self._detailing[tile_id] = task
-        self._details.add(task)
-        task.add_done_callback(self._details.discard)
-
-    def _note(self, source: str) -> str:
-        """The text of a document of the knowledge base in the meeting's scope."""
-        docs = (
-            KB(self.config.kb, scope_for(self.config, self.profile, self.pack)).read(source)
-            if source
-            else []
-        )
-        return next((d.text for d in docs if d.path == source), "")[: keeper.NOTE_CHARS]
-
-    async def _details_for(self, tile_id: str) -> None:
-        assert self.gate
-        shown, written = "", False
-        try:
-            tile = self.tiles[tile_id]
-            documents = [
-                {"path": self.tiles[i]["source"], "title": self.tiles[i]["title"]}
-                for i in [tile_id, *self.related(tile_id)]
-                if self.tiles[i].get("source")
-            ]
-            documents = list({d["path"]: d for d in documents}.values())
-            said = [self.phrases[p] for p, ids in sorted(self.matched.items()) if tile_id in ids]
-            pieces: list[str] = []
-
-            def more(piece: str) -> None:
-                nonlocal shown
-                pieces.append(piece)
-                text = keeper.explain_so_far("".join(pieces))
-                if len(text) > len(shown) and self.on_stream:
-                    self.on_stream(
-                        {"type": "details_text", "tile": tile_id, "more": text[len(shown) :]}
-                    )
-                    shown = text
-
-            reply = await self.gate.stream(
-                "details",
-                keeper.DETAILS_PROMPT.format(read=self.config.read),
-                keeper.details_material(tile, self._note(tile.get("source", "")), said, documents),
-                more,
-            )
-            parsed = keeper.parse_json(reply) if reply else None
-            found = keeper.details(parsed, documents) if parsed else None
-            if found and tile_id in self.tiles and not self.ended:
-                self.emit("details", tile=tile_id, **found)
-                written = True
-        finally:
-            # A call that failed or was cancelled takes back the half the page shows.
-            if shown and not written and self.on_stream:
-                self.on_stream({"type": "details_text", "tile": tile_id, "clear": True})
-            if self._detailing.get(tile_id) is asyncio.current_task():
-                del self._detailing[tile_id]
-
-    def _fold_coding(self, e: Event) -> None:
-        op, tab = e["op"], e["tab"]
-        if op == "tab":
-            self.coding[tab] = {
-                k: e.get(k, "") for k in ("title", "source", "text", "code", "language", "url")
-            } | {"versions": 1, "solution": ""}
-        elif op == "version":
-            self.coding[tab] |= {"text": e["text"], "versions": self.coding[tab]["versions"] + 1}
-        elif op == "code":
-            self.coding[tab] |= {"code": e["code"], "language": e.get("language", "")}
-        elif op == "solution":
-            self.coding[tab]["solution"] = e["text"]
+            self.gathered.write(tile_id)
+        self.gathered.order_later(tile_id, related)
 
     def task(self, t: str | None = None, **fields: Any) -> None:
-        """A task read from the bound tab or a screenshot, kept as it came. In an interview it
-        goes to a coding tab: the same tab again (marked, unless the extension only read it
-        again), a new version of it, or a new tab; a new tab or version is solved."""
-        self.emit("task", t=t, **fields)
-        if self.header.get("kind") != "interview":
-            return
-        text, source = fields.get("text", ""), fields["source"]
-        code = (
-            {"code": fields["code"], "language": fields.get("language", "")}
-            if fields.get("code")
-            else {}
-        )
-        if not text:
-            return
-        op, tab = coding.place(self.coding, text)
-        if op == "same":
-            old = self.coding[tab]
-            if source != "extension":
-                self.emit("coding", t=t, op="same", tab=tab, source=source)
-            if code.get("code") and code["code"] != old.get("code"):
-                self.emit("coding", t=t, op="code", tab=tab, **code)
-            return
-        if op == "new":
-            self.emit(
-                "coding", t=t, op="tab", tab=tab, title=coding.title(fields), source=source,
-                text=text, url=fields.get("url", ""), **code,
-            )  # fmt: skip
-        else:
-            old_text = self.coding[tab]["text"]
-            self.emit(
-                "coding", t=t, op="version", tab=tab, source=source, text=text,
-                changes=coding.changes(old_text, text),
-            )  # fmt: skip
-            if code:
-                self.emit("coding", t=t, op="code", tab=tab, **code)
-        self._solve(tab)
-
-    def _spoken_task(self, t: str | None, phrase: int) -> None:
-        """A coding task heard while nothing was read opens a tab from the phrase; once a tab
-        exists, the bound tab or a screenshot is the better source."""
-        if self.header.get("kind") == "interview" and not self.coding and phrase in self.phrases:
-            self.task(t, source="speech", text=self.phrases[phrase]["text"])
-
-    def _solve(self, tab: str) -> None:
-        if not self.gate or self.ended:
-            return
-        old = self._solving.pop(tab, None)
-        if old:
-            old.cancel()
-        task = asyncio.create_task(self._solve_tab(tab))
-        self._solving[tab] = task
-        self._details.add(task)
-        task.add_done_callback(self._details.discard)
-
-    async def _solve_tab(self, tab: str) -> None:
-        """The approach, the code and its complexity, streamed to the page as they are written;
-        a newer version of the task cancels this one."""
-        assert self.gate
-        version = self.coding[tab]["versions"]
-        shown = written = False
-
-        def more(piece: str) -> None:
-            nonlocal shown
-            if self.on_stream:
-                self.on_stream(
-                    {"type": "coding_text", "tab": tab, "version": version, "more": piece}
-                )
-                shown = True
-
-        try:
-            reply = await self.gate.stream(
-                "answer",
-                coding.SOLVE_PROMPT.format(read=self.config.read),
-                coding.material(self.coding[tab]),
-                more,
-            )
-            if self.ended or self.coding[tab]["versions"] != version:
-                return
-            if reply:
-                self.emit("coding", op="solution", tab=tab, version=version, text=reply)
-                written = True
-            else:
-                self.emit("coding", op="unsolved", tab=tab, version=version)
-        finally:
-            if shown and not written and self.on_stream:
-                self.on_stream({"type": "coding_text", "tab": tab, "clear": True})
-            if self._solving.get(tab) is asyncio.current_task():
-                del self._solving[tab]
+        self.coding_space.task(t, **fields)
 
     def _remove(self, tile_id: str, t: str | None, **why: Any) -> None:
         """A removed tile takes its details call with it: nobody is left to read the answer."""
-        task = self._detailing.pop(tile_id, None)
-        if task:
-            task.cancel()
-            self._details.discard(task)
+        self.gathered.drop(tile_id)
         self.emit("tile", t=t, op="remove", id=tile_id, **why)
 
     def diagram_failed(self, tile_id: str, error: str, t: str | None = None) -> None:
@@ -771,15 +501,11 @@ class Meeting:
         after = tile_id
         for n, point in enumerate(tile["points"], 1):
             part = f"{tile_id}.{n}"
-            self.emit(
-                "tile",
-                t=t,
-                op="add",
-                id=part,
-                group=tile["group"],
-                title=point,
-                line="",
-                points=[],
+            self._add_tile(
+                t,
+                part,
+                tile["group"],
+                point,
                 keys=[point],
                 size=tile["size"],
                 source=tile.get("source", ""),
@@ -789,6 +515,36 @@ class Meeting:
         if self.focused == tile_id:
             self.focus(None, t)
         self._remove(tile_id, t)
+
+    def _add_tile(
+        self,
+        t: str | None,
+        tile_id: str,
+        group: str,
+        title: str,
+        line: str = "",
+        keys: list[str] | None = None,
+        size: str = "sticker",
+        source: str = "",
+        **extra: Any,
+    ) -> None:
+        self.emit(
+            "tile",
+            t=t,
+            op="add",
+            id=tile_id,
+            group=group,
+            title=title,
+            line=line,
+            points=[],
+            keys=keys or [],
+            size=size,
+            source=source,
+            **extra,
+        )
+
+    def _next_phrase(self) -> int:
+        return max(self.phrases, default=0) + 1
 
     def _open(self, t: str | None, start: int, **fields: Any) -> None:
         fields |= {"op": "new", "id": self.outline.next_id(), "from": start}
@@ -835,25 +591,22 @@ class Meeting:
         if not phrases or self.ended:
             return
         if not self.outline.current:
-            self._open(start, max(self.phrases, default=0) + 1, title="Opening")
+            self._open(start, self._next_phrase(), title="Opening")
         back = self.outline.current
-        self._open(
-            start, max(self.phrases, default=0) + 1, title=f"Kept sound, {start[:5]}–{end[:5]}"
-        )
+        self._open(start, self._next_phrase(), title=f"Kept sound, {start[:5]}–{end[:5]}")
         for p in phrases:
             speaker = self._speaker(str(p.get("stream")), str(p.get("voice", "")), p.get("suggest"))
-            first = max(self.phrases, default=0) + 1
             self.emit(
                 "phrase",
                 t=p["t"],
-                id=first,
+                id=self._next_phrase(),
                 **speaker,
                 lang=p.get("lang", "en"),
                 text=p["text"].strip(),
                 kept=True,
             )
         if back:
-            after: dict[str, Any] = {"from": max(self.phrases) + 1}
+            after: dict[str, Any] = {"from": self._next_phrase()}
             self.emit("outline", op="back", id=back.id, **after)
 
     async def phrase(self, t: str, **fields: Any) -> None:
@@ -861,17 +614,15 @@ class Meeting:
             self._open(t, 0, title="Opening")
         previous = self.phrases.get(max(self.phrases, default=0))
         self.fade(t)
-        event = self.emit("phrase", t=t, id=max(self.phrases, default=0) + 1, **fields)
+        event = self.emit("phrase", t=t, id=self._next_phrase(), **fields)
         self._signals(event)
-        await self._translate_beside(event)
+        await self.subtitles.beside(event)
         self._pending.append(event["id"])
         flagged = keeper.flag(previous, event)
         if self.gate:
             if self.realtime:
                 # An embedding takes a round trip: the phrases must not wait for it.
-                task = asyncio.create_task(self._embedded_later(event, not flagged))
-                self._shifts.add(task)
-                task.add_done_callback(self._shifts.discard)
+                spawn(self._embedded_later(event, not flagged), self._shifts)
             else:
                 shifted = await self._embedded(event, not flagged)
                 flagged = flagged or shifted
@@ -883,56 +634,9 @@ class Meeting:
         if not self.realtime:
             if flagged or due:
                 await self._keep(t)
-        elif not self._keeper_task or self._keeper_task.done():
-            wait = 0.0 if flagged or due else KEEPER_EVERY_S - elapsed(self._last_keeper, t)
-            self._keeper_task = asyncio.create_task(self._keep_later(wait))
-
-    async def _translate_beside(self, event: Event) -> None:
-        """Others' speech in a language you do not read gets a translation for the subtitle
-        strip. In a live call it runs beside the outline and tiles and never holds them."""
-        if not self.gate:
-            return
-        read = self.config.read
-        if not self._warmed:
-            self._warmed = True
-            languages = self.config.speech.languages if self.config.speech else ("en", "ru")
-            sources = [lang for lang in languages if lang != read]
-            if self.realtime:
-                self._warming = asyncio.create_task(self.gate.warm(sources, read))
-            else:
-                await self.gate.warm(sources, read)
-        if event.get("speaker") != "others" or event.get("lang", "en") == read:
-            return
-        if not self.realtime:
-            await self._translate(event)
-            return
-        task = asyncio.create_task(self._translate(event))
-        self._translations.add(task)
-        task.add_done_callback(self._translations.discard)
-
-    async def _translate(self, event: Event) -> None:
-        """Past translation_wait_s the phrase keeps no translation: a late one is dropped."""
-        assert self.gate
-        start = time.monotonic()
-        wait = self.config.settings.translation_wait_s
-        try:
-            text = await asyncio.wait_for(
-                self.gate.translate(event["text"], event.get("lang", "en"), self.config.read),
-                wait,
-            )
-        except TimeoutError:
-            if not self.ended:
-                self.emit("translation", phrase=event["id"], late=True, ms=int(wait * 1000))
-            return
-        if text and not self.ended:
-            ms = int((time.monotonic() - start) * 1000)
-            self.emit(
-                "translation",
-                phrase=event["id"],
-                name=event.get("name", ""),
-                lang=self.config.read,
-                text=text,
-                ms=ms,
+        else:
+            self._wake_keeper(
+                0.0 if flagged or due else KEEPER_EVERY_S - elapsed(self._last_keeper, t)
             )
 
     def _raise(self, t: str | None, phrase: int, reason: str) -> None:
@@ -947,7 +651,7 @@ class Meeting:
         store = self._open_store()
         # The shift compares bare phrases: the same titles in front of each would hide it.
         texts, whys = [event["text"]], ["phrase"]
-        context = self._context()
+        context = self.context()
         if context and (self.tiles or store):
             texts.append(f"{context} {event['text']}")
             whys.append("context")
@@ -997,9 +701,9 @@ class Meeting:
         """A search never takes one raw phrase: the section titles, then the last phrases."""
         ids = range(last - QUERY_PHRASES + 1, last + 1)
         said = [self.phrases[i]["text"] for i in ids if i in self.phrases]
-        return " ".join(x for x in (self._context(), *said) if x)
+        return " ".join(x for x in (self.context(), *said) if x)
 
-    def _context(self) -> str:
+    def context(self) -> str:
         """The titles of the root section and of the open section: no agent remembers the call,
         the outline does. A title the keeper has not given yet says nothing and is left out."""
         section = self.outline.current
@@ -1074,17 +778,12 @@ class Meeting:
         )
         if hit is None or tile_id is None:
             return
-        self.emit(
-            "tile",
-            t=t,
-            op="add",
-            id=tile_id,
-            group="store",
-            title=_store_title(hit),
+        self._add_tile(
+            t,
+            tile_id,
+            "store",
+            _store_title(hit),
             line=hit.snippet,
-            points=[],
-            keys=[],
-            size="sticker",
             source=hit.path,
             at=hit.line,
             phrase=phrase,
@@ -1098,7 +797,7 @@ class Meeting:
             "signal", t=t, tile=tile_id, phrase=phrase, why="store", close=round(hit.close, 3)
         )
         found = [i for i, tile in self.tiles.items() if tile["group"] == "store"]
-        loose = [i for i in found if i != self.focused and not self.tiles[i].get("pinned")]
+        loose = [i for i in found if not self._held(i)]
         if len(found) > STORE_TILES and loose:
             self._remove(min(loose, key=lambda i: self.tiles[i]["since"]), t, why="store")
         self._settle(t, [tile_id])
@@ -1163,8 +862,13 @@ class Meeting:
             shifted = await self._embedded(event, shift)
         if shifted and not self.ended:
             self._raise(None, event["id"], "shift")
-            if self._pending and (not self._keeper_task or self._keeper_task.done()):
-                self._keeper_task = asyncio.create_task(self._keep_later(0))
+            if self._pending:
+                self._wake_keeper(0)
+
+    def _wake_keeper(self, wait: float) -> None:
+        """The keeper runs in `wait` seconds, unless it is on its way already."""
+        if not self._keeper_task or self._keeper_task.done():
+            self._keeper_task = asyncio.create_task(self._keep_later(wait))
 
     async def _keep_later(self, wait: float) -> None:
         await asyncio.sleep(wait)
@@ -1195,7 +899,7 @@ class Meeting:
                 self.skills,
             ),
         )
-        parsed = keeper.parse_json(reply) if reply else None
+        parsed = keeper.parse_json(reply)
         if not parsed or self.ended:
             return
         # `New section` and `Undo section` win over a reply that was asked for before them.
@@ -1205,7 +909,7 @@ class Meeting:
             for fields in keeper.decide(self.outline, parsed, batch, start, held):
                 self.emit("outline", t=t, **fields)
             self._question_over(t)
-            self._compact_closed()
+            self.compactor.closed()
         batch_phrases = {i: self.phrases[i] for i in batch}
         # The pack in use when the reply came: a type changed during the call applies at once.
         found = keeper.marks(parsed, batch_phrases, {s["name"] for s in self.skills})
@@ -1216,7 +920,7 @@ class Meeting:
             ):
                 self.emit("mark", t=t, **fields)
                 if fields["mark"] == "coding":
-                    self._spoken_task(t, fields["phrase"])
+                    self.coding_space.spoken_task(t, fields["phrase"])
                 if fields["mark"] == "question_to_me":
                     asked.add(fields["phrase"])
                     for tile_id in self.matched.get(fields["phrase"], []):
@@ -1240,95 +944,27 @@ class Meeting:
         """A subject from the talk that no tile covers: same title or a shared key word. A
         subject you dismissed, or merged into another tile, counts as covered for the rest of
         the call."""
-        keys = {k.lower() for k in fields["keys"]}
+        keys = tile_keys(fields)
         for tile in [*self.tiles.values(), *self.dismissed, *self.merged]:
-            theirs = {k.lower() for k in tile.get("keys") or []}
-            if tile["title"].lower() == fields["title"].lower() or keys & theirs:
+            if tile["title"].lower() == fields["title"].lower() or keys & tile_keys(tile):
                 return
         tile_id = f"talk-{self._talk_count + 1}"
-        self.emit(
-            "tile",
-            t=t,
-            op="add",
-            id=tile_id,
-            group="talk",
-            title=fields["title"],
-            line="",
-            points=[],
-            keys=fields["keys"],
-            size="sticker",
-            source="",
-            phrase=fields["phrase"],
+        self._add_tile(
+            t, tile_id, "talk", fields["title"], keys=fields["keys"], phrase=fields["phrase"]
         )
         self.emit("signal", t=t, tile=tile_id, phrase=fields["phrase"], why="talk")
         self._grow(t, tile_id, SIZES.index(fields["size"]))
         self._settle(t, [tile_id])
 
-    def _compact_closed(self, include_open: bool = False) -> None:
-        if not self.gate:
-            return
-        for section in self.outline.sections.values():
-            waiting = (
-                len(section.phrases) > section.compacted and section.id not in self._compacting
-            )
-            if waiting and (include_open or section.id != self.outline.open):
-                self._compacting.add(section.id)
-                task = asyncio.create_task(self._compact(section.id))
-                self._compacts.add(task)
-                task.add_done_callback(self._compacts.discard)
-
-    async def _compact(self, section_id: int) -> None:
-        """A closed section is frozen, so its compact form is written once. A section the talk
-        came back to gets a second part for the new phrases only; the first is never rewritten."""
-        assert self.gate
-        try:
-            section = self.outline.sections[section_id]
-            ids = section.phrases[section.compacted :]
-            phrases = {i: self.phrases[i] for i in ids}
-            reply = await self.gate.chat(
-                "compact", keeper.COMPACT_PROMPT, keeper.compact_material(list(phrases.values()))
-            )
-            parsed = keeper.parse_json(reply) if reply else None
-            if parsed and section_id in self.outline.sections:
-                lines, facts = keeper.compact(parsed, phrases)
-                upto = section.compacted + len(ids)
-                self.emit("compact", section=section_id, upto=upto, lines=lines, facts=facts)
-        finally:
-            self._compacting.discard(section_id)
-
-    async def _name_from_talk(self, t: str | None) -> None:
-        """A call you did not name gets a title when it ends: the first tile you clicked, else one
-        from its talk; no title is asked of you. A title you typed is never replaced."""
-        if not self.header.get("untitled"):
-            return
-        if self.first_picked:
-            self.emit("title", t=t, title=" ".join(self.first_picked.replace("#", " ").split()))
-            return
-        compacts = [
-            {"title": s.title, "lines": s.lines, "facts": [f["text"] for f in s.facts]}
-            for s in self.outline.sections.values()
-            if s.opened and (s.lines or s.facts)
-        ]
-        if not self.gate or not compacts:
-            return
-        reply = await self.gate.chat(
-            "summary",
-            keeper.TITLE_PROMPT.format(words=keeper.TITLE_FROM_TALK_WORDS),
-            json.dumps(compacts, ensure_ascii=False),
-        )
-        words = (reply or "").replace("#", " ").strip().strip("\"'«».").split()
-        if words:
-            self.emit("title", t=t, title=" ".join(words[: keeper.TITLE_FROM_TALK_WORDS]))
-
     def action(self, name: str, t: str | None = None) -> None:
-        last = max(self.phrases, default=0)
         if name == "pause":
             self.emit("action", t=t, name="pause", on=not self.paused)
         elif name == "new_section":
-            self.emit("action", t=t, name=name, phrase=last + 1)
-            self._open(t, last + 1, title="New section", forced=True, untitled=True)
+            start = self._next_phrase()
+            self.emit("action", t=t, name=name, phrase=start)
+            self._open(t, start, title="New section", forced=True, untitled=True)
             self._question_over(t)
-            self._compact_closed()
+            self.compactor.closed()
         elif name == "undo_section":
             current, previous = self.outline.current, self.outline.previous()
             if current and previous:
@@ -1347,18 +983,17 @@ class Meeting:
             await self._keeper_task
         if self.gate and self._pending:
             await self._keep(t)
-        if self._ordering:
-            await asyncio.gather(self._ordering, return_exceptions=True)
-        if self._translations:
-            await asyncio.gather(*self._translations)
-        # A tile removed while this waits cancels its call: that one is skipped, an error is not.
-        for result in await asyncio.gather(*self._details, return_exceptions=True):
+        if self.gathered.ordering:
+            await asyncio.gather(self.gathered.ordering, return_exceptions=True)
+        if self.subtitles.tasks:
+            await asyncio.gather(*self.subtitles.tasks)
+        # A tile removed or a task solved again while this waits cancels its call: that one is
+        # skipped, an error is not.
+        calls = [*self.gathered.tasks, *self.coding_space.tasks]
+        for result in await asyncio.gather(*calls, return_exceptions=True):
             if isinstance(result, Exception):
                 raise result
-        self._compact_closed(include_open=True)
-        while self._compacts:
-            await asyncio.gather(*self._compacts)
-        await self._name_from_talk(t)
+        await self.compactor.finish(t)
         if self.store:
             self.store.close()
             self.store = None
@@ -1427,7 +1062,3 @@ def _vector(store: KB, path: str) -> list[float] | None:
 def _store_title(hit: Hit) -> str:
     """The deepest heading of the part, or the file's title for a part above every heading."""
     return hit.heading.rpartition(" > ")[2] or hit.title
-
-
-def _keys(tile: Event) -> set[str]:
-    return {k.lower() for k in tile.get("keys") or []}

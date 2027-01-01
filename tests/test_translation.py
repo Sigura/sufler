@@ -12,13 +12,15 @@ import pytest
 from conftest import LOCAL, OUTSIDE, Script, make_config
 
 from sufler import config as config_module
-from sufler import provider as provider_module
+from sufler import limits
 from sufler.config import Config, ConfigError, Profile, ProviderConfig
 from sufler.events import EventLog, read_log
+from sufler.limits import take_slot
 from sufler.meeting import Meeting
-from sufler.provider import Gate, ProviderError, chat_once, take_slot
+from sufler.provider import Gate
 from sufler.replay import replay
 from sufler.report import numbers
+from sufler.wire import ProviderError, chat_once
 
 T2A = ProviderConfig("nllb", "", "nllb-3.3b", local=True, kind="text2audio", dir="/t2a")
 
@@ -302,8 +304,8 @@ def test_the_limit_is_shared_through_a_file_by_every_process_of_one_key(
     monkeypatch.setenv("LIMIT_TEST_KEY", "k1")
     one = ProviderConfig("one", "https://api.aistudio.giga.chat/v1", "a", "LIMIT_TEST_KEY", rpm=3)
     other = replace(one, name="other", url="https://api.aistudio.giga.chat", model="b")
-    path = provider_module.limit_file(one)
-    assert path == provider_module.limit_file(other)
+    path = limits.limit_file(one)
+    assert path == limits.limit_file(other)
     assert path.parent == tmp_path / "llm-limits" and len(path.stem) == 16
     # Another tool sent one request 30 s ago and one 70 s ago, which no longer counts.
     path.parent.mkdir(parents=True)
@@ -312,7 +314,7 @@ def test_the_limit_is_shared_through_a_file_by_every_process_of_one_key(
     assert not take_slot(one)
     assert len(path.read_text().split()) == 3
     monkeypatch.setenv("LIMIT_TEST_KEY", "k2")
-    assert provider_module.limit_file(one) != path and take_slot(one)
+    assert limits.limit_file(one) != path and take_slot(one)
 
 
 def test_a_429_teaches_the_key_a_lower_limit_that_climbs_back(
@@ -341,7 +343,7 @@ def test_a_429_teaches_the_key_a_lower_limit_that_climbs_back(
             chat_once(giga, "Translate", "Hello")
     finally:
         server.shutdown()
-    path = provider_module.limit_file(giga)
+    path = limits.limit_file(giga)
     lines = path.read_text().splitlines()
     # Five requests went through this minute and the sixth was refused: the key allows five.
     assert lines[6].startswith("limit 5 ")
@@ -364,8 +366,8 @@ def test_retry_after_sets_the_pause(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     giga = ProviderConfig("giga", "https://api.aistudio.giga.chat/v1", "m", rpm=20)
     assert take_slot(giga)
-    provider_module.note_refused(giga, "120")
-    full = float(provider_module.limit_file(giga).read_text().split("full ")[1])
+    limits.note_refused(giga, "120")
+    full = float(limits.limit_file(giga).read_text().split("full ")[1])
     assert full == pytest.approx(time.time() + 120, abs=1)
 
 
@@ -432,8 +434,8 @@ async def test_one_phrase_in_another_language_does_not_change_the_cards(
     await hear(meeting, 2, "Rollback", "en")
     await hear(meeting, 4, "Откат готов?", "ru")
     await hear(meeting, 6, "Yes, the old build is ready.", "en")
-    assert meeting._call_lang == "ru"
+    assert meeting.subtitles.call_lang == "ru"
     await hear(meeting, 8, "And the release is on Friday.", "en")
-    assert meeting._call_lang == "en"
+    assert meeting.subtitles.call_lang == "en"
     await meeting.finish()
     assert [e["lang"] for e in card_lines(meeting)] == ["ru"]

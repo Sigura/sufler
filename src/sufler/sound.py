@@ -57,6 +57,11 @@ def load_key(path: Path) -> bytes:
     return path.read_bytes()
 
 
+def kept_bytes(root: Path) -> int:
+    """Bytes of kept sound on disk, of every call."""
+    return sum(p.stat().st_size for p in root.glob("*/*.kept"))
+
+
 class Kept:
     """Sound no speech service could take, on disk until its text is written: a file per span
     of time, each chunk an AES-GCM record. `owner` names the meeting's log, so a hub that
@@ -79,8 +84,7 @@ class Kept:
         return self._aead
 
     def used(self) -> int:
-        """Bytes of kept sound on disk, of every call."""
-        return sum(p.stat().st_size for p in self.folder.parent.glob("*/*.kept"))
+        return kept_bytes(self.folder.parent)
 
     def write(self, stream: int, data: bytes) -> bool:
         """False, and nothing written, once the limit is reached."""
@@ -166,9 +170,9 @@ class Sound:
         self,
         config: SpeechConfig,
         words: list[str],
-        on_phrase: Callable[[dict[str, Any], datetime], Awaitable[None]],
-        on_trouble: Callable[[str], None],
-        paused: Callable[[], bool],
+        on_phrase: Callable[[dict[str, Any], datetime], Awaitable[None]] | None = None,
+        on_trouble: Callable[[str], None] = lambda text: None,
+        paused: Callable[[], bool] = lambda: False,
         recorder: Callable[[str], list[str]] = parec,
         machine: Callable[[], Machine] = this_machine,
         private: Callable[[], bool] = lambda: False,
@@ -178,12 +182,12 @@ class Sound:
             lambda start, phrases: None
         ),
         check_s: float = Settings.speech_check_s,
-        on_ask: Callable[[bool], None] = lambda ask: None,
+        on_change: Callable[[], None] = lambda: None,
         always_hq: bool = False,
         on_lost: Callable[[datetime, str], None] = lambda start, why: None,
-        on_full: Callable[[bool], None] = lambda full: None,
     ) -> None:
-        self.check_s, self.on_ask, self.on_lost, self.on_full = check_s, on_ask, on_lost, on_full
+        """`on_change` is told when `cpu_ask` or the kept sound's `full` changes."""
+        self.check_s, self.on_change, self.on_lost = check_s, on_change, on_lost
         self.cpu_ok = self.cpu_ask = False
         self.cpu_declined = always_hq
         self.wake = asyncio.Event()
@@ -214,7 +218,7 @@ class Sound:
     def _ask(self, ask: bool) -> None:
         if ask != self.cpu_ask:
             self.cpu_ask = ask
-            self.on_ask(ask)
+            self.on_change()
 
     def confirm_cpu(self) -> None:
         """You accept the small model on the CPU for this call."""
@@ -384,6 +388,10 @@ class Sound:
         """The kept spans that wait for their text, the one being written included."""
         return len(list(self.kept.folder.glob("*.kept"))) if self.kept else 0
 
+    def forget_kept(self) -> None:
+        if self.kept:
+            self.kept.forget()
+
     def has_kept(self) -> bool:
         return bool(self.kept and self.kept.spans())
 
@@ -411,7 +419,8 @@ class Sound:
             async for raw in ws:
                 msg = json.loads(raw)
                 if msg.get("type") == "phrase":
-                    await self.on_phrase(*self._phrase(msg, since, session))
+                    if self.on_phrase:
+                        await self.on_phrase(*self._phrase(msg, since, session))
                 elif msg.get("type") == "ended":
                     if ws is not self.ws:
                         return
@@ -434,7 +443,7 @@ class Sound:
                 was = self.kept.full
                 self.kept.write(stream, data)
                 if self.kept.full != was:
-                    self.on_full(self.kept.full)
+                    self.on_change()
 
     async def label(self, voice: str, name: str) -> None:
         """Only the service that still holds the voice's group can keep its label."""

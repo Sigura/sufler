@@ -8,6 +8,7 @@ import os
 import tomllib
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 CONFIG_PATH = (
@@ -113,6 +114,8 @@ class ProviderConfig:
 
 
 KINDS = ("openai", "text2audio")
+# The settings of a provider that may be left out: the dataclass holds their defaults.
+PROVIDER_OPTIONS = ("key_env", "local", "embed_model", "rpm", "vision_model", "max_image_pixels")
 
 
 @dataclass(frozen=True)
@@ -126,6 +129,12 @@ class SpeechConfig:
 
 
 STAGES = ("keeper", "details", "compact", "summary", "answer", "order", "translation")
+PROFILES = ("company", "interview", "private")
+
+
+def _stores(profile: str) -> bool:
+    """A private call leaves nothing behind."""
+    return profile != "private"
 
 
 @dataclass(frozen=True)
@@ -143,11 +152,7 @@ class Config:
     names: tuple[str, ...] = ()
     read: str = "en"
     profiles: dict[str, Profile] = field(
-        default_factory=lambda: {
-            "company": Profile("company", (), True),
-            "interview": Profile("interview", (), True),
-            "private": Profile("private", (), False),
-        }
+        default_factory=lambda: {name: Profile(name, (), _stores(name)) for name in PROFILES}
     )
     speech: SpeechConfig | None = None
     settings: Settings = field(default_factory=lambda: Settings())
@@ -322,11 +327,65 @@ def _vision(
         raise ConfigError(
             f"{path}: profile '{profile}' vision names providers without a vision_model: {blind}"
         )
-    if profile == "private" and (outside := [n for n in named if not providers[n].local]):
+    _local_only(path, profile, [n for n in named if not providers[n].local])
+    return tuple(providers[n] for n in named)
+
+
+def _local_only(path: Path, profile: str, outside: list[str]) -> None:
+    if profile == "private" and outside:
         raise ConfigError(
             f"{path}: the private profile may list local providers only, not {outside}"
         )
-    return tuple(providers[n] for n in named)
+
+
+def _provider(
+    path: Path, name: str, p: dict[str, Any], local_hosts: tuple[str, ...]
+) -> ProviderConfig:
+    kind = p.get("kind", ProviderConfig.kind)
+    if kind not in KINDS:
+        raise ConfigError(
+            f"{path}: provider '{name}' has unknown kind '{kind}'; known: {', '.join(KINDS)}"
+        )
+    try:
+        if kind == "text2audio":
+            # It runs on this machine, so it is local whatever the profile.
+            folder = str(Path(p["dir"]).expanduser())
+            provider = ProviderConfig(name, "", p["model"], local=True, kind=kind, dir=folder)
+        else:
+            given = {k: p[k] for k in PROVIDER_OPTIONS if k in p}
+            provider = ProviderConfig(name, p["url"].rstrip("/"), p["model"], kind=kind, **given)
+    except KeyError as exc:
+        raise ConfigError(f"{path}: provider '{name}' has no {exc}") from exc
+    if not isinstance(provider.rpm, int) or provider.rpm < 0:
+        raise ConfigError(f"{path}: provider '{name}' has rpm {provider.rpm!r}; give a count")
+    pixels = provider.max_image_pixels
+    if not isinstance(pixels, int) or isinstance(pixels, bool) or pixels < 100_000:
+        raise ConfigError(
+            f"{path}: provider '{name}' has max_image_pixels {pixels!r}; give at least 100000"
+        )
+    remote = provider.kind != "text2audio" and not is_local_url(provider.url, local_hosts)
+    if provider.local and remote:
+        raise ConfigError(
+            f"{path}: provider '{name}' is marked local, but {provider.url} is not a loopback "
+            "or private address and its host is not in local_hosts"
+        )
+    return provider
+
+
+def _speech(path: Path, sp: dict[str, Any], local_hosts: tuple[str, ...]) -> SpeechConfig:
+    if not sp.get("url") and not sp.get("server"):
+        raise ConfigError(f"{path}: [speech] has no url and no server")
+    for key in ("url", "server"):
+        # Private meetings use it too, so the sound must not leave your own network.
+        if sp.get(key) and not is_local_url(sp[key], local_hosts):
+            raise ConfigError(
+                f"{path}: [speech] {key} {sp[key]} is not a loopback or private address and "
+                "its host is not in local_hosts"
+            )
+    given: dict[str, Any] = {k: sp[k] for k in ("token_env", "mic", "others", "server") if k in sp}
+    if "languages" in sp:
+        given["languages"] = tuple(sp["languages"])
+    return SpeechConfig(sp.get("url", ""), **given)
 
 
 def load(path: Path = CONFIG_PATH) -> Config:
@@ -335,91 +394,28 @@ def load(path: Path = CONFIG_PATH) -> Config:
     with path.open("rb") as f:
         raw = tomllib.load(f)
     local_hosts = tuple(raw.get("local_hosts", ()))
-    providers: dict[str, ProviderConfig] = {}
-    for name, p in raw.get("providers", {}).items():
-        kind = p.get("kind", "openai")
-        if kind not in KINDS:
-            raise ConfigError(
-                f"{path}: provider '{name}' has unknown kind '{kind}'; known: {', '.join(KINDS)}"
-            )
-        try:
-            if kind == "text2audio":
-                # It runs on this machine, so it is local whatever the profile.
-                folder = str(Path(p["dir"]).expanduser())
-                provider = ProviderConfig(name, "", p["model"], local=True, kind=kind, dir=folder)
-            else:
-                provider = ProviderConfig(
-                    name,
-                    p["url"].rstrip("/"),
-                    p["model"],
-                    p.get("key_env", ""),
-                    p.get("local", False),
-                    p.get("embed_model", ""),
-                    kind,
-                    rpm=p.get("rpm", 0),
-                    vision_model=p.get("vision_model", ""),
-                    max_image_pixels=p.get("max_image_pixels", 2_000_000),
-                )
-        except KeyError as exc:
-            raise ConfigError(f"{path}: provider '{name}' has no {exc}") from exc
-        if not isinstance(provider.rpm, int) or provider.rpm < 0:
-            raise ConfigError(f"{path}: provider '{name}' has rpm {provider.rpm!r}; give a count")
-        pixels = provider.max_image_pixels
-        if not isinstance(pixels, int) or isinstance(pixels, bool) or pixels < 100_000:
-            raise ConfigError(
-                f"{path}: provider '{name}' has max_image_pixels {pixels!r}; give at least 100000"
-            )
-        remote = provider.kind != "text2audio" and not is_local_url(provider.url, local_hosts)
-        if provider.local and remote:
-            raise ConfigError(
-                f"{path}: provider '{name}' is marked local, but {provider.url} is not a loopback "
-                "or private address and its host is not in local_hosts"
-            )
-        providers[name] = provider
+    providers = {
+        name: _provider(path, name, p, local_hosts) for name, p in raw.get("providers", {}).items()
+    }
     profiles: dict[str, Profile] = {}
-    for name in ("company", "interview", "private"):
-        listed = raw.get("profiles", {}).get(name, {}).get("providers", [])
+    for name in PROFILES:
+        table = raw.get("profiles", {}).get(name, {})
+        listed = table.get("providers", [])
         unknown = [p for p in listed if p not in providers]
         if unknown:
             raise ConfigError(f"{path}: profile '{name}' lists unknown providers: {unknown}")
         chosen = tuple(providers[p] for p in listed)
-        if name == "private":
-            outside = [p.name for p in chosen if not p.local]
-            if outside:
-                raise ConfigError(
-                    f"{path}: the private profile may list local providers only, not {outside}"
-                )
-        stages = _stages(path, name, raw.get("profiles", {}).get(name, {}), providers, listed)
-        vision = _vision(path, name, raw.get("profiles", {}).get(name, {}), providers)
-        profiles[name] = Profile(
-            name, chosen, store=name != "private", stages=stages, vision=vision
-        )
-    speech = None
-    if "speech" in raw:
-        sp = raw["speech"]
-        if not sp.get("url") and not sp.get("server"):
-            raise ConfigError(f"{path}: [speech] has no url and no server")
-        for key in ("url", "server"):
-            # Private meetings use it too, so the sound must not leave your own network.
-            if sp.get(key) and not is_local_url(sp[key], local_hosts):
-                raise ConfigError(
-                    f"{path}: [speech] {key} {sp[key]} is not a loopback or private address and "
-                    "its host is not in local_hosts"
-                )
-        speech = SpeechConfig(
-            sp.get("url", ""),
-            sp.get("token_env", ""),
-            tuple(sp.get("languages", ("en", "ru"))),
-            sp.get("mic", "@DEFAULT_SOURCE@"),
-            sp.get("others", "@DEFAULT_MONITOR@"),
-            sp.get("server", ""),
-        )
+        _local_only(path, name, [p.name for p in chosen if not p.local])
+        stages = _stages(path, name, table, providers, listed)
+        vision = _vision(path, name, table, providers)
+        profiles[name] = Profile(name, chosen, store=_stores(name), stages=stages, vision=vision)
+    speech = _speech(path, raw["speech"], local_hosts) if "speech" in raw else None
     me = raw.get("me", {})
-    kb = Path(raw.get("kb", "~/sufler-kb")).expanduser()
+    kb = Path(raw["kb"]).expanduser() if "kb" in raw else Config.kb
     return Config(
         kb=kb,
         names=tuple(me.get("names", ())),
-        read=me.get("read", "en"),
+        read=me.get("read", Config.read),
         profiles=profiles,
         speech=speech,
         settings=load_settings(kb),

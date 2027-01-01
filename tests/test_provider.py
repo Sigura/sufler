@@ -16,8 +16,9 @@ from sufler import config as config_module
 from sufler.config import ConfigError, Profile, ProviderConfig
 from sufler.events import read_log
 from sufler.meeting import Meeting
-from sufler.provider import Gate, ProviderError, chat_once
+from sufler.provider import Gate
 from sufler.replay import replay
+from sufler.wire import ProviderError, chat_once
 
 
 def add_tile(meeting: Meeting, tile_id: str) -> None:
@@ -93,7 +94,7 @@ async def test_details_stream_to_the_page_and_the_log_keeps_the_final_text_once(
     explain = 'Power "0.8" at alpha 0.05, for both groups.'
     script.details = [lambda m: {"explain": explain, "example": "", "sources": []}]
     meeting.focus("ab", "12:00:01.0")
-    await asyncio.gather(*meeting._details)
+    await asyncio.gather(*meeting.gathered.tasks)
     assert len(sent) > 1 and {m["type"] for m in sent} == {"details_text"}
     assert "".join(m["more"] for m in sent) == explain
     log = read_log(meeting.log.path)
@@ -134,7 +135,7 @@ async def test_the_next_provider_is_tried_only_while_nothing_has_arrived(
         tile_id = f"t{len(meeting.tiles)}"
         add_tile(meeting, tile_id)
         meeting.focus(tile_id, "12:00:01.0")
-        await asyncio.gather(*meeting._details)
+        await asyncio.gather(*meeting.gathered.tasks)
         assert meeting.tiles[tile_id].get("details", {}).get("explain") == explain
     # The page dropped the half it showed.
     assert sent == [

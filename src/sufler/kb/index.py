@@ -8,14 +8,14 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from functools import cache, partial
+from functools import cache
 from pathlib import Path
 
 import numpy as np
 import snowballstemmer
 
-from ..config import Config, ProviderConfig
-from ..provider import embed_many
+from ..config import Config, Machine, ProviderConfig, on_battery_cpu
+from ..wire import embed_batch
 
 INDEX_DIR = ".index"
 DB_NAME = "index.sqlite"
@@ -34,6 +34,7 @@ SKIPPED = ("packs",)
 UNSCOPED = "private"
 
 Embed = Callable[[list[str]], list[list[float]]]
+EmbedBatch = Callable[[ProviderConfig, list[str]], tuple[list[list[float]], int]]
 
 SCHEMA = """
 create table if not exists meta(key text primary key, value text not null);
@@ -105,14 +106,17 @@ def providers_of(config: Config) -> Providers:
     }
 
 
+def listed(value: str) -> list[str]:
+    return [k.strip(" \t'\"") for k in value.strip().strip("[]").split(",") if k.strip(" \t'\"")]
+
+
 def file_scope(value: str, providers: Providers) -> str:
     """The scopes a file is seen in, from its `scope:` line, comma separated. A note may list
     several, `scope: [company, interview]`: the first is its own, and every other listed profile
     must call only providers the first may call, so company text never reaches a provider the
     company profile does not allow. A list that breaks this, or one naming a profile that stores
     no calls, makes the file private. With no providers known only the first scope counts."""
-    names = list(dict.fromkeys(n.strip(" \t'\"") for n in value.strip().strip("[]").split(",")))
-    names = [n for n in names if n]
+    names = list(dict.fromkeys(listed(value)))
     if len(names) <= 1 or not providers:
         return names[0] if names else ""
     home = providers.get(names[0])
@@ -139,10 +143,7 @@ def _front(lines: list[str]) -> tuple[dict[str, str], int]:
 
 
 def _keys(front: dict[str, str]) -> list[str]:
-    out = []
-    for name in KEYS:
-        out += [k.strip(" \t'\"") for k in front.get(name, "").strip("[]").split(",")]
-    return [k for k in out if k]
+    return [k for name in KEYS for k in listed(front.get(name, ""))]
 
 
 def parts(lines: list[str], start: int) -> list[Part]:
@@ -184,7 +185,7 @@ def parts(lines: list[str], start: int) -> list[Part]:
     return out
 
 
-def _meeting(folder: Path) -> dict[str, str]:
+def meeting_fields(folder: Path) -> dict[str, str]:
     """The `- key: value` lines of a stored meeting's `meeting.md`, and its title."""
     path = folder / "meeting.md"
     if not path.is_file():
@@ -223,14 +224,14 @@ def _read(
     rel = path.relative_to(kb)
     h1 = next((ln[2:].strip() for ln in lines[start:] if ln.startswith("# ")), "")
     title = front.get("title") or h1 or path.stem.replace("-", " ")
-    listed = front.get("scope", "")
-    scope, pack, hidden = file_scope(listed, providers or {}), "", front.get("index") == "false"
-    unshared = not scope and bool(listed.strip("[] \t"))
+    named = front.get("scope", "")
+    scope, pack, hidden = file_scope(named, providers or {}), "", front.get("index") == "false"
+    unshared = not scope and bool(named.strip("[] \t"))
     if rel.parts[0] == "notes" and len(rel.parts) > 2:
         pack = rel.parts[1]
     elif rel.parts[0] == "meetings":
         if path.parent not in meetings:
-            meetings[path.parent] = _meeting(path.parent)
+            meetings[path.parent] = meeting_fields(path.parent)
         meeting = meetings[path.parent]
         scope, unshared = meeting.get("profile", scope), False
         pack = meeting.get("pack", "")
@@ -256,10 +257,15 @@ def _head(f: _File, part: Part) -> str:
     return "\n".join(x for x in (f.title, part.heading, ", ".join(f.keys)) if x)
 
 
+def dotted(path: Path, root: Path) -> bool:
+    """Whether a folder or file on the way from `root` to `path` is hidden, like `.git`."""
+    return any(p.startswith(".") for p in path.relative_to(root).parts)
+
+
 def _files(kb: Path) -> Iterator[Path]:
     for path in sorted(kb.rglob("*.md")):
         rel = path.relative_to(kb).parts
-        if rel[0] not in SKIPPED and not any(p.startswith(".") for p in rel):
+        if rel[0] not in SKIPPED and not dotted(path, kb):
             yield path
 
 
@@ -373,6 +379,12 @@ def embedding_provider(config: Config) -> ProviderConfig | None:
     return next((p for p in config.profile("private").providers if p.embed_model), None)
 
 
+def embeds_on_battery(provider: ProviderConfig | None, machine: Machine) -> bool:
+    """Whether the index would be embedded on the laptop's CPU on battery: `sufler index` and the
+    hub never do that."""
+    return bool(provider and on_battery_cpu(provider.url, machine))
+
+
 def query_provider(config: Config, model: str) -> ProviderConfig | None:
     """The provider a query to an index of `model` is embedded with, whatever the meeting's
     profile: one of the private profile with that model, so it is local too."""
@@ -381,12 +393,16 @@ def query_provider(config: Config, model: str) -> ProviderConfig | None:
     return next((p for p in config.profile("private").providers if p.embed_model == model), None)
 
 
-def embedder(config: Config) -> tuple[str, Embed | None]:
-    """The model the index is embedded with, and how."""
+def embedder(config: Config, batch: EmbedBatch = embed_batch) -> tuple[str, Embed | None]:
+    """The model the index is embedded with, and how; `batch` makes the request."""
     provider = embedding_provider(config)
     if not provider:
         return "", None
-    return provider.embed_model, partial(embed_many, provider)
+
+    def embed(texts: list[str]) -> list[list[float]]:
+        return batch(provider, texts)[0]
+
+    return provider.embed_model, embed
 
 
 class Index:
@@ -408,7 +424,6 @@ class Index:
             else np.zeros((0, 0), dtype=np.float32)
         )
         self.scopes = np.array([r[2] for r in rows], dtype=str)
-        self.listed = np.array([f",{r[2]}," for r in rows], dtype=str)  # a scope list, fenced
         self.packs = np.array([r[3] for r in rows], dtype=str)
         self.shown = np.array([not r[4] for r in rows], dtype=bool)
         self.size = self.db.execute("select count(*) from parts").fetchone()[0]
@@ -454,8 +469,8 @@ class Index:
             return []
         mask = self.shown.copy()
         if scope:
-            listed = np.char.find(self.listed, f",{scope},") >= 0
-            mask &= listed | ((self.scopes == "") & (scope == UNSCOPED))
+            seen = [s for s in np.unique(self.scopes) if in_scope(str(s), scope)]
+            mask &= np.isin(self.scopes, seen)
         if pack:
             mask &= (self.packs == pack) | (self.packs == "")
         scores = (self.matrix @ _unit([vector])[0])[mask]

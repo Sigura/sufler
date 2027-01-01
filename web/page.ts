@@ -2,55 +2,33 @@
 // reaches the screen through textContent. During the call it shows no phrase of the talk
 // (win-17): the transcript appears only in the view after the meeting.
 
+import { closeDebug, pointedAt, resetDebug, showDebug, toggleDebug } from "./debug.js";
+import { codingKey, resetCoding, showCodeButtons, showCoding, streamCoding } from "./coding.js";
+import { el, inMeeting, node, patch, place, send, setInMeeting, setSocket, underHeader } from "./common.js";
+import type { Message } from "./common.js";
+
 interface Section { id: number; title: string; level: number; open: boolean; grey: boolean; t: string; phrases: number; lines: string[] }
 interface Tile { id: string; group: string; size: string; title: string; line: string; points: string[]; source: string }
 interface Said { id: number; t: string; speaker: string; name: string; voice: string | null; text: string }
 interface Talk { title: string; level: number; phrases: Said[] }
 interface Details { explain: string; example: string; sources: { path: string; title: string }[]; diagram?: string }
-interface Delay { last: number | null; median: number | null; worst: number | null; count: number }
-interface Rate { last_minute: number; average: number }
-interface Model { stage: string; provider: string; model: string; calls: number; errors: number; tokens: number }
-interface Lookup { t: string; query: string; results: { path: string; line: number; close: number }[]; tile: string | null; title: string }
-interface TileDebug {
-  id: string; title: string; size: string | null; penalty: number; muted: boolean; pinned: boolean;
-  signals: { t: string; why: string; close?: number }[]; sizes: { t: string; size: string; why: string }[];
-}
-interface Message {
-  type: string;
-  t?: string;
-  [key: string]: unknown;
-}
 
 const ALERT_MS = 8000;
 const ACTIONS = ["pause", "new_section", "undo_section", "private", "stop"];
 const SIZES: Record<string, string> = { word: "r0", sticker: "r1", card: "r2", large: "r3" };
-const GROUPS: Record<string, string> = { agenda: "Agenda", last: "Last time", tasks: "Your task", prep: "Prepared", talk: "From the talk" };
-
-function el<T extends HTMLElement>(id: string): T {
-  const found = document.getElementById(id);
-  if (!found) throw new Error(`no #${id} in the page`);
-  return found as T;
-}
-
-function node(tag: string, className: string, text = ""): HTMLElement {
-  const made = document.createElement(tag);
-  made.className = className;
-  made.textContent = text;
-  return made;
-}
+const GROUPS: Record<string, string> = { agenda: "Agenda", last: "Last time", tasks: "Your task", prep: "Prepared", store: "From your notes", talk: "From the talk" };
 
 const tiles = el<HTMLDivElement>("tiles");
 const outline = el<HTMLElement>("outline");
 const strip = el<HTMLDivElement>("strip");
 const subtitles = el<HTMLDivElement>("subtitles");
 const expanded = new Set<number>();
+let outlineSections: Section[] = [];
 const talk = el<HTMLDivElement>("talk");
 const alertBar = el<HTMLDivElement>("alert");
-let socket: WebSocket | null = null;
 let offer: string | null = null;
 let alertTimer = 0;
 let presetPending = false;
-let inMeeting = false;
 // The tiles of the call: their nodes, their order and the size the talk gives them. While you
 // gather a tile the frame decides the sizes; letting go returns to the talk's sizes.
 const tileNodes = new Map<string, HTMLElement>();
@@ -72,6 +50,11 @@ let undoAt: { id: string; index: number } | null = null;
 // A gather waits up to ORDER_WAIT_MS for the hub to order the related tiles; sizes never wait.
 const ORDER_WAIT_MS = 300;
 let orderTimer = 0;
+
+function stopOrderTimer(): void {
+  window.clearTimeout(orderTimer);
+  orderTimer = 0;
+}
 const pinned = new Set<string>();
 // Tiles that came while one is gathered wait behind a counter, so the frame keeps its place.
 let waiting: string[] = [];
@@ -79,11 +62,6 @@ let hovered: string | null = null;
 // The hub places each tile at the size of a word beside the larger tile closest to it.
 let near: Record<string, { above: string[]; below: string[] }> = {};
 const wordHost = new Map<string, string>();
-// The debug panel: closed at the start of every call, opened only by you. The hub sends its
-// numbers while it is open, with the history of the tile last under the pointer.
-const debug = el<HTMLElement>("debug");
-let debugOpen = false;
-let debugTile: string | null = null;
 // Phrases marked as a question to you: their tile from the talk goes first.
 const asked = new Set<number>();
 // The agenda the page filled in from the pack, as opposed to one you wrote.
@@ -91,25 +69,11 @@ let autoAgenda = "";
 // Stop and Private cannot be undone: the first click arms them, a second within CONFIRM_MS acts.
 const CONFIRM_MS = 3000;
 const CONFIRM: Record<string, string> = { stop: "End call?", private: "Make private?" };
-let armed: { id: string; timer: number } | null = null;
+let armed: { id: string; timer: number; label: string } | null = null;
 let sectionCount = 0;
 let soundReady = false;
 let titleTimer = 0;
-// The coding space: a tab per task, in the order they came; one is in front.
-interface CodeTab { id: string; title: string; source: string; text: string; versions: number; changes: string[];
-  solution: string; streaming: string; unsolved: boolean; marked: number; size: string; code: string }
-const codeTabs = new Map<string, CodeTab>();
-let codeOrder: string[] = [];
-let frontTab: string | null = null;
-let codingView = false;
-const unseen = new Set<string>();
-let lastClosed: string | null = null;
-const closedTabs = new Map<string, CodeTab>();
 const TITLE_WAIT_MS = 400;
-
-function send(message: object): void {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
-}
 
 function warning(m: Message): string {
   const parts: string[] = [];
@@ -122,8 +86,8 @@ function warning(m: Message): string {
   const keptMb = Number(m.kept_mb ?? 0);
   if (keptMb > 0) parts.push(`${keptMb} MB of kept sound waits for its text.`);
   if (m.kept_notice) parts.push(String(m.kept_notice));
-  const waiting = Number(m.waiting ?? 0);
-  if (waiting) parts.push(`${waiting} ended call${waiting > 1 ? "s wait" : " waits"} for a speech service: the files are written once the kept sound has its text.`);
+  const ended = Number(m.waiting ?? 0);
+  if (ended) parts.push(`${ended} ended call${ended > 1 ? "s wait" : " waits"} for a speech service: the files are written once the kept sound has its text.`);
   if (m.late === true) parts.push("The text comes more than 5 s after the talk.");
   if (m.no_speech === true) {
     parts.push("No speech heard for 20 s. Is the right microphone and output chosen in [speech]?");
@@ -141,7 +105,7 @@ function showState(m: Message): void {
   keptBefore = keptNow;
   const listening = m.listening === true;
   const paused = m.paused === true;
-  inMeeting = listening || paused;
+  setInMeeting(listening || paused);
   el("dot").className = listening ? "on" : paused ? "paused" : "";
   const option = m.speech === "keep" || m.speech === "off" ? "" : String(m.speech ?? "");
   const state = listening ? "Listening" : paused ? "Paused" : "Not listening";
@@ -155,9 +119,10 @@ function showState(m: Message): void {
   callPack.value = String(m.pack ?? "");
   callPack.hidden = !inMeeting || m.kind !== "interview";
   for (const id of ACTIONS) el(id).hidden = !inMeeting;
-  el("undo_section").hidden = !inMeeting || sectionCount < 2;
+  showCodeButtons();
+  showUndoSection();
   el("debug_open").hidden = !inMeeting;
-  if (!inMeeting && debugOpen) setDebug(false);
+  if (!inMeeting) closeDebug();
   el("private").hidden = !inMeeting || m.profile === "private";
   showUndo();
   el("pause").textContent = paused ? "Resume" : "Pause";
@@ -177,9 +142,15 @@ function showState(m: Message): void {
 
 // The form for the next call; its brief shows the tiles you would start with.
 function openForm(): void {
-  offer = el<HTMLInputElement>("title").value.trim();
+  offer = titleValue();
   showOffer();
   askBrief();
+}
+
+// An agenda the brief filled in, which your own typing replaces.
+function setAgenda(text: string): void {
+  el<HTMLTextAreaElement>("agenda").value = autoAgenda = text;
+  sizeAgenda();
 }
 
 function sizeAgenda(): void {
@@ -218,7 +189,7 @@ function askBrief(): void {
 }
 
 function tileNode(t: Tile): HTMLElement {
-  const box = node("div", `tile g-${t.group} ${SIZES[t.size] ?? "r1"}`);
+  const box = node("div", `tile g-${t.group} ${sizeClass(t.size)}`);
   box.dataset.tile = t.id;
   box.append(node("div", "kind", GROUPS[t.group] ?? t.group), node("div", "title", t.title));
   if (t.line) box.append(node("div", "line", t.line));
@@ -231,10 +202,14 @@ function tileNode(t: Tile): HTMLElement {
   return box;
 }
 
+function sizeClass(size: string): string {
+  return SIZES[size] ?? "r1";
+}
+
 function sized(id: string, size: string): HTMLElement | undefined {
   const box = tileNodes.get(id);
   if (!box) return undefined;
-  const cls = SIZES[size] ?? "r1";
+  const cls = sizeClass(size);
   if (!box.classList.contains(cls)) {
     box.classList.remove(...Object.values(SIZES));
     box.classList.add(cls);
@@ -255,20 +230,22 @@ function layout(force = false): void {
   }
   layoutWaiting = false;
   if (!gathered || orderTimer) {
-    tiles.replaceChildren(...order.flatMap(withWords));
+    place(tiles, order.flatMap(withWords));
     return;
   }
   const g = gathered;
-  const frame = node("div", "box");
-  const label = node("div", "label", "Gathered");
-  label.append(node("span", "count"));
-  frame.append(label);
-  frame.append(...[g.tile, ...g.related].flatMap((id) => sized(id, id === g.tile ? "large" : "card") ?? []));
+  const inFrame = [g.tile, ...g.related].flatMap((id) => sized(id, id === g.tile ? "large" : "card") ?? []);
+  place(frame, [frameLabel, ...inFrame]);
   const rest = order.filter((id) => id !== g.tile && !g.related.includes(id) && !waiting.includes(id));
   const restSize = (id: string) => (pinned.has(id) ? talkSize.get(id) ?? "sticker" : "sticker");
-  tiles.replaceChildren(frame, ...rest.flatMap((id) => sized(id, restSize(id)) ?? []));
+  place(tiles, [frame, ...rest.flatMap((id) => sized(id, restSize(id)) ?? [])]);
   showCount();
 }
+
+// The frame of the gathered tiles is one node, so laying out again keeps what is inside it.
+const frame = node("div", "box");
+const frameLabel = node("div", "label", "Gathered");
+frameLabel.append(node("span", "count"));
 
 function isWord(id: string): boolean {
   return talkSize.get(id) === "word";
@@ -440,8 +417,7 @@ function showPin(m: Message): void {
 function showFocus(m: Message): void {
   gathered = typeof m.tile === "string" ? { tile: m.tile, related: m.related as string[] } : null;
   if (!gathered) waiting = [];
-  window.clearTimeout(orderTimer);
-  orderTimer = 0;
+  stopOrderTimer();
   if (gathered && gathered.related.length > 1) orderTimer = window.setTimeout(orderCame, ORDER_WAIT_MS);
   layout(true); // your own click never waits for the pointer to leave
 }
@@ -450,18 +426,25 @@ function showFocus(m: Message): void {
 function orderCame(m?: Message): void {
   if (m && (!orderTimer || gathered?.tile !== m.tile)) return;
   if (m && gathered && Array.isArray(m.related)) gathered.related = m.related as string[];
-  window.clearTimeout(orderTimer);
-  orderTimer = 0;
+  stopOrderTimer();
   layout(true);
+}
+
+function setCanUndo(can: boolean): void {
+  canUndo = can;
+  showUndo();
 }
 
 function showUndo(): void {
   el("undo_dismiss").hidden = !inMeeting || !canUndo;
 }
 
+function tileAt(event: Event): string | null {
+  return (event.target as HTMLElement).closest<HTMLElement>(".tile")?.dataset.tile ?? null;
+}
+
 function clickedTile(event: MouseEvent): string | null {
-  const box = (event.target as HTMLElement).closest<HTMLElement>(".tile");
-  const id = box?.dataset.tile;
+  const id = tileAt(event);
   if (!id || !inMeeting) return null;
   // A tile that just appeared or changed size may have moved under the pointer.
   return performance.now() - (changedAt.get(id) ?? 0) < NEW_TILE_MS ? null : id;
@@ -493,8 +476,7 @@ function showBrief(m: Message): void {
   // The agenda of the pack opens its sections, unless you wrote your own.
   const agenda = el<HTMLTextAreaElement>("agenda");
   if (offer !== null && (!agenda.value.trim() || agenda.value === autoAgenda)) {
-    agenda.value = autoAgenda = list.filter((t) => t.group === "agenda").map((t) => t.title).join("\n");
-    sizeAgenda();
+    setAgenda(list.filter((t) => t.group === "agenda").map((t) => t.title).join("\n"));
   }
 }
 
@@ -608,7 +590,7 @@ function showAlert(label: string, text: string, info = false): void {
 // titles above the tiles, followed by the agenda items nobody has talked about yet.
 function showOutline(sections: Section[]): void {
   sectionCount = sections.length;
-  el("undo_section").hidden = !inMeeting || sectionCount < 2;
+  showUndoSection();
   const tops: { top: Section; subs: Section[] }[] = [];
   for (const s of sections) {
     if (s.level === 1 || !tops.length) tops.push({ top: s, subs: [] });
@@ -619,12 +601,18 @@ function showOutline(sections: Section[]): void {
     // A section that lost all its phrases to the next one, as "Opening" often does, is no history.
     .filter((g) => g !== current && !g.top.grey && [g.top, ...g.subs].some((s) => s.phrases > 0))
     .sort((a, b) => a.top.t.localeCompare(b.top.t));
-  outline.replaceChildren(
-    ...history.map((g) => {
+  outlineSections = sections;
+  const known = new Set([...outline.children].map((c) => (c as HTMLElement).dataset.part));
+  // The outline comes after every phrase: only changed rows are rebuilt, so you can stay
+  // scrolled up and a selection in a row survives.
+  patch(outline, history.map((g) => {
+    const open = g.subs.length > 0 && expanded.has(g.top.id);
+    const sig = JSON.stringify([g.top.title, g.top.lines, g.subs.length, open && g.subs.map((s) => [s.title, s.level, s.lines])]);
+    return { key: String(g.top.id), sig, make: () => {
       const row = node("div", "section");
       row.append(node("div", "title", g.top.title));
       for (const line of g.top.lines) row.append(node("div", "lines", line));
-      if (g.subs.length && expanded.has(g.top.id)) {
+      if (open) {
         for (const s of g.subs) {
           const sub = node("div", "sub", s.title);
           sub.style.paddingLeft = `${(s.level - 1) * 14}px`;
@@ -636,13 +624,13 @@ function showOutline(sections: Section[]): void {
         row.classList.add("more");
         row.addEventListener("click", () => {
           if (!expanded.delete(g.top.id)) expanded.add(g.top.id);
-          showOutline(sections);
+          showOutline(outlineSections);
         });
       }
       return row;
-    }),
-  );
-  if (history.length) outline.scrollTop = outline.scrollHeight;
+    } };
+  }));
+  if (history.some((g) => !known.has(String(g.top.id)))) outline.scrollTop = outline.scrollHeight;
   const parts: HTMLElement[] = [];
   if (current) {
     for (const s of [current.top, ...current.subs]) {
@@ -652,77 +640,6 @@ function showOutline(sections: Section[]): void {
   }
   for (const g of tops.filter((g) => g !== current && g.top.grey)) parts.push(node("span", "later", g.top.title));
   strip.replaceChildren(...parts);
-}
-
-function setDebug(open: boolean): void {
-  debugOpen = open;
-  debug.hidden = !open;
-  el("debug_open").classList.toggle("on", open);
-  if (open) {
-    debug.style.top = `${document.querySelector("header")?.getBoundingClientRect().bottom ?? 52}px`;
-    debug.replaceChildren(node("div", "none", "Waiting for the numbers."));
-  }
-  send({ type: "debug", on: open });
-  if (open && debugTile) send({ type: "debug_tile", tile: debugTile });
-}
-
-function table(head: string[], rows: (string | number | null)[][]): HTMLElement {
-  const made = node("table", "");
-  const top = node("tr", "");
-  for (const h of head) top.append(node("th", "", h));
-  made.append(top);
-  for (const r of rows) {
-    const row = node("tr", "");
-    for (const cell of r) row.append(node("td", "", cell === null ? "-" : String(cell)));
-    made.append(row);
-  }
-  return made;
-}
-
-function tileDebug(t: TileDebug): HTMLElement {
-  const part = node("div", "");
-  const state = [t.size ?? "gone", `penalty ${t.penalty}`, t.muted ? "muted" : "", t.pinned ? "pinned" : ""];
-  part.append(node("div", "", [t.id, t.title, ...state].filter(Boolean).join(" · ")));
-  part.append(table(["Time", "Signal", "Closeness"], t.signals.map((s) => [s.t, s.why, s.close ?? null])));
-  part.append(table(["Time", "Size", "Why"], t.sizes.map((s) => [s.t, s.size, s.why])));
-  return part;
-}
-
-function showDebug(m: Message): void {
-  if (!debugOpen) return;
-  const d = m.delays as Record<string, Delay>;
-  const delay = (name: string, x: Delay) => [name, x.last, x.median, x.worst];
-  const s = m.speech as { option: string; pieces: Rate; waiting: number };
-  const rate = (name: string, x: Rate) => [name, x.last_minute, x.average];
-  const lookups = (m.lookups as Lookup[]).slice().reverse();
-  const tile = m.tile as TileDebug | undefined;
-  const parts: HTMLElement[] = [];
-  const section = (title: string, body: HTMLElement) => parts.push(node("h3", "", title), body);
-  section("Delays (ms)", table(["", "Last", "Median", "Worst"], [
-    delay("Phrase end to text", d.speech),
-    delay("Text to outline", d.outline),
-    delay("Click to details", d.details),
-    delay("Text to translation", d.translation),
-  ]));
-  section("Speech", table(["Option", "Pieces per minute", "Pieces waiting"], [[s.option || "none", s.pieces.last_minute, s.waiting]]));
-  section("Models", table(
-    ["Stage", "Provider", "Model", "Calls", "Errors", "Tokens"],
-    (m.models as Model[]).map((x) => [x.stage, x.provider, x.model, x.calls, x.errors, x.tokens]),
-  ));
-  section("Per minute", table(["", "Last minute", "Call average"], [
-    rate("Embeddings", m.embeddings as Rate),
-    rate("Searches", m.searches as Rate),
-  ]));
-  section("Last lookups", lookups.length
-    ? table(["Time", "Query", "Results", "Tile"], lookups.map((l) => [
-      l.t,
-      l.query,
-      l.results.map((r) => `${r.path}:${r.line} ${r.close}`).join("\n"),
-      l.tile ? `${l.tile} ${l.title}` : null,
-    ]))
-    : node("div", "none", "No lookup yet."));
-  section("Tile under the pointer", tile ? tileDebug(tile) : node("div", "none", "Point at a tile."));
-  debug.replaceChildren(...parts);
 }
 
 // The subtitle strip: the last two translated phrases of others. A late one never shows.
@@ -752,168 +669,20 @@ function showDone(m: Message): void {
   el("report-path").textContent = "";
   showTalk((m.sections as Talk[] | undefined) ?? []);
   el("talk-title").hidden = !talk.childElementCount;
-  tiles.replaceChildren();
-  outline.replaceChildren();
-  strip.replaceChildren();
-  subtitles.replaceChildren();
-}
-
-// A block's type size is chosen once, from its length, in 3 steps, and never changes after.
-function sizeFor(text: string): string {
-  return text.length < 300 ? "size-l" : text.length < 1500 ? "size-m" : "size-s";
-}
-
-// A solution is text with fenced code blocks: the code goes in <pre>, all through textContent.
-function solutionNodes(text: string): HTMLElement[] {
-  return text.split(/```[\w+-]*\n?/).map((part, i) => {
-    if (i % 2) {
-      const pre = node("pre", "");
-      pre.append(node("code", "", part.replace(/\n$/, "")));
-      return pre;
-    }
-    return node("p", "", part.trim());
-  }).filter((n) => n.textContent);
-}
-
-// Which of your lines are not in the solution's code, by the longest common run of lines; spaces
-// at the ends and blank lines do not count.
-function differing(mine: string[], theirs: string[]): Set<number> {
-  const a = mine.map((l) => l.trim()), b = theirs.map((l) => l.trim()).filter(Boolean);
-  const run: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-  for (let i = a.length - 1; i >= 0; i--)
-    for (let j = b.length - 1; j >= 0; j--)
-      run[i][j] = a[i] === b[j] ? run[i + 1][j + 1] + 1 : Math.max(run[i + 1][j], run[i][j + 1]);
-  const out = new Set<number>();
-  let i = 0, j = 0;
-  while (i < a.length) {
-    if (!a[i]) i++;
-    else if (j < b.length && a[i] === b[j]) { i++; j++; }
-    else if (j < b.length && run[i + 1][j] < run[i][j + 1]) j++;
-    else out.add(i++);
-  }
-  return out;
-}
-
-function yourCode(t: CodeTab): HTMLElement {
-  const lines = t.code.replace(/\n$/, "").split("\n");
-  const block = t.solution.split(/```[\w+-]*\n?/)[1];
-  const differs = block === undefined ? new Set<number>() : differing(lines, block.split("\n"));
-  const box = node("div", "mine");
-  const label = block === undefined ? "Your code" : differs.size ? `Your code · ${differs.size} of ${lines.length} lines differ from the solution` : "Your code · matches the solution";
-  box.append(node("div", "source", label));
-  const pre = node("pre", "");
-  lines.forEach((line, i) => pre.append(node("div", differs.has(i) ? "differs" : "", line || " ")));
-  box.append(pre);
-  return box;
-}
-
-function showCodeButtons(): void {
-  const open = codeOrder.filter((id) => codeTabs.has(id));
-  const button = el("code_view");
-  button.hidden = !inMeeting || codeTabs.size === 0;
-  button.textContent = codingView ? "Questions" : "Code";
-  button.append(node("span", "count", codingView || !open.length ? "" : String(open.length)));
-  button.classList.toggle("badge", !codingView && unseen.size > 0);
-  el("next_task").hidden = !codingView || open.length < 2;
-  el("undo_close").hidden = !codingView || lastClosed === null;
-  document.querySelector("main")?.classList.toggle("coding", codingView && inMeeting);
-}
-
-function showCode(): void {
-  const open = codeOrder.filter((id) => codeTabs.has(id));
-  if (frontTab === null || !codeTabs.has(frontTab)) frontTab = open[0] ?? null;
-  if (codingView && frontTab) unseen.delete(frontTab);
-  el("code-tabs").replaceChildren(...open.map((id) => {
-    const t = codeTabs.get(id) as CodeTab;
-    const tab = node("button", id === frontTab ? "tab front" : "tab");
-    tab.dataset.tab = id;
-    if (unseen.has(id)) tab.append(node("span", "new"));
-    tab.append(node("span", "", t.title));
-    const close = node("span", "close", "×");
-    close.dataset.close = id;
-    close.title = "Close this tab";
-    tab.append(close);
-    return tab;
-  }));
-  const body = el("code-body");
-  const t = frontTab ? codeTabs.get(frontTab) : undefined;
-  if (!t) {
-    body.replaceChildren();
-  } else {
-    const parts: HTMLElement[] = [];
-    const from = { extension: "from the bound tab", screenshot: "from a screenshot", speech: "heard", selection: "from the selection" };
-    const version = t.versions > 1 ? ` · version ${t.versions}` : "";
-    parts.push(node("div", "source", `${from[t.source as keyof typeof from] ?? t.source}${version}`));
-    if (t.marked) parts.push(node("div", "marked", `shown again ${t.marked}×`));
-    parts.push(node("div", `task ${t.size}`, t.text));
-    if (t.changes.length) {
-      const changes = node("div", "changes");
-      for (const line of t.changes) changes.append(node("div", line.startsWith("+") ? "add" : "del", line));
-      parts.push(changes);
-    }
-    const solution = node("div", "solution size-m");
-    const text = t.solution || t.streaming;
-    if (text) solution.append(...solutionNodes(text));
-    else solution.append(node("p", "waiting", t.unsolved ? "No model answered." : "Solving…"));
-    parts.push(solution);
-    if (t.code) parts.push(yourCode(t));
-    body.replaceChildren(...parts);
-  }
-  showCodeButtons();
-}
-
-function showCoding(m: Message): void {
-  const id = String(m.tab);
-  const t = codeTabs.get(id);
-  if (m.op === "tab") {
-    const text = String(m.text ?? "");
-    codeTabs.set(id, { id, title: String(m.title), source: String(m.source), text, versions: 1, changes: [],
-      solution: "", streaming: "", unsolved: false, marked: 0, size: sizeFor(text), code: String(m.code ?? "") });
-    codeOrder.push(id);
-    // A new task waits behind a badge; the tab you read stays in front.
-    if (frontTab === null) frontTab = id;
-    if (!codingView || frontTab !== id) unseen.add(id);
-  } else if (!t) {
-    return;
-  } else if (m.op === "version") {
-    Object.assign(t, { text: String(m.text), versions: t.versions + 1, changes: (m.changes as string[]) ?? [],
-      solution: "", streaming: "", unsolved: false });
-    if (!codingView || frontTab !== id) unseen.add(id);
-  } else if (m.op === "same") {
-    t.marked += 1;
-  } else if (m.op === "code") {
-    t.code = String(m.code ?? "");
-  } else if (m.op === "solution") {
-    Object.assign(t, { solution: String(m.text), streaming: "" });
-  } else if (m.op === "unsolved") {
-    t.unsolved = true;
-  } else if (m.op === "close") {
-    codeTabs.delete(id);
-  }
-  showCode();
-}
-
-function streamCoding(m: Message): void {
-  const t = codeTabs.get(String(m.tab));
-  if (!t) return;
-  t.streaming = m.clear === true ? "" : t.streaming + String(m.more ?? "");
-  if (t.id === frontTab) showCode();
+  clearLive();
 }
 
 function receive(m: Message): void {
   switch (m.type) {
     case "state": showState(m); break;
     case "reset":
-      tiles.replaceChildren();
-      strip.replaceChildren();
-      subtitles.replaceChildren();
+      clearLive();
       expanded.clear();
       tileNodes.clear();
       order = [];
       talkSize.clear();
       gathered = null;
-      window.clearTimeout(orderTimer);
-      orderTimer = 0;
+      stopOrderTimer();
       canUndo = false;
       undoAt = null;
       pinned.clear();
@@ -922,15 +691,8 @@ function receive(m: Message): void {
       wordHost.clear();
       asked.clear();
       sectionCount = 0;
-      codeTabs.clear();
-      codeOrder = [];
-      frontTab = lastClosed = null;
-      codingView = false;
-      unseen.clear();
-      showCode();
-      if (debugOpen) setDebug(false);
-      debugTile = null;
-      outline.replaceChildren();
+      resetCoding();
+      resetDebug();
       talk.replaceChildren();
       el("done").classList.remove("show");
       break;
@@ -945,19 +707,18 @@ function receive(m: Message): void {
     case "divide": dividing = String(m.tile); break;
     case "pin": showPin(m); break;
     case "words_view":
-      near = m.near as typeof near;
-      layout();
+      // It comes after every tile and signal event: an unchanged one would only rebuild the board.
+      if (JSON.stringify(m.near) !== JSON.stringify(near)) {
+        near = m.near as typeof near;
+        layout();
+      }
       break;
     case "dismiss":
       dismissing = String(m.tile);
-      canUndo = true;
-      showUndo();
+      setCanUndo(true);
       break;
     case "action":
-      if (m.name === "undo_dismiss") {
-        canUndo = false;
-        showUndo();
-      }
+      if (m.name === "undo_dismiss") setCanUndo(false);
       break;
     case "voice": showVoice(m); break;
     case "alert": showAlert("Said your name", String(m.text)); break;
@@ -987,7 +748,8 @@ function setOffline(off: boolean): void {
 }
 
 function connect(): void {
-  socket = new WebSocket(`ws://${location.host}`);
+  const socket = new WebSocket(`ws://${location.host}`);
+  setSocket(socket);
   socket.onopen = () => {
     setOffline(false);
     send({ hello: "page" });
@@ -999,10 +761,32 @@ function connect(): void {
   };
 }
 
+function clearLive(): void {
+  for (const area of [tiles, outline, strip, subtitles]) area.replaceChildren();
+}
+
+function showUndoSection(): void {
+  el("undo_section").hidden = !inMeeting || sectionCount < 2;
+}
+
+function titleValue(): string {
+  return el<HTMLInputElement>("title").value.trim();
+}
+
+function toggleHelp(): void {
+  const help = el("help");
+  help.hidden = !help.hidden;
+  if (!help.hidden) help.style.top = underHeader();
+}
+
+function undoDismiss(): void {
+  send({ type: "action", name: "undo_dismiss" });
+}
+
 function start(): void {
   if (offer === null || !soundReady) return;
   window.clearTimeout(titleTimer);
-  offer = el<HTMLInputElement>("title").value.trim();
+  offer = titleValue();
   send({ type: "start", title: offer, agenda: el<HTMLTextAreaElement>("agenda").value, ...preset() });
 }
 
@@ -1011,7 +795,7 @@ function disarm(): void {
   window.clearTimeout(armed.timer);
   const button = el(armed.id);
   button.classList.remove("confirm");
-  button.textContent = armed.id === "stop" ? "Stop" : "Private";
+  button.textContent = armed.label;
   armed = null;
 }
 
@@ -1020,58 +804,23 @@ for (const id of ACTIONS) {
     if (id in CONFIRM && armed?.id !== id) {
       disarm();
       const button = el(id);
+      const label = button.textContent ?? "";
       button.classList.add("confirm");
       button.textContent = CONFIRM[id];
-      armed = { id, timer: window.setTimeout(disarm, CONFIRM_MS) };
+      armed = { id, timer: window.setTimeout(disarm, CONFIRM_MS), label };
       return;
     }
     disarm();
     send({ type: "action", name: id });
   });
 }
-el("code_view").addEventListener("click", () => {
-  codingView = !codingView;
-  showCode();
-});
-el("next_task").addEventListener("click", () => {
-  const open = codeOrder.filter((id) => codeTabs.has(id));
-  frontTab = open[(open.indexOf(frontTab ?? "") + 1) % open.length] ?? null;
-  showCode();
-});
-el("code-tabs").addEventListener("click", (event) => {
-  const target = event.target as HTMLElement;
-  const close = target.closest<HTMLElement>("[data-close]")?.dataset.close;
-  if (close) {
-    // Closed here only: the log keeps the task, and Undo close brings the tab back.
-    closedTabs.set(close, codeTabs.get(close) as CodeTab);
-    codeTabs.delete(close);
-    lastClosed = close;
-    if (frontTab === close) frontTab = null;
-    showCode();
-    return;
-  }
-  const id = target.closest<HTMLElement>("[data-tab]")?.dataset.tab;
-  if (id) {
-    frontTab = id;
-    showCode();
-  }
-});
-el("undo_close").addEventListener("click", () => {
-  const t = lastClosed ? closedTabs.get(lastClosed) : undefined;
-  if (t) {
-    codeTabs.set(t.id, t);
-    closedTabs.delete(t.id);
-    frontTab = t.id;
-  }
-  lastClosed = null;
-  showCode();
-});
-el("help_open").addEventListener("click", () => { el("help").hidden = !el("help").hidden; });
+
+el("help_open").addEventListener("click", toggleHelp);
 for (const id of ["confirm_cpu", "dismiss_cpu", "always_hq"]) el(id).addEventListener("click", () => send({ type: id }));
-el("undo_dismiss").addEventListener("click", () => send({ type: "action", name: "undo_dismiss" }));
+el("undo_dismiss").addEventListener("click", undoDismiss);
 el("start").addEventListener("click", start);
 el("debug_open").addEventListener("pointerdown", (event) => event.preventDefault()); // keeps the focus where it was
-el("debug_open").addEventListener("click", () => setDebug(!debugOpen));
+el("debug_open").addEventListener("click", toggleDebug);
 el("report").addEventListener("click", () => send({ type: "report", full: false }));
 el("report_full").addEventListener("click", () => send({ type: "report", full: true }));
 // A title you used before brings its last preset once you stop typing (win-11); an untitled
@@ -1080,9 +829,8 @@ el("title").addEventListener("input", () => {
   window.clearTimeout(titleTimer);
   titleTimer = window.setTimeout(() => {
     if (inMeeting || offer === null) return; // the call started, or ended, meanwhile
-    offer = el<HTMLInputElement>("title").value.trim();
     presetPending = true;
-    askBrief();
+    openForm();
   }, TITLE_WAIT_MS);
 });
 el("agenda").addEventListener("input", sizeAgenda);
@@ -1090,8 +838,7 @@ el("new_call").addEventListener("click", () => {
   el("done").classList.remove("show");
   el<HTMLInputElement>("title").value = "";
   // A new call starts from its own pack's agenda, not from the last call's.
-  el<HTMLTextAreaElement>("agenda").value = autoAgenda = "";
-  sizeAgenda();
+  setAgenda("");
   openForm();
   el("title").focus();
 });
@@ -1106,12 +853,8 @@ for (const id of ["profile", "kind", "pack"]) el(id).addEventListener("change", 
 el("callpack").addEventListener("change", () => send({ type: "pack", pack: el<HTMLSelectElement>("callpack").value }));
 tiles.addEventListener("pointerenter", () => { pointerOver = true; });
 tiles.addEventListener("pointerover", (event) => {
-  hovered = (event.target as HTMLElement).closest<HTMLElement>(".tile")?.dataset.tile ?? null;
-  // The panel keeps the last tile pointed at when the pointer leaves the tiles.
-  if (hovered && hovered !== debugTile) {
-    debugTile = hovered;
-    if (debugOpen) send({ type: "debug_tile", tile: hovered });
-  }
+  hovered = tileAt(event);
+  if (hovered) pointedAt(hovered);
 });
 tiles.addEventListener("pointerleave", () => {
   pointerOver = false;
@@ -1141,14 +884,19 @@ document.addEventListener("keydown", (event) => {
   const typing = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement;
   // Enter in the title field starts too; in the agenda it is a new line.
   if (event.key === "Enter" && offer !== null && !(event.target instanceof HTMLTextAreaElement)) start();
-  if (event.key === "Escape" && gathered) send({ type: "focus", tile: null });
-  if (event.key === "`" && inMeeting && !typing) setDebug(!debugOpen);
-  if (event.key === "?" && !typing) el("help").hidden = !el("help").hidden;
-  if (event.key === "Escape") el("help").hidden = true;
-  if (canUndo && inMeeting && !typing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
-    send({ type: "action", name: "undo_dismiss" });
+  if (event.key === "Escape") {
+    if (gathered) send({ type: "focus", tile: null });
+    el("help").hidden = true;
   }
-  if (hovered && inMeeting && !typing && tileNodes.has(hovered)) {
+  if (event.key === "`" && inMeeting && !typing) toggleDebug();
+  if (event.key === "?" && !typing) toggleHelp();
+  if (canUndo && inMeeting && !typing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+    undoDismiss();
+  }
+  // Plain letters only: Ctrl+W would close the browser tab.
+  const plain = !typing && !event.ctrlKey && !event.metaKey && !event.altKey;
+  if (plain) codingKey(event.key.toLowerCase());
+  if (hovered && inMeeting && plain && tileNodes.has(hovered)) {
     if (event.key === "p" || event.key === "P") send({ type: "pin", tile: hovered });
     if (event.key === "Delete") send({ type: "dismiss", tile: hovered });
   }

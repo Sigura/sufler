@@ -37,10 +37,6 @@ class Row:
     front: dict[str, str] = field(default_factory=dict)  # of the copy written before
 
 
-def _listed(value: str) -> list[str]:
-    return [k.strip(" \t'\"") for k in value.strip().strip("[]").split(",") if k.strip(" \t'\"")]
-
-
 def _list(items: list[str]) -> str:
     return f"[{', '.join(items)}]" if items else ""
 
@@ -117,7 +113,7 @@ def scan(kb: KB, path: Path, pack: str) -> list[Row]:
     knowledge base is skipped too."""
     path = path.resolve()
     found = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
-    found = [p for p in found if not any(x.startswith(".") for x in p.relative_to(path).parts)]
+    found = [p for p in found if not index.dotted(p, path)]
     notes = kb._docs("notes")
     mine = [d for d in notes if d.path.startswith(f"notes/{pack}/")]
     copies = {d.front["source"]: d for d in mine if d.front.get("source")}
@@ -169,6 +165,30 @@ def scan(kb: KB, path: Path, pack: str) -> list[Row]:
     return rows
 
 
+DROPPED = "dropped in the review"
+
+
+def carry(reviewed: list[Row], rows: list[Row]) -> list[Row]:
+    """`rows`, scanned again for the scope the review chose, with what you set in the review.
+    Which files are new, changed or skipped comes from the copies that scope holds."""
+    by_source = {r.source: r for r in reviewed}
+    for row in rows:
+        old = by_source.get(row.source)
+        if not old:
+            continue
+        row.hidden = old.hidden
+        if row.state == "new":
+            row.title, row.tags, row.tags_auto, row.aliases = (
+                old.title,
+                old.tags,
+                old.tags_auto,
+                old.aliases,
+            )
+        if old.why == DROPPED:
+            row.state, row.why = "skipped", DROPPED
+    return rows
+
+
 def propose(rows: list[Row], ask: Propose | None) -> None:
     """A title, `tags_auto` and aliases for each new file. `ask` is a local model; the caller
     makes sure of that, since the scope of the text is not known yet."""
@@ -211,7 +231,7 @@ def note(row: Row, scope: str, pack: str) -> str:
 
 def tagged(row: Row) -> bool:
     keys = (row.front.get(k, "") for k in ("tags", "tags_auto", "aliases"))
-    return bool(row.tags or row.tags_auto or row.aliases or any(_listed(k) for k in keys))
+    return bool(row.tags or row.tags_auto or row.aliases or any(index.listed(k) for k in keys))
 
 
 def write(kb: KB, rows: list[Row]) -> None:

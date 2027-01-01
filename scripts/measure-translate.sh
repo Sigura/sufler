@@ -61,7 +61,9 @@ import time
 from pathlib import Path
 
 from sufler import config, translate
-from sufler.provider import Gate, ProviderError, chat_once, take_slot
+from sufler.limits import take_slot
+from sufler.provider import Gate
+from sufler.wire import ProviderError, chat_once
 
 phrases = json.loads(Path(sys.argv[1]).read_text())
 source, target, target_s = sys.argv[2], sys.argv[3], float(sys.argv[4])

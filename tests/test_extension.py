@@ -20,10 +20,12 @@ from test_hub import Rig
 from websockets.exceptions import InvalidStatus
 
 from sufler import config as config_module
+from sufler import images, limits, tasks
 from sufler import provider as provider_module
-from sufler import tasks
 from sufler.config import Config, ConfigError, Profile, ProviderConfig
-from sufler.provider import Gate, ProviderError, image_pieces, join_strips
+from sufler.images import image_pieces, join_strips
+from sufler.provider import Gate
+from sufler.wire import ProviderError
 
 ROOT = Path(__file__).parent.parent
 PAGES = ROOT / "extension/test/pages"
@@ -141,6 +143,29 @@ async def test_the_bound_tab_becomes_a_task_event_with_its_signals(
     assert task["hidden"] == 3 and task["focus"] == "editor"
 
 
+async def test_a_task_logs_text_and_code_only_when_they_changed(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    page = {"type": "task", "url": "https://pad.example/room/1", "title": "Pad", "focus": "editor"}
+    text, code = "Problem 2. Shortest subarray.", "def solve(nums, k):\n    pass\n"
+    async with Rig(tmp_path, config, script) as rig:
+        ext = await rig.client(tasks.EXTENSION_ORIGIN, "extension")
+        await rig.start(title="Interview")
+        await rig.send(ext, **page, text=text, code=code, cursor_line=2)
+        await rig.send(ext, **page, text=text, code=code, cursor_line=1, selection="def")
+        await rig.send(ext, **page, text=text, code=code + "    return 0\n", cursor_line=3)
+        await rig.send(ext, **page | {"url": "https://pad.example/room/2"}, text=text, code=code)
+        await until(lambda: len(events(rig, "task")) == 4)
+        await ext.close()
+    first, again, typed, other = events(rig, "task")
+    assert (first["text"], first["code"]) == (text, code)
+    assert "text" not in again and "code" not in again
+    assert (again["cursor_line"], again["selection"], again["focus"]) == (1, "def", "editor")
+    assert "text" not in typed and typed["code"] == code + "    return 0\n"
+    assert typed["cursor_line"] == 3
+    assert (other["text"], other["code"]) == (text, code)  # another url starts afresh
+
+
 async def test_code_12_nothing_from_a_call_app_is_kept(
     tmp_path: Path, config: Config, script: Script
 ) -> None:
@@ -198,18 +223,37 @@ def test_a_picture_too_wide_for_even_a_low_strip_shrinks_within_the_size() -> No
     assert len(pieces) > 1 and all(w * h <= 100_000 for w, h in pieces)
 
 
-async def test_a_provider_without_a_slot_for_every_strip_is_skipped(
+async def test_more_strips_than_the_providers_rpm_wait_for_a_slot_each(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    clock = iter(range(1_000_000, 2_000_000, 5))  # each look at the limit file 5 s later
+    monkeypatch.setattr(limits.time, "time", lambda: float(next(clock)))
+    monkeypatch.setattr(provider_module, "SLOT_WAIT_S", 0.01)
     giga = replace(VISION_OUTSIDE, rpm=2, max_image_pixels=1_000_000)
     profile = Profile("company", (giga,), True, vision=(giga, VISION_LOCAL))
     eyes = Eyes()
     gate = Gate(profile, lambda **f: None, see=eyes)
-    shot = png_of(screen(1920, 2400))  # 3 strips at 1 MP with 12 px text
+    shot = png_of(screen(1920, 2400))  # 4 strips at 1 MP with 12 px text
     assert await gate.read_image("read", shot, 12) == "Problem 2. Shortest subarray."
-    # giga would need 3 requests with 2 a minute; the local one takes 2 MP, so 2 strips.
-    assert [name for name, _ in eyes.asked] == ["local", "local"]
+    # 2 a minute: the third and fourth strips go once the first two have aged out.
+    assert [name for name, _ in eyes.asked] == ["giga"] * 4
+
+
+async def test_a_strip_with_no_slot_within_a_minute_passes_to_the_next_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(provider_module, "SLOT_WAIT_S", 0.01)
+    monkeypatch.setattr(provider_module, "SLOT_WAIT_MAX_S", 0.05)
+    giga = replace(VISION_OUTSIDE, rpm=2, max_image_pixels=1_000_000)
+    profile = Profile("company", (giga,), True, vision=(giga, VISION_LOCAL))
+    eyes = Eyes()
+    gate = Gate(profile, lambda **f: None, see=eyes)
+    shot = png_of(screen(1920, 2400))
+    assert await gate.read_image("read", shot, 12) == "Problem 2. Shortest subarray."
+    # The clock stands still, so giga's third strip never gets a slot; local takes 2 MP.
+    assert [name for name, _ in eyes.asked] == ["giga", "giga", "local", "local"]
 
 
 def test_a_16_bit_grey_picture_keeps_its_text_when_shrunk() -> None:
@@ -377,7 +421,7 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
     """code-13, code-16, code-17 and the hidden-text filter, with the real extension and editors."""
     eyes = Eyes()
     # The pictures as the extension sends them, not as the hub fits them to a provider.
-    monkeypatch.setattr(provider_module, "image_pieces", lambda png, pixels, font: [png])
+    monkeypatch.setattr(images, "image_pieces", lambda png, pixels, font: [png])
     async with Rig(tmp_path, vision_config(tmp_path, VISION_LOCAL), script) as rig:
         rig.hub.see = eyes
         await rig.start(title="Interview")
@@ -390,9 +434,16 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
     lines = out.decode().splitlines()
     assert drive.returncode == 0 and lines[-1] == "done", out.decode()
     steps = {s["step"] + " " + s["url"].split("/")[-1]: s for s in map(json.loads, lines[:-1])}
+    # A task event carries text and code only when they changed since the last one from the
+    # same source and url: carry them forward to see each task whole.
     tasks_by_page: dict[str, list[dict[str, Any]]] = {}
+    last: dict[tuple[str, str], dict[str, Any]] = {}
     for t in events(rig, "task"):
-        tasks_by_page.setdefault(t["url"].split("/")[-1], []).append(t)
+        before = last.get((t["source"], t["url"]), {})
+        whole = last[t["source"], t["url"]] = {
+            k: before[k] for k in ("text", "code") if k in before
+        } | t
+        tasks_by_page.setdefault(t["url"].split("/")[-1], []).append(whole)
 
     solution = (PAGES / "solution.txt").read_text()
     edited = solution.split("\n")

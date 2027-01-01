@@ -8,6 +8,7 @@ from typing import Any
 
 from conftest import Script, say
 
+from sufler import coding
 from sufler.config import Config
 from sufler.events import EventLog, read_log
 from sufler.meeting import Meeting
@@ -34,7 +35,7 @@ def events(m: Meeting, kind: str) -> list[dict[str, Any]]:
 
 async def settle(m: Meeting) -> None:
     for _ in range(50):
-        if not m._solving:
+        if not m.coding_space._solving:
             return
         await asyncio.sleep(0.02)
 
@@ -64,7 +65,7 @@ async def test_a_task_opens_a_tab_and_its_solution_streams_in(
     assert (solution["op"], solution["text"]) == ("solution", script.solution)
     assert "".join(s["more"] for s in streamed if s["type"] == "coding_text") == script.solution
     assert ("local", "answer") in script.calls
-    assert m.coding["code-1"]["solution"] == script.solution
+    assert m.coding_space.tabs["code-1"]["solution"] == script.solution
 
 
 async def test_the_same_task_again_a_changed_one_and_a_new_one(
@@ -104,7 +105,21 @@ async def test_the_same_task_again_a_changed_one_and_a_new_one(
     version = next(e for e in events(m, "coding") if e["op"] == "version")
     assert any(line.startswith("-") and "at least k" in line for line in version["changes"])
     assert any(line.startswith("+") and "exactly k" in line for line in version["changes"])
-    assert m.coding["code-1"]["versions"] == 2 and m.coding["code-1"]["code"] == "x = 1"
+    tab = m.coding_space.tabs["code-1"]
+    assert tab["versions"] == 2 and tab["code"] == "x = 1"
+
+
+def test_a_misread_re_read_is_the_same_task_and_a_changed_condition_a_version() -> None:
+    tabs = {"code-1": {"text": TASK}}
+    # A screenshot read again: other case, spacing and punctuation, and two letters misread.
+    reread = (
+        TASK.replace("Shortest subarray\n", "shortest subarray \n")
+        .replace("[2, -1, 2]", "[2,-1, 2]")
+        .replace("nums", "nurns", 1)
+        .replace("contiguous", "contigous")
+    )
+    assert coding.place(tabs, reread) == ("same", "code-1")
+    assert coding.place(tabs, TASK.replace("at least k", "exactly k")) == ("version", "code-1")
 
 
 async def test_a_meeting_has_no_coding_space(

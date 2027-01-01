@@ -38,7 +38,7 @@
   header button.confirm { background: var(--red); color: #fff; border-color: var(--red); }
   body.offline main, body.offline #done, body.offline #offer { opacity: 0.45; pointer-events: none; }
   body.offline #status { color: var(--amber); }
-  #help { position: fixed; top: 52px; right: 16px; z-index: 6; width: min(420px, calc(100% - 32px)); padding: 12px 16px;
+  #help { position: fixed; right: 16px; z-index: 6; width: min(420px, calc(100% - 32px)); padding: 12px 16px;
           background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); font-size: 0.85em;
           box-shadow: 0 8px 24px rgb(0 0 0 / 35%); }
   #help table { border-collapse: collapse; width: 100%; }
@@ -50,17 +50,16 @@
   #alert.info { background: rgb(255 200 87 / 14%); color: var(--amber); border-bottom: 1px solid var(--line); }
   #alert .label { font-weight: 400; opacity: 0.85; margin-right: 8px; }
   @keyframes flash { 50% { background: #7a1f1f; } }
-  @media (prefers-reduced-motion: reduce) { #alert.show { animation: none; } button { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { #alert.show:not(.info) { animation: none; } button { transition: none; } }
   header.late { background: rgb(255 93 93 / 18%); border-bottom-color: var(--red); }
   #warn { padding: 7px 16px; color: var(--amber); background: rgb(255 200 87 / 8%);
           border-bottom: 1px solid var(--line); font-size: 0.85em; }
-  #offer, #done { width: min(720px, calc(100% - 32px)); margin: 16px auto 0; }
+  #offer, #done { display: none; width: min(720px, calc(100% - 32px)); margin: 16px auto 0; padding: 16px 18px;
+                  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
   #offer .call { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
   #offer .call input { flex: 1; min-width: 12em; }
   #offer-note { color: var(--amber); font-size: 0.85em; margin: 8px 0 0; }
   #offer-note:empty { display: none; }
-  #offer, #done { display: none; padding: 16px 18px; background: var(--panel);
-           border: 1px solid var(--line); border-radius: var(--radius); }
   #offer.show, #done.show { display: block; }
   #done { width: min(960px, calc(100% - 32px)); max-height: calc(100vh - 90px); overflow-y: auto; }
   #offer-title, #done-title { font-weight: 600; margin-bottom: 10px; }
@@ -80,14 +79,15 @@
   #done-title { display: flex; align-items: baseline; gap: 12px; }
   #done-title #new_call { margin-left: auto; font-weight: 400; }
   .phrase .name input { width: 100%; padding: 0 4px; font-weight: 600; }
-  #talk-title { margin: 18px 0 4px; color: var(--faint); font-size: 0.75em; font-weight: 600;
-                letter-spacing: 0.08em; text-transform: uppercase; }
+  /* small headings */
+  #talk-title, #outline::before, .tile .kind, .box > .label, #debug h3, #code-body .source {
+    font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+  #talk-title { margin: 18px 0 4px; color: var(--faint); font-size: 0.75em; }
   main { flex: 1; display: flex; min-height: 0; }
   #outline { width: 290px; flex: none; overflow-y: auto; padding: 14px 10px; background: var(--panel);
              border-right: 1px solid var(--line); }
   #outline:empty { display: none; }
-  #outline::before { content: "Earlier"; display: block; padding: 0 10px 8px; color: var(--faint);
-             font-size: 0.75em; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+  #outline::before { content: "Earlier"; display: block; padding: 0 10px 8px; color: var(--faint); font-size: 0.75em; }
   #outline .section { padding: 6px 10px; margin-bottom: 2px; border-left: 2px solid transparent; border-radius: 0 6px 6px 0; }
   #outline .title { font-weight: 600; font-size: 0.95em; line-height: 1.35; }
   #outline .more { cursor: pointer; }
@@ -110,8 +110,8 @@
   #outline .lines { color: var(--dim); font-size: 0.8em; line-height: 1.4; margin-top: 2px; }
   #tiles { flex: 1; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start;
            justify-content: center; gap: 8px 14px; padding: 14px 26px; overflow-y: auto; }
-  .tile { border-radius: var(--radius); border: 1px solid transparent; --g: var(--dim); }
-  .tile .kind { font-size: 0.62rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--g); }
+  .tile { border-radius: var(--radius); border: 1px solid transparent; --g: var(--dim); cursor: pointer; position: relative; }
+  .tile .kind { font-size: 0.62rem; color: var(--g); }
   .tile .title { font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
   .tile .line { color: var(--dim); }
   .details .diagram svg { display: block; max-width: 100%; height: auto; max-height: 45vh; margin: 8px 0; }
@@ -122,11 +122,10 @@
   .r0 { padding: 2px 8px; color: var(--faint); font-size: 0.82em; }
   .r0 .kind, .r0 .line, .r0 .say, .r0 ul, .r0 .src { display: none; }
   .r0 .title { font-weight: 500; border-bottom: 2px solid color-mix(in srgb, var(--g) 45%, transparent); }
-  .r1 { width: 215px; padding: 8px 12px; background: var(--panel); border-color: var(--line);
-        border-left: 3px solid var(--g); font-size: 0.86em; }
+  .r1, .r2 { background: var(--panel); border-color: var(--line); border-left: 3px solid var(--g); }
+  .r1 { width: 215px; padding: 8px 12px; font-size: 0.86em; }
   .r1 ul, .r1 .src { display: none; }
-  .r2 { width: 330px; padding: 12px 16px; background: var(--panel); border-color: var(--line);
-        border-left: 3px solid var(--g); }
+  .r2 { width: 330px; padding: 12px 16px; }
   .r2 .title { font-size: 1.18em; }
   .r2 .src { display: none; }
   .r3 { width: 500px; padding: 16px 20px; background: var(--raised); border-color: var(--accent);
@@ -139,10 +138,8 @@
   .details p { margin: 0 0 6px; }
   .details .example { color: var(--dim); }
   .details .example::before { content: "Example: "; color: var(--faint); }
-  .r3 .details .src { display: block; }
   .g-agenda { --g: var(--accent); } .g-last { --g: var(--amber); } .g-tasks { --g: var(--red); }
-  .g-people { --g: var(--me); } .g-prep { --g: var(--violet); } .g-talk { --g: var(--teal); }
-  .tile { cursor: pointer; position: relative; }
+  .g-people { --g: var(--me); } .g-prep, .g-store { --g: var(--violet); } .g-talk { --g: var(--teal); }
   /* the × shows at all times, Pin on hover or once pinned */
   .tile .acts { position: absolute; top: 4px; right: 6px; display: flex; gap: 4px; }
   .tile .acts [data-act="pin"] { display: none; }
@@ -161,8 +158,7 @@
   .box { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: 8px 14px;
          position: relative; flex-basis: 100%; padding: 24px 14px 10px; border: 1px solid var(--line);
          border-radius: 14px; background: rgb(108 182 255 / 4%); }
-  .box > .label { position: absolute; top: 5px; left: 14px; color: var(--accent); font-size: 0.66rem;
-         font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+  .box > .label { position: absolute; top: 5px; left: 14px; color: var(--accent); font-size: 0.66rem; }
   .phrase { display: grid; grid-template-columns: 4.6em 7.5em 1fr; column-gap: 12px; align-items: baseline;
             padding: 5px 8px; border-radius: 6px; }
   .phrase:hover { background: var(--panel); }
@@ -178,11 +174,10 @@
   /* the debug panel: a drawer over the tiles, which keep their place */
   #debug_open { color: var(--dim); }
   #debug_open.on { color: var(--accent); border-color: var(--accent); }
-  #debug { position: fixed; top: 52px; right: 0; bottom: 0; width: 33vw; min-width: 320px; z-index: 5;
+  #debug { position: fixed; right: 0; bottom: 0; width: 33vw; min-width: 320px; z-index: 5;
            overflow-y: auto; padding: 10px 14px; background: var(--panel); border-left: 1px solid var(--line);
            font-size: 0.78em; line-height: 1.4; box-shadow: -8px 0 24px rgb(0 0 0 / 35%); }
-  #debug h3 { margin: 12px 0 4px; color: var(--faint); font-size: 0.9em; font-weight: 600;
-              letter-spacing: 0.08em; text-transform: uppercase; }
+  #debug h3 { margin: 12px 0 4px; color: var(--faint); font-size: 0.9em; }
   #debug h3:first-child { margin-top: 0; }
   #debug table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   #debug th { text-align: left; color: var(--dim); font-weight: 600; }
@@ -200,12 +195,16 @@
   main.coding .tile, main.coding .near { width: 100%; }
   main.coding #tiles > .tile:nth-child(n+4) .line, main.coding #tiles > .tile:nth-child(n+4) .say, main.coding #tiles > .tile:nth-child(n+4) ul { display: none; }
   #code-tabs { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-  #code-tabs .tab { display: flex; align-items: center; gap: 6px; border-radius: 6px 6px 0 0; border-bottom: 0; font-size: 0.85em; }
+  #code-tabs .tab { display: flex; align-items: stretch; border: 1px solid var(--line); border-bottom: 0;
+                    border-radius: 6px 6px 0 0; background: var(--raised); font-size: 0.85em; }
   #code-tabs .tab.front { background: var(--panel); border-color: var(--accent); }
-  #code-tabs .tab .new { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
-  #code-tabs .tab .close { padding: 0 5px; font-size: 0.8em; }
+  #code-tabs .tab button { border: 0; background: transparent; border-radius: 6px 6px 0 0; }
+  #code-tabs .tab .name { display: flex; align-items: center; gap: 6px; padding: 5px 4px 5px 12px; }
+  #code-tabs .tab .new, #code_view.badge::after { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+  #code-tabs .tab .close { min-width: 30px; padding: 5px 8px; color: var(--dim); }
+  #code-tabs .tab .close:hover { color: var(--text); background: var(--line); }
   #code-body { flex: 1; overflow-y: auto; padding: 14px 18px; user-select: text; }
-  #code-body .source { color: var(--faint); font-size: 0.75em; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+  #code-body .source { color: var(--faint); font-size: 0.75em; }
   #code-body .task { white-space: pre-wrap; margin: 6px 0 12px; color: var(--dim); }
   #code-body .changes { font: 0.85em/1.4 ui-monospace, monospace; white-space: pre-wrap; margin: 0 0 12px; }
   #code-body .changes .add { color: var(--me); } #code-body .changes .del { color: var(--red); }
@@ -216,7 +215,7 @@
   #code-body .marked { color: var(--amber); font-size: 0.8em; }
   .size-l { font-size: 1.1em; } .size-m { font-size: 0.95em; } .size-s { font-size: 0.82em; }
   #code_view .count:not(:empty)::before { content: " "; }
-  #code_view.badge::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: var(--amber); }
+  #code_view.badge::after { content: ""; display: inline-block; margin-left: 6px; }
   @media (max-width: 700px) {
     body { font-size: 16px; }
     header { padding: 8px 12px; gap: 6px 8px; }
@@ -237,8 +236,8 @@
 <header>
   <span id="dot"></span><span id="status">Connecting</span><span id="meta"></span>
   <select id="callpack" title="Interview type: another pack, the outline and tiles stay" hidden></select>
-  <button id="code_view" hidden title="The coding view: the tasks beside the tiles">Code<span class="count"></span></button>
-  <button id="next_task" hidden title="Bring the next coding tab to the front">Next task</button>
+  <button id="code_view" hidden title="The coding view: the tasks beside the tiles (C)">Code<span class="count"></span></button>
+  <button id="next_task" hidden title="Bring the next coding tab to the front (N)">Next task</button>
   <button id="undo_close" hidden title="Bring back the last closed tab">Undo close</button>
   <button id="pause" hidden title="Stop listening for a moment; nothing said meanwhile is heard">Pause</button>
   <button id="new_section" hidden title="Start a section at the next phrase">New section</button>
@@ -300,7 +299,9 @@
     <tr><td>Pin or P</td><td>keep the tile under the pointer at its size</td></tr>
     <tr><td>Ctrl+Z</td><td>bring back the last dismissed tile</td></tr>
     <tr><td>Enter</td><td>start the call you are preparing</td></tr>
-    <tr><td>Code</td><td>the coding view, with a tab per task; Sufler never switches to it by itself</td></tr>
+    <tr><td>C or Code</td><td>the coding view, with a tab per task; Sufler never switches to it by itself</td></tr>
+    <tr><td>N</td><td>the next coding tab, in the coding view</td></tr>
+    <tr><td>W</td><td>close the coding tab in front; Undo close brings the closed tabs back, the last first</td></tr>
     <tr><td>`</td><td>the debug panel, during a call</td></tr>
     <tr><td>?</td><td>this list</td></tr>
   </table>

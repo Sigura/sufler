@@ -14,7 +14,8 @@ import pytest
 from sufler.config import Config, Profile, ProviderConfig
 from sufler.events import EventLog
 from sufler.meeting import Meeting
-from sufler.provider import Gate, ProviderError
+from sufler.provider import Gate
+from sufler.wire import ProviderError
 
 LOCAL = ProviderConfig("local", "http://127.0.0.1:8080/v1", "m", local=True)
 OUTSIDE = ProviderConfig("outside", "https://api.example.com", "m")

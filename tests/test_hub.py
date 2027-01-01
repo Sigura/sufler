@@ -22,7 +22,7 @@ from websockets.asyncio.server import Server, serve
 from websockets.exceptions import InvalidStatus
 from websockets.typing import Origin
 
-from sufler import cli, writer
+from sufler import board, brief, cli, gathered, writer
 from sufler import config as config_module
 from sufler import meeting as meeting_module
 from sufler import sound as sound_module
@@ -39,9 +39,10 @@ from sufler.events import read_log
 from sufler.hub import Hub
 from sufler.kb import KB, Scope, index
 from sufler.meeting import Meeting
-from sufler.provider import Gate, ProviderError
+from sufler.provider import Gate
 from sufler.replay import replay, score
 from sufler.report import numbers
+from sufler.wire import ProviderError
 
 
 def free_port() -> int:
@@ -255,6 +256,24 @@ async def test_a_stored_call_is_searchable_once_you_built_the_index(
         await asyncio.gather(*rig.hub.indexing)
     found = KB(config.kb, Scope("company", "")).search("rollback flag")
     assert any(h.path.startswith("meetings/") for h in found)
+
+
+async def test_a_call_that_ended_never_logs_into_the_next_one(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(title="First")
+        first = rig.hub.gate
+        assert first is not None
+        await rig.send(rig.page, type="action", name="stop")
+        await rig.wait("done")
+        await rig.start(title="Second")
+        second = rig.hub.meeting
+        assert second is not None and second.header["title"] == "Second"
+        # A late call of the first one, as when its kept sound gets its text and files later.
+        first._log_call(stage="summary", provider="late", model="m")
+        calls = [e for e in read_log(second.log.path) if e["type"] == "call"]
+        assert not [c for c in calls if c.get("provider") == "late"]
 
 
 async def test_your_own_name_in_your_own_speech_raises_no_alert(
@@ -474,7 +493,7 @@ async def test_an_interview_runs_in_the_interview_profile(tmp_path: Path, script
         done = await rig.wait("done")
     assert done["profile"] == "interview"
     assert {name for name, _ in script.calls} == {"outside"}  # none of the Company providers
-    assert writer.preset(config.kb, "Acme") == {
+    assert brief.preset(config.kb, "Acme") == {
         "kind": "interview",
         "profile": "interview",
         "pack": "data-scientist",
@@ -1093,10 +1112,8 @@ async def test_brief_tiles_come_from_the_agenda_and_the_series(
     stored(config.kb, "2026-12-29-1000-other", "Other", ["Not this series"], ["Not mine"])
     async with Rig(tmp_path, config, script) as rig:
         await rig.send(rig.page, type="brief", title="Standup", profile="company")
-        brief = await rig.wait("brief")
-        tiles = [
-            (t["group"], t["size"], t["title"], t["line"], t["points"]) for t in brief["tiles"]
-        ]
+        desk = await rig.wait("brief")
+        tiles = [(t["group"], t["size"], t["title"], t["line"], t["points"]) for t in desk["tiles"]]
         assert tiles == [
             ("agenda", "card", "Release", "", ["date", "rollback"]),
             ("agenda", "card", "Budget", "", []),
@@ -1111,7 +1128,7 @@ async def test_brief_tiles_come_from_the_agenda_and_the_series(
         await rig.start(title="Standup", agenda="Release\nBudget")
         await asyncio.sleep(0.1)
         added = [m for m in rig.messages if m["type"] == "tile"]
-        assert [m["id"] for m in added] == [t["id"] for t in brief["tiles"]]
+        assert [m["id"] for m in added] == [t["id"] for t in desk["tiles"]]
         late = await rig.client(f"http://127.0.0.1:{rig.port}", "page")
         seen: list[dict[str, Any]] = []
         async with asyncio.timeout(2):
@@ -1143,16 +1160,16 @@ def test_a_second_round_finds_the_first_by_its_tag(tmp_path: Path) -> None:
     for name, line in tagged.items():
         path = meetings / name / "meeting.md"
         path.write_text(path.read_text() + line)
-    tiles = writer.brief(kb, "Second round #acme", "company")
+    tiles = brief.brief(kb, "Second round #acme", "company")
     # The newest call of the series gives "last time"; the same title without the tag does not
     # count, and neither does `tags_auto`.
     assert [(t["group"], t["title"]) for t in tiles] == [
         ("last", "Start in January"),
         ("tasks", "Send the CV"),
     ]
-    assert writer.brief(kb, "Second round #acme", "private") == []
+    assert brief.brief(kb, "Second round #acme", "private") == []
     # With no tag, only the same title counts, not a shared word.
-    assert [t["title"] for t in writer.brief(kb, "Second round", "company")] == ["Not this company"]
+    assert [t["title"] for t in brief.brief(kb, "Second round", "company")] == ["Not this company"]
 
 
 async def test_a_call_you_did_not_name_is_named_from_its_talk(
@@ -1200,13 +1217,13 @@ async def test_a_call_you_did_not_name_is_named_from_its_talk(
 def test_the_desk_holds_the_newest_notes_of_a_large_pack(tmp_path: Path) -> None:
     notes = tmp_path / "notes" / "standup"
     notes.mkdir(parents=True)
-    for n in range(writer.DESK_NOTES + 2):
+    for n in range(brief.DESK_NOTES + 2):
         path = notes / f"note-{n:02d}.md"
         path.write_text(f"---\nscope: company\n---\n# Note {n}\n\nText.\n")
         os.utime(path, (1_700_000_000 + n, 1_700_000_000 + n))
-    tiles = writer.brief(tmp_path, "Standup", "company")
+    tiles = brief.brief(tmp_path, "Standup", "company")
     titles = [t["title"] for t in tiles if t["group"] == "prep"]
-    assert len(titles) == writer.DESK_NOTES
+    assert len(titles) == brief.DESK_NOTES
     assert "Note 0" not in titles and "Note 1" not in titles and "Note 31" in titles
 
 
@@ -1264,7 +1281,7 @@ async def test_sto_decisions_and_tasks_keep_who_when_and_their_transcript_line(
     )
     assert "## Questions to me" in summary and "([line 4](transcript.md#L4))" in summary
     # The brief reads the text without the link.
-    tiles = writer.brief(config.kb, "Sync", "company")
+    tiles = brief.brief(config.kb, "Sync", "company")
     assert [(t["title"], t["line"]) for t in tiles] == [
         ("We ship on Friday.", "Anna, 2026-12-30"),
         ("Artur, write the release note.", "Boris, 2026-12-30"),
@@ -1365,6 +1382,14 @@ async def test_pack_08_your_own_key_word_gives_a_sticker_at_most(meeting: Meetin
     assert sizes(meeting) == {"p": "sticker"}
 
 
+async def test_a_number_key_word_is_not_a_part_of_a_longer_number(meeting: Meeting) -> None:
+    add_tile(meeting, "n", ["41"])
+    await say(meeting, 1, "The budget is 41,500 this year.")
+    people = await say(meeting, 3, "And 41 people signed up.")
+    signals = [e["phrase"] for e in read_log(meeting.log.path) if e["type"] == "signal"]
+    assert signals == [people]
+
+
 async def test_pack_09_the_last_question_makes_its_tile_large_until_the_next_one(
     meeting: Meeting, script: Script
 ) -> None:
@@ -1428,7 +1453,7 @@ def test_notes_of_the_pack_are_tiles_with_their_key_words(tmp_path: Path) -> Non
         "---\nscope: company\ntags: [ab-test, p-value]\naliases: [A/B test, сплит-тест]\n---\n"
         "# A/B tests\n\nSplit the users at random.\n"
     )
-    tile = writer.brief(tmp_path, "Interview", "company")[0]
+    tile = brief.brief(tmp_path, "Interview", "company")[0]
     assert tile["title"] == "A/B tests" and tile["line"] == "Split the users at random."
     assert tile["keys"] == ["ab-test", "p-value", "A/B test", "сплит-тест"]
     assert (tile["group"], tile["size"], tile["source"]) == (
@@ -1480,14 +1505,14 @@ async def test_a_stronger_model_orders_the_gathered_tiles_and_sizes_never_wait(
     script.order, script.order_s = ["n", "made-up", "ab"], 0.0
     meeting.focus("p", stamp(1))
     assert sizes(meeting) == {"p": "card", "ab": "card", "n": "card"}
-    assert meeting._ordering
-    await meeting._ordering
+    assert meeting.gathered.ordering
+    await meeting.gathered.ordering
     orders = [e for e in read_log(meeting.log.path) if e["type"] == "order"]
     assert [(e["tile"], e["related"]) for e in orders] == [("p", ["n", "ab"])]
     # Past the wait the frame keeps the first order: the late reply is logged and not used.
-    script.order_s = meeting_module.ORDER_WAIT_S + 0.3
+    script.order_s = gathered.ORDER_WAIT_S + 0.3
     meeting.focus("ab", stamp(2))
-    await meeting._ordering
+    await meeting.gathered.ordering
     late = [e for e in read_log(meeting.log.path) if e["type"] == "order"][-1]
     assert (late["tile"], late["related"], late["late"]) == ("ab", None, True)
 
@@ -1792,9 +1817,13 @@ async def test_win_15_words_sit_beside_the_tile_closest_to_them(meeting: Meeting
     add_tile(meeting, "alone", ["holiday"])
     # A sticker takes 2 words, the closest next to it on either side; a word with no close
     # tile, and words over the count, are not placed.
-    assert meeting.words() == {"host": {"above": ["w0"], "below": ["w1"]}}
+    assert board.near_words(meeting.tiles, meeting.matched) == {
+        "host": {"above": ["w0"], "below": ["w1"]}
+    }
     meeting._resize(None, "host", 2, "signal")
-    assert meeting.words() == {"host": {"above": ["w2", "w0"], "below": ["w1", "w3"]}}
+    assert board.near_words(meeting.tiles, meeting.matched) == {
+        "host": {"above": ["w2", "w0"], "below": ["w1", "w3"]}
+    }
 
 
 async def test_win_15_a_word_that_faded_sits_by_the_tile_it_was_said_with(
@@ -1806,7 +1835,9 @@ async def test_win_15_a_word_that_faded_sits_by_the_tile_it_was_said_with(
     await say(meeting, 100, "What about the budget?")
     await say(meeting, 125, "Something else.")
     assert sizes(meeting) == {"budget": "large", "rollback": "word"}
-    assert meeting.words() == {"budget": {"above": ["rollback"], "below": []}}
+    assert board.near_words(meeting.tiles, meeting.matched) == {
+        "budget": {"above": ["rollback"], "below": []}
+    }
 
 
 async def test_win_15_a_click_on_a_word_gathers_its_subject(meeting: Meeting) -> None:
@@ -1892,7 +1923,7 @@ async def test_win_02_03_details_are_written_once_from_your_note(
 
     script.details = [written, lambda m: seen.append(m) or {"explain": "The p-value."}]
     meeting.focus("ab", "12:00:02.0")
-    await asyncio.gather(*meeting._details)
+    await asyncio.gather(*meeting.gathered.tasks)
     assert seen[0]["note"] == note.read_text()
     assert seen[0]["said"] == [{"name": "Anna", "text": "Did the A/B test reach significance?"}]
     assert [d["path"] for d in seen[0]["documents"]] == ["notes/sync/ab-test.md", "../secret.md"]
@@ -1904,7 +1935,7 @@ async def test_win_02_03_details_are_written_once_from_your_note(
     # Let go and gather again: the details show at once and are not written again.
     meeting.focus(None, "12:00:03.0")
     meeting.focus("ab", "12:00:04.0")
-    assert not meeting._details
+    assert not meeting.gathered.tasks
     # Another tile gets its own; a source outside the knowledge base is never read.
     meeting.focus("p", "12:00:05.0")
     await meeting.finish()
@@ -1929,7 +1960,7 @@ async def test_a_diagram_comes_with_the_details_and_replays(
         lambda m: {"explain": "Too long to draw.", "diagram": "flowchart LR\n" + "A-->B\n" * 400},
     ]
     meeting.focus("cache", "12:00:01.0")
-    await asyncio.gather(*meeting._details)
+    await asyncio.gather(*meeting.gathered.tasks)
     meeting.focus("long", "12:00:02.0")
     await meeting.finish()
     details = {e["tile"]: e for e in read_log(meeting.log.path) if e["type"] == "details"}
@@ -1985,9 +2016,9 @@ async def test_a_removed_tile_cancels_its_details_call(meeting: Meeting, script:
     }
     for tile_id, remove in removals.items():
         meeting.focus(tile_id, "12:00:01.0")
-        (task,) = meeting._details
+        (task,) = meeting.gathered.tasks
         remove()
-        assert tile_id not in meeting.tiles and not meeting._details
+        assert tile_id not in meeting.tiles and not meeting.gathered.tasks
         await asyncio.sleep(0)
         assert task.cancelled()
     await meeting.finish()

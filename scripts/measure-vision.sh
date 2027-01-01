@@ -76,7 +76,7 @@ import urllib.request
 
 from PIL import Image
 
-from sufler.provider import MIN_FONT_PX, image_pieces, join_strips
+from sufler.images import MIN_FONT_PX, image_pieces, join_strips
 
 PROMPT = (
     "Transcribe all text in this image exactly, keeping line breaks and symbols as they are. "

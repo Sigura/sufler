@@ -20,6 +20,7 @@ from .index import (
     Report,
     embedder,
     embedding_provider,
+    embeds_on_battery,
     providers_of,
     query_provider,
     update,
@@ -37,6 +38,7 @@ __all__ = [
     "Scope",
     "embedder",
     "embedding_provider",
+    "embeds_on_battery",
     "providers_of",
     "query_provider",
     "scope_for",
@@ -77,13 +79,10 @@ def scope_for(config: Config, profile: str, pack: str = "") -> Scope:
 @dataclass(frozen=True)
 class Doc:
     path: str  # relative to the knowledge base
-    title: str
     keys: list[str]  # tags, aliases and tags_auto of the front matter
     front: dict[str, str]
     text: str  # the file as it is written
     body: int  # the first line after the front matter, counted from 0
-    mtime: float
-    hidden: bool  # `index: false`; only `add` sees such files, to keep one copy of a file
     vector: list[float] | None  # the mean of the file's parts, once a lookup opened the index
 
 
@@ -156,8 +155,8 @@ class KB:
         rel = target.relative_to(self.root.resolve()).parts if target else ()
         if not target or len(rel) < 3 or rel[0] != "notes" or target.suffix != ".md":
             raise OutOfScope(f"{path}: notes are added as notes/<pack>/<name>.md")
-        listed = index._front(text.splitlines())[0].get("scope", "")
-        scope = index.file_scope(listed, self.scope.providers)
+        named = index._front(text.splitlines())[0].get("scope", "")
+        scope = index.file_scope(named, self.scope.providers)
         if (self.scope.pack and rel[1] != self.scope.pack) or (
             not index.in_scope(scope, self.scope.profile)
         ):
@@ -171,7 +170,7 @@ class KB:
         found = (root / path).resolve()
         if not found.is_relative_to(root):
             return None
-        if any(p.startswith(".") for p in found.relative_to(root).parts):
+        if index.dotted(found, root):
             return None
         return found
 
@@ -182,9 +181,7 @@ class KB:
         root = self.root.resolve()
         if found.is_dir():
             files = sorted(found.rglob("*.md"), key=lambda p: (-p.stat().st_mtime, p))
-            files = [
-                p for p in files if not any(x.startswith(".") for x in p.relative_to(root).parts)
-            ]
+            files = [p for p in files if not index.dotted(p, root)]
         else:
             files = [found] if found.is_file() else []
         meetings: dict[Path, dict[str, str]] = {}
@@ -200,13 +197,10 @@ class KB:
             out.append(
                 Doc(
                     f.path,
-                    f.title,
                     f.keys,
                     front,
                     text,
                     start,
-                    file.stat().st_mtime,
-                    f.hidden,
                     store.vector_of(f.path) if store else None,
                 )
             )
