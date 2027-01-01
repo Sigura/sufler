@@ -756,14 +756,17 @@ class Hub:
                 await self._status(ws, "not a screenshot of a task page")
                 return
             url, title = str(msg["url"])[:2000], str(msg.get("title") or "")[:300]
-            task = asyncio.create_task(self._read_screenshot(m, png, url, title))
+            font = tasks.screenshot_font(msg)
+            task = asyncio.create_task(self._read_screenshot(m, png, font, url, title))
             self.reading.add(task)
             task.add_done_callback(self.reading.discard)
             await self._status(ws)
 
-    async def _read_screenshot(self, m: Meeting, png: str, url: str, title: str) -> None:
+    async def _read_screenshot(
+        self, m: Meeting, png: str, font: float | None, url: str, title: str
+    ) -> None:
         gate = m.gate
-        text = await gate.read_image(tasks.READ_PROMPT, png) if gate else None
+        text = await gate.read_image(tasks.READ_PROMPT, png, font) if gate else None
         if m is not self.meeting or m.ended:
             return
         if text is None:
@@ -781,7 +784,8 @@ class Hub:
         if png is not None:
             m = self.meeting if self.meeting and not self.stopping else None
             gate = m.gate if m else self._gate("company")
-            text = await gate.read_image(tasks.COPY_PROMPT, png) if gate else None
+            font = tasks.screenshot_font(msg)
+            text = await gate.read_image(tasks.COPY_PROMPT, png, font) if gate else None
         reply: dict[str, Any] = {"type": "image_text", "id": ask}
         if text is None:
             reply["error"] = (

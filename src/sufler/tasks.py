@@ -6,8 +6,11 @@ from __future__ import annotations
 
 import base64
 import binascii
+import io
 from typing import Any
 from urllib.parse import urlsplit
+
+from PIL import Image
 
 # The ID Chromium derives from the public key in extension/manifest.json; only this extension
 # may open a socket to the hub (test_tasks.py checks that the two match).
@@ -21,6 +24,7 @@ MAX_TEXT = 50_000
 MAX_CODE = 200_000
 MAX_IMAGE = 12 * 1024 * 1024  # base64 of a full-HD PNG screenshot, with room
 MAX_MESSAGE = MAX_IMAGE + 64 * 1024
+MAX_PIXELS = 7680 * 4320  # an 8K screen; a PNG that claims more is refused before decoding
 
 READ_PROMPT = (
     "You copy the text of a screenshot of a coding task page. Write out the task statement and "
@@ -92,7 +96,22 @@ def screenshot_png(msg: dict[str, Any]) -> str | None:
         return None
     png = image.removeprefix(prefix)
     try:
-        base64.b64decode(png, validate=True)
+        data = base64.b64decode(png, validate=True)
     except (binascii.Error, ValueError):
         return None
+    try:
+        with Image.open(io.BytesIO(data), formats=["PNG"]) as picture:
+            if picture.width * picture.height > MAX_PIXELS:
+                return None
+            picture.verify()
+    except (OSError, SyntaxError, Image.DecompressionBombError):
+        return None
     return png
+
+
+def screenshot_font(msg: dict[str, Any]) -> float | None:
+    """The smallest text on the extension's screenshot, in its pixels; None when not known."""
+    font = msg.get("min_font")
+    if isinstance(font, bool) or not isinstance(font, int | float):
+        return None
+    return float(font) if 1 <= font <= 500 else None

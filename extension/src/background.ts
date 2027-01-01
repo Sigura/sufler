@@ -164,6 +164,25 @@ function pageReader(nonce: string): void {
   });
 }
 
+// The match pattern of a page's site for a host permission; patterns carry no port.
+function site(url: string): string {
+  const u = new URL(url);
+  return `${u.protocol}//${u.hostname}/*`;
+}
+
+async function inject(tabId: number, nonce: string): Promise<void> {
+  const target = { tabId };
+  await chrome.scripting.executeScript({ target, world: "MAIN", func: pageReader, args: [nonce] });
+  await chrome.scripting.executeScript({
+    target,
+    func: (n: string) => {
+      (globalThis as any).suflerNonce = n;
+    },
+    args: [nonce],
+  });
+  await chrome.scripting.executeScript({ target, files: ["dist/content.js"] });
+}
+
 async function bind(tab: chrome.tabs.Tab): Promise<void> {
   const current = await bound();
   if (tab.id === undefined || !tab.url) return;
@@ -181,16 +200,7 @@ async function bind(tab: chrome.tabs.Tab): Promise<void> {
   const nonce = crypto.randomUUID();
   const b: Bound = { tab: tab.id, origin: new URL(tab.url).origin, nonce };
   await chrome.storage.session.set({ bound: b });
-  const target = { tabId: tab.id };
-  await chrome.scripting.executeScript({ target, world: "MAIN", func: pageReader, args: [nonce] });
-  await chrome.scripting.executeScript({
-    target,
-    func: (n: string) => {
-      (globalThis as any).suflerNonce = n;
-    },
-    args: [nonce],
-  });
-  await chrome.scripting.executeScript({ target, files: ["dist/content.js"] });
+  await inject(tab.id, nonce);
   await badge("…", "bound; connecting to the Sufler hub", tab.id);
   await connect().catch((e: Error) => badge("off", e.message, tab.id));
 }
@@ -219,12 +229,114 @@ function showCopied(text: string, error: string, note = ""): void {
   );
 }
 
+const MIN_FONT_PX = 10; // as MIN_FONT_PX in provider.py: text is not drawn smaller than this
+
+interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+interface View {
+  width: number; // of the viewport, in CSS pixels
+  font: number; // the smallest text in `crop` (or on screen), in CSS pixels; 0 when none
+  crop: Box | null; // the selection, or an image or canvas under the mouse
+  media: boolean; // the crop is an image or a canvas, whose text the page does not know
+}
+
+// Runs in the page. An element under the mouse is the last one :hover matches, so no mouse
+// events need watching. Text a person cannot see does not count towards the smallest font.
+function measure(): View {
+  const pad = 8;
+  let crop: Box | null = null;
+  let media = false;
+  const sel = getSelection();
+  if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+    const r = sel.getRangeAt(0).getBoundingClientRect();
+    if (r.width >= 8 && r.height >= 8) crop = r;
+  }
+  if (!crop) {
+    const hovered = document.querySelectorAll(":hover");
+    const el = hovered[hovered.length - 1];
+    if (el instanceof HTMLImageElement || el instanceof HTMLCanvasElement) {
+      const r = el.getBoundingClientRect();
+      if (r.width >= 8 && r.height >= 8) [crop, media] = [r, true];
+    }
+  }
+  const area = crop
+    ? {
+        left: Math.max(0, crop.left - pad),
+        top: Math.max(0, crop.top - pad),
+        right: Math.min(innerWidth, crop.right + pad),
+        bottom: Math.min(innerHeight, crop.bottom + pad),
+      }
+    : { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  let font = 0;
+  if (!media) {
+    const sizes = new Map<Element, number>();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(), count = 0; n && count < 20000; n = walker.nextNode(), count++) {
+      const el = n.parentElement;
+      if (!el || !n.textContent?.trim()) continue;
+      let size = sizes.get(el);
+      if (size === undefined) {
+        const visible = el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        size = visible ? parseFloat(getComputedStyle(el).fontSize) : 0;
+        sizes.set(el, size);
+      }
+      if (size < 4 || (font && size >= font)) continue; // under 4 px the reader calls it hidden
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      const inside = Array.from(range.getClientRects()).some(
+        (r) => r.width >= 1 && r.right > area.left && r.left < area.right && r.bottom > area.top && r.top < area.bottom,
+      );
+      if (inside) font = size;
+    }
+  }
+  return { width: innerWidth, font, crop: crop && area, media };
+}
+
+function base64(bytes: Uint8Array): string {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+// The screenshot cropped to the selection or the image under the mouse, at one picture pixel per
+// CSS pixel (a 200% screen sends a quarter of its pixels), unless that would draw the smallest
+// text under MIN_FONT_PX; an image or canvas keeps the screen's pixels. min_font is that text in
+// the picture's pixels, for the hub to fit the picture to each vision model.
+async function prepare(tabId: number, shot: string): Promise<{ image: string; min_font?: number }> {
+  // A page that takes no script (the PDF viewer, an error page) is sent as the screen shows it.
+  const view = await chrome.scripting.executeScript({ target: { tabId }, func: measure }).then(
+    ([found]) => found?.result,
+    () => undefined,
+  );
+  if (!view) return { image: shot };
+  const bitmap = await createImageBitmap(await (await fetch(shot)).blob());
+  const ratio = bitmap.width / view.width; // screen pixels per CSS pixel, zoom included
+  const area = view.crop ?? { left: 0, top: 0, right: view.width, bottom: bitmap.height / ratio };
+  const scale = view.media ? ratio : Math.min(ratio, view.font ? Math.max(1, MIN_FONT_PX / view.font) : 1);
+  const min_font = view.font ? view.font * scale : undefined;
+  const width = Math.max(1, Math.round((area.right - area.left) * scale));
+  const height = Math.max(1, Math.round((area.bottom - area.top) * scale));
+  if (width === bitmap.width && height === bitmap.height) return { image: shot, min_font };
+  const canvas = new OffscreenCanvas(width, height);
+  const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D;
+  ctx.imageSmoothingQuality = "high";
+  const [sx, sy] = [area.left * ratio, area.top * ratio];
+  ctx.drawImage(bitmap, sx, sy, (area.right - area.left) * ratio, (area.bottom - area.top) * ratio, 0, 0, width, height);
+  const png = new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
+  return { image: `data:image/png;base64,${base64(png)}`, min_font };
+}
+
 async function copyText(tab: chrome.tabs.Tab): Promise<void> {
   if (tab.id === undefined || !tab.url?.startsWith("http") || blocked(tab.url)) {
     await badge("no", "this page is not read", tab.id);
     return;
   }
-  const image = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  const shot = await prepare(tab.id, await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" }));
   const id = crypto.randomUUID();
   const reply = new Promise<{ text?: string; error?: string }>((resolve) => {
     waiting.set(id, resolve);
@@ -232,7 +344,7 @@ async function copyText(tab: chrome.tabs.Tab): Promise<void> {
       if (waiting.delete(id)) resolve({ error: "no answer from the vision model within 60 s" });
     }, 60_000);
   });
-  const failed = await send({ type: "read_image", id, url: tab.url, title: tab.title ?? "", image }, tab.id);
+  const failed = await send({ type: "read_image", id, url: tab.url, title: tab.title ?? "", ...shot }, tab.id);
   if (failed && waiting.delete(id)) {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: showCopied, args: ["", failed] });
     return;
@@ -246,13 +358,20 @@ async function screenshot(tab: chrome.tabs.Tab): Promise<void> {
   const b = await bound();
   if (!b || tab.id !== b.tab) return copyText(tab);
   if (!tab.url || blocked(tab.url)) return;
-  const image = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-  const failed = await send({ type: "screenshot", url: tab.url, title: tab.title ?? "", image }, b.tab);
+  const shot = await prepare(b.tab, await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" }));
+  const failed = await send({ type: "screenshot", url: tab.url, title: tab.title ?? "", ...shot }, b.tab);
   const note = failed ? "" : "Sufler reads the picture into the task.";
   await chrome.scripting.executeScript({ target: { tabId: b.tab }, func: showCopied, args: ["", failed, note] });
 }
 
-chrome.action.onClicked.addListener((tab) => void bind(tab));
+chrome.action.onClicked.addListener((tab) => {
+  // Asked before anything is awaited: the prompt needs the click's user gesture. With the site's
+  // permission the tab stays bound when the page reloads; declined, a reload unbinds it.
+  if (tab.url?.startsWith("http") && !blocked(tab.url)) {
+    chrome.permissions.request({ origins: [site(tab.url)] }).catch(() => false);
+  }
+  void bind(tab);
+});
 
 chrome.commands.onCommand.addListener((command, tab) => {
   if (command === "screenshot" && tab) void screenshot(tab);
@@ -266,17 +385,26 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   });
 });
 
-// Loading another page in the bound tab, or closing it, unbinds it: the readers die with the
-// page, and so does the one-tab permission the click gave. A page that only changes its address
-// keeps its readers, unless it leaves the site.
+// Leaving the site in the bound tab, or closing it, unbinds it. A page that only changes its
+// address keeps its readers. A page of the same site that loads (a reload, or a link within it)
+// loses them, and gets them again once loaded if you gave the site's permission at binding;
+// without it the one-tab permission the click gave is gone, and the tab is unbound.
 chrome.tabs.onUpdated.addListener((tabId, change) => {
   void bound().then(async (b) => {
     if (!b || tabId !== b.tab) return;
     const left = change.url !== undefined && (blocked(change.url) || new URL(change.url).origin !== b.origin);
-    if (change.status === "loading" || left) {
-      await chrome.storage.session.remove("bound");
-      await badge("", "bind this tab", tabId);
+    if (!left && change.status === undefined) return;
+    if (!left && (await chrome.permissions.contains({ origins: [site(b.origin)] }))) {
+      if (change.status !== "complete") return;
+      // An error page or a permission taken back meanwhile refuses the readers: then unbind.
+      const injected = await inject(tabId, b.nonce).then(
+        () => true,
+        () => false,
+      );
+      if (injected) return;
     }
+    await chrome.storage.session.remove("bound");
+    await badge("", "bind this tab", tabId);
   });
 });
 
