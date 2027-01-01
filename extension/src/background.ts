@@ -2,6 +2,7 @@
 // they read to the local hub. Nothing is read from a tab you did not bind (code-13), and nothing
 // from a call app (code-12).
 
+// As tasks.BLOCKED_HOSTS, which the hub enforces too, and cli.py's default port.
 const BLOCKED_HOSTS = ["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"];
 const DEFAULT_PORT = 8765;
 
@@ -88,7 +89,13 @@ async function openSocket(): Promise<WebSocket> {
     });
   };
   ws.onclose = () => {
-    if (socket === ws) socket = null;
+    if (socket !== ws) return;
+    socket = null;
+    // A picture the hub refused as too large, or a hub that stopped, gets no reply: say so now.
+    for (const [id, resolve] of waiting) {
+      waiting.delete(id);
+      resolve({ error: "the Sufler hub closed the connection" });
+    }
   };
   ws.send(JSON.stringify({ hello: "extension" }));
   socket = ws;

@@ -107,7 +107,7 @@ function showCode(): void {
   const t = frontTab ? codeTabs.get(frontTab) : undefined;
   const parts: Part[] = [];
   if (t) {
-    const from = { extension: "from the bound tab", screenshot: "from a screenshot", speech: "heard", selection: "from the selection" };
+    const from = { extension: "from the bound tab", screenshot: "from a screenshot", speech: "heard" };
     const version = t.versions > 1 ? ` · version ${t.versions}` : "";
     const source = `${from[t.source as keyof typeof from] ?? t.source}${version}`;
     // Each key carries the tab, so another tab in front replaces every part.

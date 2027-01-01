@@ -564,7 +564,6 @@ class Hub:
             "pack": m.pack if m else None,
             "packs": interview.packs(self.config.kb),
             "default_pack": interview.DEFAULT_PACK,
-            "me": list(self.config.names),
             "no_speech": bool(m and not m.paused and self.no_speech),
             "late": bool(m and not m.paused and self.late),
             "sound": self.config.speech is not None,

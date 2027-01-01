@@ -21,7 +21,7 @@ from websockets.exceptions import ConnectionClosed
 
 from .config import Machine, Settings, SpeechConfig, this_machine
 
-RATE = 16000
+RATE = 16000  # as the speech service has it, with the stream bytes MIC and OTHERS
 CHUNK = RATE * 2 // 10  # 100 ms of 16-bit samples
 RETRY_S = 2
 END_WAIT_S = 30

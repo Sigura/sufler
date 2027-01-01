@@ -86,6 +86,7 @@ function warning(m: Message): string {
   if (m.kept_notice) parts.push(String(m.kept_notice));
   const ended = Number(m.waiting ?? 0);
   if (ended) parts.push(`${ended} ended call${ended > 1 ? "s wait" : " waits"} for a speech service: the files are written once the kept sound has its text.`);
+  // The hub decides both: LATE_MS and NO_SPEECH_S in hub.py.
   if (m.late === true) parts.push("The text comes more than 5 s after the talk.");
   if (m.no_speech === true) {
     parts.push("No speech heard for 20 s. Is the right microphone and output chosen in [speech]?");
@@ -613,6 +614,7 @@ function receive(m: Message): void {
     case "voice": showVoice(m); break;
     case "alert": showAlert("Said your name", String(m.text)); break;
     case "store_off": showAlert("No tiles from the knowledge base:", String(m.reason), true); break;
+    case "task_unread": showAlert("Screenshot not read:", "no vision model could read it. Try again, or copy the text.", true); break;
     case "mark":
       if (m.mark === "question_to_me") asked.add(Number(m.phrase));
       break;

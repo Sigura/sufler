@@ -350,22 +350,6 @@ Terminal=false
 Categories=Office;
 DESKTOP
 
-cat > "$STAGE/usr/share/applications/${PKG_NAME}-meet.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Sufler Meet
-Comment=Google Meet in the browser's Sufler profile
-Exec=/opt/${PKG_NAME}/bin/${PKG_NAME} meet %u
-Icon=camera-web
-Terminal=false
-Categories=Office;
-Actions=teams;
-
-[Desktop Action teams]
-Name=Microsoft Teams
-Exec=/opt/${PKG_NAME}/bin/${PKG_NAME} meet teams
-DESKTOP
-
 MAINTAINER="$(git config user.name 2>/dev/null || true) <$(git config user.email 2>/dev/null || true)>"
 [[ "$MAINTAINER" == " <>" || "$MAINTAINER" == *"<>" || "$MAINTAINER" == " <"* ]] && MAINTAINER="Unknown <unknown@example.com>"
 cat > "$STAGE/DEBIAN/control" <<CONTROL
