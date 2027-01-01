@@ -52,10 +52,13 @@ def _body(text: str) -> str:
     return "".join(lines[start:])
 
 
-def _title(name: str, text: str) -> str:
+def _title(name: str, text: str, any_heading: bool = False) -> str:
+    """The front matter's title, the first `# ` heading, or the file's name. docling writes every
+    heading of a PDF as `##`, so for a PDF the first heading of any level is its title."""
     lines = text.splitlines()
     front, start = index._front(lines)
-    h1 = next((ln[2:].strip() for ln in lines[start:] if ln.startswith("# ")), "")
+    mark = "#" if any_heading else "# "
+    h1 = next((ln.lstrip("#").strip() for ln in lines[start:] if ln.startswith(mark)), "")
     return front.get("title") or h1 or Path(name).stem.replace("-", " ").replace("_", " ")
 
 
@@ -160,7 +163,7 @@ def scan(kb: KB, path: Path, pack: str) -> list[Row]:
                     "new",
                     why=why,
                     text=text,
-                    title=_title(file.name, text),
+                    title=_title(file.name, text, any_heading=pdf),
                 )
             )
     return rows
