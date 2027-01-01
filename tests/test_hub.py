@@ -56,11 +56,19 @@ class FakeSpeech:
         self.bytes = {0: 0, 1: 0}
         self.texts: list[dict[str, Any]] = []
         self.ws: Any = None
+        self.live: list[Any] = []  # open connections: kept sound comes on one of its own
         self.connected = asyncio.Event()
         self.last_words: list[str] = []
 
     async def handle(self, ws: Any) -> None:
         self.ws = ws
+        self.live.append(ws)
+        try:
+            await self._serve(ws)
+        finally:
+            self.live.remove(ws)
+
+    async def _serve(self, ws: Any) -> None:
         self.texts.append(json.loads(await ws.recv()))
         self.connected.set()
         async for raw in ws:
@@ -85,7 +93,8 @@ class FakeSpeech:
     ) -> None:
         phrase = {"type": "phrase", "stream": stream, "voice": voice, "suggest": None}
         phrase |= {"text": text, "lang": "en", "start": start}
-        await (ws or self.ws).send(json.dumps(phrase | ({} if end is None else {"end": end})))
+        to = ws or (self.live[-1] if self.live else self.ws)
+        await to.send(json.dumps(phrase | ({} if end is None else {"end": end})))
 
 
 def recorder(device: str) -> list[str]:
@@ -686,8 +695,10 @@ async def test_a_call_moves_from_the_laptop_cpu_to_the_server_and_keeps_both_voi
     ) as rig:
         await rig.send(rig.page, type="start", title="Sync")
         await rig.send(rig.page, type="confirm_cpu")
-        await asyncio.wait_for(rig.speech.connected.wait(), 2)
-        await asyncio.sleep(0.05)
+        # The second kept before the confirm goes first, on a connection of its own.
+        for _ in range(40):
+            if not await kept_spans(rig):
+                break
         assert rig.last_state()["speech"] == "laptop CPU"
         assert not rig.last_state()["sound_trouble"]  # the server not answering is no trouble
         await rig.say("The laptop hears Anna.", voice="v1")
@@ -699,7 +710,8 @@ async def test_a_call_moves_from_the_laptop_cpu_to_the_server_and_keeps_both_voi
             assert {"type": "end"} in rig.speech.texts  # the laptop sent its last phrases
             await server.say("others", "v1", "The server hears Boris.", 1)
             await asyncio.sleep(0.05)
-            await rig.send(rig.page, type="label_voice", voice="v1/2", name="Boris")
+            # The third connection: the laptop's kept second and its call came first.
+            await rig.send(rig.page, type="label_voice", voice="v1/3", name="Boris")
             await rig.send(rig.page, type="action", name="stop")
             done = await rig.wait("done")
         finally:
