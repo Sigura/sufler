@@ -61,7 +61,7 @@ import time
 from pathlib import Path
 
 from sufler import config, translate
-from sufler.provider import Gate, ProviderError, chat_once
+from sufler.provider import Gate, ProviderError, chat_once, take_slot
 
 phrases = json.loads(Path(sys.argv[1]).read_text())
 source, target, target_s = sys.argv[2], sys.argv[3], float(sys.argv[4])
@@ -95,7 +95,12 @@ for name, provider in providers.items():
             continue
         print(f"   loaded in {time.monotonic() - started:.1f} s (not counted)")
     times: list[float] = []
+    if provider.rpm:
+        print(f"   {provider.rpm} requests a minute: waits for a free one, not counted")
     for n, text in enumerate(phrases, 1):
+        # The key's limit is shared with other tools (the llm-limits file): wait, do not skip.
+        while not take_slot(provider):
+            time.sleep(1)
         start = time.monotonic()
         try:
             reply = one(provider, text)

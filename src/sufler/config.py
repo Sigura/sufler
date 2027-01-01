@@ -35,11 +35,13 @@ read = "en"
 # model = "deepseek-flash"
 # key_env = "DEEPSEEK_API_KEY"
 
-# GigaChat through AI Studio: key_env names its API key (about 25 requests a minute per key).
+# GigaChat through AI Studio: key_env names its API key. rpm keeps sufler under the requests a
+# minute the key allows (about 25); past it a call goes to the next provider.
 # [providers.gigachat]
 # url = "https://api.aistudio.giga.chat/v1"
 # model = "GigaChat-4-37B-A4B"
 # key_env = "GIGA_TOKEN"
+# rpm = 20
 
 # A translation model of text2audio, run on this machine from its checkout: always local.
 # Models: nllb-3.3b, seedx-7b, towerplus-9b (en and ru, on a GPU), opus-mt-ru-en.
@@ -95,6 +97,7 @@ class ProviderConfig:
     embed_model: str = ""  # for the topic-shift flag; none means no such flag
     kind: str = "openai"  # one of KINDS
     dir: str = ""  # the text2audio checkout of a text2audio provider
+    rpm: int = 0  # requests a minute the key allows, shared by providers of one url and key; 0: any
 
     @property
     def can_chat(self) -> bool:
@@ -322,9 +325,12 @@ def load(path: Path = CONFIG_PATH) -> Config:
                     p.get("local", False),
                     p.get("embed_model", ""),
                     kind,
+                    rpm=p.get("rpm", 0),
                 )
         except KeyError as exc:
             raise ConfigError(f"{path}: provider '{name}' has no {exc}") from exc
+        if not isinstance(provider.rpm, int) or provider.rpm < 0:
+            raise ConfigError(f"{path}: provider '{name}' has rpm {provider.rpm!r}; give a count")
         remote = provider.kind != "text2audio" and not is_local_url(provider.url, local_hosts)
         if provider.local and remote:
             raise ConfigError(

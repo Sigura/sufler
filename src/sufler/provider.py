@@ -7,15 +7,19 @@ exception is `Gate.embed_by`, which may call a local provider the profile does n
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import hashlib
 import json
 import os
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any, Protocol
+from pathlib import Path
+from typing import Any, Protocol, TypeVar
 
 from . import translate
 from .config import Machine, Profile, ProviderConfig, on_battery_cpu, this_machine
@@ -31,6 +35,37 @@ DATA_RULE = (
 
 class ProviderError(RuntimeError):
     pass
+
+
+def limit_file(provider: ProviderConfig) -> Path:
+    """The requests a key sent in the last minute, one epoch second a line, shared with every
+    tool that follows the same rule (llm-limits): sha256 of the host, a newline and the key."""
+    host = urllib.parse.urlsplit(provider.url).hostname or provider.url
+    key = os.environ.get(provider.key_env, "") if provider.key_env else ""
+    name = hashlib.sha256(f"{host}\n{key}".encode()).hexdigest()[:16]
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    return state / "llm-limits" / f"{name}.log"
+
+
+def take_slot(provider: ProviderConfig) -> bool:
+    """Counts one request against the provider's `rpm`; False, counting nothing, when its key
+    has sent that many in the last minute, from this or any other tool sharing the file."""
+    if not provider.rpm:
+        return True
+    path = limit_file(provider)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        now = time.time()
+        sent = [line for line in f.read().split() if now - float(line) < 60]
+        free = len(sent) < provider.rpm
+        if free:
+            sent.append(f"{now:.3f}")
+        f.seek(0)
+        f.truncate()
+        f.write("".join(f"{line}\n" for line in sent))
+    return free
 
 
 def _request(provider: ProviderConfig, path: str, body: dict[str, Any]) -> urllib.request.Request:
@@ -164,6 +199,46 @@ class Chat(Protocol):
 
 Embed = Callable[[ProviderConfig, list[str]], tuple[list[list[float]], int]]
 LocalTranslate = Callable[[ProviderConfig, str, str, str], tuple[str, int]]
+R = TypeVar("R")
+
+
+class _Lane:
+    """Translations by one chat provider for one language pair: one request at a time, and the
+    phrases that come while it is out go together in the next one."""
+
+    def __init__(self, gate: Gate, provider: ProviderConfig, target: str) -> None:
+        self.gate, self.provider, self.target = gate, provider, target
+        self.waiting: list[tuple[str, asyncio.Future[str | None]]] = []
+        self.task: asyncio.Task[None] | None = None
+
+    async def put(self, text: str) -> str | None:
+        future: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
+        self.waiting.append((text, future))
+        if self.task is None or self.task.done():
+            self.task = asyncio.create_task(self._send())
+        return await future
+
+    async def _send(self) -> None:
+        while self.waiting:
+            # A phrase whose wait ended before its turn is not sent.
+            batch = [(text, f) for text, f in self.waiting if not f.done()]
+            self.waiting = []
+            if not batch:
+                continue
+            try:
+                replies = await self.gate._batch(self.provider, [t for t, _ in batch], self.target)
+            except asyncio.CancelledError:
+                for _, future in batch:
+                    future.cancel()
+                raise
+            except Exception as exc:
+                for _, future in batch:
+                    if not future.done():
+                        future.set_exception(exc)
+                raise
+            for i, (_, future) in enumerate(batch):
+                if not future.done():
+                    future.set_result(replies[i] if replies else None)
 
 
 class Gate:
@@ -186,6 +261,7 @@ class Gate:
         self._local_warm = local_warm or translate.warm
         self._machine = machine
         self._held: set[str] = set()  # providers skipped on battery, logged once each
+        self._lanes: dict[tuple[str, str, str], _Lane] = {}
         self.closed = False
 
     def close(self) -> None:
@@ -215,16 +291,38 @@ class Gate:
 
     async def translate(self, text: str, source: str, target: str) -> str | None:
         """`text` in the language `target`, by the first translation provider that answers: a
-        chat model, or a text2audio model run on this machine."""
-        system = translate.prompt(target)
-
-        def call(provider: ProviderConfig) -> tuple[str, int]:
+        chat model, in a batch with the phrases waiting for it, or a text2audio model run on
+        this machine."""
+        for provider in self.for_stage("translation"):
+            if self.closed:
+                return None
             if provider.kind == "text2audio":
-                return self._local_translate(provider, text, source, target)
-            return self._chat(provider, system, text)
+                reply = await self._attempt(
+                    "translation",
+                    provider,
+                    lambda p: self._local_translate(p, text, source, target),
+                )
+            else:
+                key = (provider.name, source, target)
+                lane = self._lanes.setdefault(key, _Lane(self, provider, target))
+                reply = await lane.put(text)
+            if reply is not None:
+                return reply.strip()
+        return None
 
-        reply = await self._first("translation", call, chat=False)
-        return reply.strip() if reply else None
+    async def _batch(
+        self, provider: ProviderConfig, texts: list[str], target: str
+    ) -> list[str] | None:
+        """One request for all `texts`; None when the provider does not answer them all."""
+
+        def call(p: ProviderConfig) -> tuple[list[str], int]:
+            if len(texts) == 1:
+                reply, tokens = self._chat(p, translate.prompt(target), texts[0])
+                return [reply], tokens
+            reply, tokens = self._chat(p, translate.batch_prompt(target), translate.numbered(texts))
+            return translate.split_numbered(p.name, reply, len(texts)), tokens
+
+        return await self._attempt("translation", provider, call, phrases=len(texts))
 
     async def warm(self, sources: list[str], target: str) -> None:
         """Loads the text2audio translation models of the profile before the first phrase."""
@@ -250,20 +348,51 @@ class Gate:
                 continue
             if self.closed:
                 return None
-            start = time.monotonic()
-            try:
-                reply, tokens = await asyncio.to_thread(call, provider)
-            except ProviderError as exc:
-                self._log_call(
-                    stage=stage, provider=provider.name, model=provider.model, error=str(exc)
-                )
-                continue
-            ms = int((time.monotonic() - start) * 1000)
-            self._log_call(
-                stage=stage, provider=provider.name, model=provider.model, tokens=tokens, ms=ms
-            )
-            return reply
+            reply = await self._attempt(stage, provider, call)
+            if reply is not None:
+                return reply
         return None
+
+    async def _attempt(
+        self,
+        stage: str,
+        provider: ProviderConfig,
+        call: Callable[[ProviderConfig], tuple[R, int]],
+        **size: Any,
+    ) -> R | None:
+        """One logged call; None when the provider fails or its key has no request left this
+        minute."""
+        if not self._slot(stage, provider):
+            return None
+        start = time.monotonic()
+        try:
+            reply, tokens = await asyncio.to_thread(call, provider)
+        except ProviderError as exc:
+            self._log_call(
+                stage=stage, provider=provider.name, model=provider.model, error=str(exc), **size
+            )
+            return None
+        ms = int((time.monotonic() - start) * 1000)
+        self._log_call(
+            stage=stage,
+            provider=provider.name,
+            model=provider.model,
+            tokens=tokens,
+            ms=ms,
+            **size,
+        )
+        return reply
+
+    def _slot(self, stage: str, provider: ProviderConfig) -> bool:
+        if take_slot(provider):
+            return True
+        self._log_call(
+            stage=stage,
+            provider=provider.name,
+            model=provider.model,
+            skipped=f"{provider.rpm} requests a minute",
+        )
+        return False
 
     async def stream(
         self, stage: str, system: str, material: str, on_text: Callable[[str], None]
@@ -278,6 +407,8 @@ class Gate:
                 continue
             if self.closed:
                 return None
+            if not self._slot(stage, provider):
+                continue
             stop = threading.Event()
             start = time.monotonic()
             first: list[float] = []
@@ -367,6 +498,8 @@ class Gate:
                 )
             return f"{provider.name} runs on this laptop's CPU, which is on battery"
         self._held.discard(provider.name)
+        if not self._slot("embed", provider):
+            return f"{provider.name} sent its {provider.rpm} requests of the last minute"
         start = time.monotonic()
         size = {"texts": len(texts), "chars": sum(map(len, texts)), **({"why": why} if why else {})}
         try:

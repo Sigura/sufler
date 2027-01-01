@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import threading
 from collections import deque
@@ -45,6 +46,33 @@ def prompt(target: str) -> str:
         f"Translate the speech in the material into {language}. Keep terms, names, numbers and "
         "code unchanged. Reply with the translation only."
     )
+
+
+def batch_prompt(target: str) -> str:
+    language = LANGUAGES.get(target, target)
+    return (
+        f"Translate each numbered line of the material, one phrase of speech, into {language}. "
+        "Keep terms, names, numbers and code unchanged. Reply with the same numbered lines, one "
+        "translation each, and nothing else."
+    )
+
+
+def numbered(texts: list[str]) -> str:
+    return "\n".join(f"{i}. {' '.join(text.split())}" for i, text in enumerate(texts, 1))
+
+
+def split_numbered(provider: str, reply: str, count: int) -> list[str]:
+    """The translations of a batch, in order; a reply that lost a number fails the batch."""
+    found: dict[int, str] = {}
+    for line in reply.splitlines():
+        match = re.match(r"\s*(\d+)[.)]\s*(.*)", line)
+        if match:
+            found[int(match[1])] = match[2].strip()
+    if sorted(found) != list(range(1, count + 1)):
+        raise _provider.ProviderError(
+            f"{provider}: the reply to {count} numbered phrases had the numbers {sorted(found)}"
+        )
+    return [found[i] for i in range(1, count + 1)]
 
 
 class _Worker:

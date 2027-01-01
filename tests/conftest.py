@@ -77,6 +77,12 @@ class Script:
                 "facts": [{"phrase": p["id"], "text": p["text"]} for p in phrases]
                 + [{"phrase": phrases[0]["id"], "text": "about 40"}],
             }
+        elif system.startswith("Translate each numbered line"):
+            self.calls.append((provider.name, "translation batch"))
+            time.sleep(self.translate_s)
+            lang = "en" if "English" in system else "ru"
+            lines = [line.split(". ", 1) for line in material.splitlines()]
+            return "\n".join(f"{n}. ({lang}) {text}" for n, text in lines), 4 * len(lines)
         elif system.startswith("Translate the speech"):
             self.calls.append((provider.name, "translation"))
             time.sleep(self.translate_s)

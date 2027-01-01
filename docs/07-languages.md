@@ -61,6 +61,8 @@ One more action. It takes your last Russian phrase, or the selected text, and op
 
 Each translator is a provider in `config.toml`: an OpenAI-style one (GigaChat through `https://api.aistudio.giga.chat/v1` is one), or `kind = "text2audio"` with the model name and the checkout in `dir`. A text2audio model runs on the machine of the hub, stays loaded for the meeting, is always local, and only translates. `[profiles.<name>.stages] translation = { provider = "..." }` picks the translator of a profile; without it the profile's list is tried in order. A translation that takes longer than `translation_wait_s` in settings.json (3 s) is dropped.
 
+Limits and batches. `rpm` on a provider is the requests a minute its key may send. Every call to it, from any stage, counts first in a file shared by every tool that follows the same rule (burnish and text2audio can): `${XDG_STATE_HOME:-~/.local/state}/llm-limits/<first 16 hex of sha256(host, a newline, key)>.log`, one epoch second a line, locked with `flock`, lines older than 60 s dropped. Past the limit the call goes to the next provider, and the call log shows it as `skipped`. A translation provider takes one request at a time: the phrases that come while one is out go together in the next request as numbered lines, and a reply that loses a number sends them all to the next provider. One live batch of 5 phrases took GigaChat 0.69 s. With `rpm = 20` the timing script sent all 60 phrases with no 429 (median 0.40 s, worst 8.68 s).
+
 The suggested setup lists GigaChat first and nllb after it, with no translation stage, so a phrase GigaChat refuses goes to nllb:
 
 ```toml
@@ -68,6 +70,7 @@ The suggested setup lists GigaChat first and nllb after it, with no translation 
 url = "https://api.aistudio.giga.chat/v1"
 model = "GigaChat-4-37B-A4B"
 key_env = "GIGA_TOKEN"
+rpm = 20
 
 [providers.nllb]
 kind = "text2audio"

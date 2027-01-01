@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -9,10 +10,11 @@ import pytest
 from conftest import LOCAL, OUTSIDE, Script, make_config
 
 from sufler import config as config_module
+from sufler import provider as provider_module
 from sufler.config import Config, ConfigError, Profile, ProviderConfig
 from sufler.events import EventLog, read_log
 from sufler.meeting import Meeting
-from sufler.provider import Gate
+from sufler.provider import Gate, take_slot
 from sufler.replay import replay
 from sufler.report import numbers
 
@@ -228,3 +230,84 @@ async def test_a_text2audio_model_only_translates(
     )
     with pytest.raises(ConfigError, match="which only translates"):
         config_module.load(write_config(tmp_path, providers, 'keeper = { provider = "nllb" }\n'))
+
+
+async def test_phrases_that_come_while_a_translation_is_out_go_in_one_request(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    m = make_meeting(tmp_path, config, script, "company", realtime=True)
+    script.translate_s = 0.2
+    await hear(m, 0, "Раз", "ru")
+    await asyncio.sleep(0.05)
+    await hear(m, 1, "Два", "ru")
+    await hear(m, 2, "Три", "ru")
+    await m.finish()
+    assert [t["text"] for t in translations(m)] == ["(en) Раз", "(en) Два", "(en) Три"]
+    assert [kind for _, kind in script.calls if "translation" in kind] == [
+        "translation",
+        "translation batch",
+    ]
+    assert [c.get("phrases") for c in translation_calls(m)] == [1, 2]
+
+
+async def test_a_batch_reply_that_loses_a_number_goes_to_the_next_provider(
+    tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = make_config(tmp_path, (OUTSIDE, LOCAL))
+    m = make_meeting(tmp_path, config, script, "company", realtime=True)
+    real = script._reply
+
+    def lossy(provider: ProviderConfig, system: str, material: str) -> tuple[str, int]:
+        text, tokens = real(provider, system, material)
+        if provider.name == "outside" and "numbered" in system:
+            return text.split("\n", 1)[0], tokens
+        return text, tokens
+
+    monkeypatch.setattr(script, "_reply", lossy)
+    script.translate_s = 0.2
+    for i, text in enumerate(["Раз", "Два", "Три"]):
+        await hear(m, i, text, "ru")
+    await m.finish()
+    assert sorted(t["text"] for t in translations(m)) == ["(en) Два", "(en) Раз", "(en) Три"]
+    errors = [c for c in translation_calls(m) if "error" in c]
+    assert [c["provider"] for c in errors] == ["outside"]
+    assert "the numbers [1]" in errors[0]["error"]
+
+
+async def test_a_provider_past_its_rpm_is_skipped_for_the_next_one(
+    tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    limited = replace(OUTSIDE, rpm=2)
+    config = make_config(tmp_path, (limited, LOCAL))
+    m = make_meeting(tmp_path, config, script, "company", realtime=False)
+    for i, text in enumerate(["Раз", "Два", "Три"]):
+        await hear(m, i, text, "ru")
+    calls = [e for e in read_log(m.log.path) if e["type"] == "call"]
+    # The outline's calls count against the same key as the translations.
+    sent = [c for c in calls if c["provider"] == "outside" and "skipped" not in c]
+    assert len(sent) == 2
+    skipped = [c for c in calls if c.get("skipped")]
+    assert skipped and {c["skipped"] for c in skipped} == {"2 requests a minute"}
+    assert [t["text"] for t in translations(m)] == ["(en) Раз", "(en) Два", "(en) Три"]
+    assert translation_calls(m)[-1]["provider"] == "local"
+
+
+def test_the_limit_is_shared_through_a_file_by_every_process_of_one_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("LIMIT_TEST_KEY", "k1")
+    one = ProviderConfig("one", "https://api.aistudio.giga.chat/v1", "a", "LIMIT_TEST_KEY", rpm=3)
+    other = replace(one, name="other", url="https://api.aistudio.giga.chat", model="b")
+    path = provider_module.limit_file(one)
+    assert path == provider_module.limit_file(other)
+    assert path.parent == tmp_path / "llm-limits" and len(path.stem) == 16
+    # Another tool sent one request 30 s ago and one 70 s ago, which no longer counts.
+    path.parent.mkdir(parents=True)
+    path.write_text(f"{time.time() - 70:.3f}\n{time.time() - 30:.3f}\n")
+    assert take_slot(one) and take_slot(other)
+    assert not take_slot(one)
+    assert len(path.read_text().split()) == 3
+    monkeypatch.setenv("LIMIT_TEST_KEY", "k2")
+    assert provider_module.limit_file(one) != path and take_slot(one)
