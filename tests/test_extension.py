@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 from conftest import LOCAL, OUTSIDE, Script, make_config, until
+from hub_rig import Rig
 from PIL import Image
-from test_hub import Rig
 from websockets.exceptions import InvalidStatus
 
 from sufler import config as config_module
