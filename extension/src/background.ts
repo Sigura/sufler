@@ -40,8 +40,18 @@ async function hubUrl(): Promise<string> {
   return `ws://127.0.0.1:${typeof port === "number" ? port : DEFAULT_PORT}`;
 }
 
-async function connect(): Promise<WebSocket> {
-  if (socket && socket.readyState === WebSocket.OPEN) return socket;
+let connecting: Promise<WebSocket> | null = null;
+
+// One socket to the hub: callers that come while it is opening share the same attempt.
+function connect(): Promise<WebSocket> {
+  if (socket && socket.readyState === WebSocket.OPEN) return Promise.resolve(socket);
+  connecting ??= openSocket().finally(() => {
+    connecting = null;
+  });
+  return connecting;
+}
+
+async function openSocket(): Promise<WebSocket> {
   const ws = new WebSocket(await hubUrl());
   await new Promise<void>((resolve, reject) => {
     ws.onopen = () => resolve();
@@ -75,11 +85,14 @@ async function connect(): Promise<WebSocket> {
   return ws;
 }
 
-async function send(msg: object): Promise<void> {
+// Why it could not send, or "" when it did.
+async function send(msg: object): Promise<string> {
   try {
     (await connect()).send(JSON.stringify(msg));
+    return "";
   } catch (e) {
     await badge("off", (e as Error).message);
+    return (e as Error).message;
   }
 }
 
@@ -210,7 +223,11 @@ async function copyText(tab: chrome.tabs.Tab): Promise<void> {
       if (waiting.delete(id)) resolve({ error: "no answer from the vision model within 60 s" });
     }, 60_000);
   });
-  await send({ type: "read_image", id, url: tab.url, title: tab.title ?? "", image });
+  const failed = await send({ type: "read_image", id, url: tab.url, title: tab.title ?? "", image });
+  if (failed && waiting.delete(id)) {
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: showCopied, args: ["", failed] });
+    return;
+  }
   const { text = "", error = "" } = await reply;
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: showCopied, args: [text, error] });
 }
