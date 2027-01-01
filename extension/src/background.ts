@@ -106,7 +106,6 @@ async function send(msg: object, tabId?: number): Promise<string> {
 // Ace draw only the lines on screen. It answers the content script's requests by an event named
 // with a nonce, and only reads: no click, no edit, no clipboard (code-16).
 function pageReader(nonce: string): void {
-  type Found = { editor: string; code: string; language: string; cursor_line: number; selection: string };
   const w = window as unknown as Record<string, any>;
   function monaco(): Found | null {
     const editors: any[] = w.monaco?.editor?.getEditors?.() ?? [];
@@ -331,12 +330,20 @@ async function prepare(tabId: number, shot: string): Promise<{ image: string; mi
   return { image: `data:image/png;base64,${base64(png)}`, min_font };
 }
 
+async function capture(tabId: number, windowId: number): Promise<{ image: string; min_font?: number }> {
+  return prepare(tabId, await chrome.tabs.captureVisibleTab(windowId, { format: "png" }));
+}
+
+async function toast(tabId: number, text: string, error: string, note = ""): Promise<void> {
+  await chrome.scripting.executeScript({ target: { tabId }, func: showCopied, args: [text, error, note] });
+}
+
 async function copyText(tab: chrome.tabs.Tab): Promise<void> {
   if (tab.id === undefined || !tab.url?.startsWith("http") || blocked(tab.url)) {
     await badge("no", "this page is not read", tab.id);
     return;
   }
-  const shot = await prepare(tab.id, await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" }));
+  const shot = await capture(tab.id, tab.windowId);
   const id = crypto.randomUUID();
   const reply = new Promise<{ text?: string; error?: string }>((resolve) => {
     waiting.set(id, resolve);
@@ -346,11 +353,11 @@ async function copyText(tab: chrome.tabs.Tab): Promise<void> {
   });
   const failed = await send({ type: "read_image", id, url: tab.url, title: tab.title ?? "", ...shot }, tab.id);
   if (failed && waiting.delete(id)) {
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: showCopied, args: ["", failed] });
+    await toast(tab.id, "", failed);
     return;
   }
   const { text = "", error = "" } = await reply;
-  await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: showCopied, args: [text, error] });
+  await toast(tab.id, text, error);
 }
 
 // The bound tab's picture becomes part of the task; any other page's text is copied for you.
@@ -358,10 +365,10 @@ async function screenshot(tab: chrome.tabs.Tab): Promise<void> {
   const b = await bound();
   if (!b || tab.id !== b.tab) return copyText(tab);
   if (!tab.url || blocked(tab.url)) return;
-  const shot = await prepare(b.tab, await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" }));
+  const shot = await capture(b.tab, tab.windowId);
   const failed = await send({ type: "screenshot", url: tab.url, title: tab.title ?? "", ...shot }, b.tab);
   const note = failed ? "" : "Sufler reads the picture into the task.";
-  await chrome.scripting.executeScript({ target: { tabId: b.tab }, func: showCopied, args: ["", failed, note] });
+  await toast(b.tab, "", failed, note);
 }
 
 chrome.action.onClicked.addListener((tab) => {

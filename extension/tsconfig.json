@@ -11,5 +11,5 @@
     "noUnusedParameters": true,
     "outDir": "dist"
   },
-  "files": ["src/background.ts", "src/content.ts"]
+  "files": ["src/background.ts", "src/content.ts", "src/types.d.ts"]
 }

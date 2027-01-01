@@ -23,8 +23,16 @@ def cosine(a: list[float], b: list[float]) -> float:
     return dot / norm if norm else -1.0
 
 
-def _merge(mean: list[float], count: int, vector: list[float]) -> list[float]:
-    return [(m * count + v) / (count + 1) for m, v in zip(mean, vector, strict=True)]
+def _merge(mean: list[float], count: int, vector: list[float], added: int = 1) -> list[float]:
+    return [(m * count + v * added) / (count + added) for m, v in zip(mean, vector, strict=True)]
+
+
+def _closest(
+    items: dict[str, tuple[list[float], int]], vector: list[float], above: float
+) -> str | None:
+    scored = ((cosine(mean, vector), key) for key, (mean, _) in items.items())
+    score, key = max(scored, key=lambda s: s[0], default=(-1.0, None))
+    return key if key is not None and score > above else None
 
 
 class Labels:
@@ -49,8 +57,7 @@ class Labels:
         old = self.items.get(name)
         if old and len(old[0]) == len(vector):
             mean, n = old
-            merged = [(m * n + v * count) / (n + count) for m, v in zip(mean, vector, strict=True)]
-            self.items[name] = (merged, n + count)
+            self.items[name] = (_merge(mean, n, vector, count), n + count)
         else:
             self.items[name] = (vector, count)
         self.save()
@@ -62,10 +69,7 @@ class Labels:
         return True
 
     def suggest(self, vector: list[float]) -> str | None:
-        best = max(self.items.items(), key=lambda kv: cosine(kv[1][0], vector), default=None)
-        if best and cosine(best[1][0], vector) > SUGGEST_ABOVE:
-            return best[0]
-        return None
+        return _closest(self.items, vector, SUGGEST_ABOVE)
 
 
 class Groups:
@@ -76,9 +80,9 @@ class Groups:
         self.last: str | None = None
 
     def assign(self, vector: list[float]) -> str:
-        best = max(self.means.items(), key=lambda kv: cosine(kv[1][0], vector), default=None)
-        if best and cosine(best[1][0], vector) > JOIN_ABOVE:
-            voice, (mean, n) = best
+        voice = _closest(self.means, vector, JOIN_ABOVE)
+        if voice is not None:
+            mean, n = self.means[voice]
             self.means[voice] = (_merge(mean, n, vector), n + 1)
         else:
             voice = f"v{len(self.means) + 1}"

@@ -136,8 +136,6 @@
     return { text: lines.filter(Boolean).join("\n"), hidden };
   }
 
-  type Found = { editor: string; code: string; language: string; cursor_line: number; selection: string };
-
   function editorCode(): Promise<Found | null> {
     return new Promise((resolve) => {
       const done = (e: Event) => {
