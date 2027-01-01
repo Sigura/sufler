@@ -784,6 +784,7 @@ function connect(): void {
 
 function start(): void {
   if (offer === null || !soundReady) return;
+  window.clearTimeout(titleTimer);
   offer = el<HTMLInputElement>("title").value.trim();
   send({ type: "start", title: offer, agenda: el<HTMLTextAreaElement>("agenda").value, ...preset() });
 }
@@ -824,6 +825,7 @@ el("report_full").addEventListener("click", () => send({ type: "report", full: t
 el("title").addEventListener("input", () => {
   window.clearTimeout(titleTimer);
   titleTimer = window.setTimeout(() => {
+    if (inMeeting || offer === null) return; // the call started, or ended, meanwhile
     offer = el<HTMLInputElement>("title").value.trim();
     presetPending = true;
     askBrief();
