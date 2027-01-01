@@ -434,8 +434,8 @@ async def test_one_phrase_in_another_language_does_not_change_the_cards(
     await hear(meeting, 2, "Rollback", "en")
     await hear(meeting, 4, "Откат готов?", "ru")
     await hear(meeting, 6, "Yes, the old build is ready.", "en")
-    assert meeting._call_lang == "ru"
+    assert meeting.subtitles.call_lang == "ru"
     await hear(meeting, 8, "And the release is on Friday.", "en")
-    assert meeting._call_lang == "en"
+    assert meeting.subtitles.call_lang == "en"
     await meeting.finish()
     assert [e["lang"] for e in card_lines(meeting)] == ["ru"]

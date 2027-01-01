@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -16,6 +15,7 @@ from .kb import KB, Hit, embedding_provider, query_provider, scope_for
 from .names import NameAlert
 from .outline import Outline
 from .provider import Gate
+from .subtitles import Subtitles
 
 KEEPER_EVERY_S = 3
 KEEPER_PHRASES = 10
@@ -130,14 +130,9 @@ class Meeting:
         self.focused: str | None = None  # the gathered tile
         self.first_picked: str | None = None  # the title of the first tile you clicked
         self._details: set[asyncio.Task[None]] = set()
-        self._translations: set[asyncio.Task[None]] = set()
-        self._call_lang = ""  # the language the others speak
-        self._other_lang = ""  # another language, heard in the last phrase only
-        self._saying: set[tuple[str, str]] = set()
-        self._warming: asyncio.Task[None] | None = None
-        self._warmed = False
         self._detailing: dict[str, asyncio.Task[None]] = {}
         self.coding_space = coding.CodingSpace(self)
+        self.subtitles = Subtitles(self)
         # Text still being written goes to the page only, never into the log.
         self.on_stream: Callable[[dict[str, Any]], None] | None = None
 
@@ -155,47 +150,10 @@ class Meeting:
         event = self.log.append(type_, t, **fields)
         self._fold(event)
         if type_ == "tile" and event["op"] == "add":
-            self._say_card(event["id"])
+            self.subtitles.say_card(event["id"])
         elif type_ == "phrase" and event.get("speaker") == "others":
-            lang = event.get("lang", "en")
-            # One phrase in another language may be a misheard one or a quote: the call's
-            # language changes on the second phrase in a row, or on the first of the call.
-            self._other_lang = lang if lang != self._call_lang and lang != self._other_lang else ""
-            if lang != self._call_lang and (not self._call_lang or not self._other_lang):
-                self._call_lang = lang
-                for tile_id in list(self.tiles):
-                    self._say_card(tile_id)
+            self.subtitles.heard(event)
         return event
-
-    def _say_card(self, tile_id: str) -> None:
-        """While the others speak a language you do not read, a card's line gets its wording in
-        their language, to say aloud. The card is shown without waiting for it."""
-        lang, tile = self._call_lang, self.tiles.get(tile_id)
-        if not tile or not tile.get("line") or not self.gate or self.ended:
-            return
-        # A decision or a task from an earlier call has "who, when" as its line.
-        if tile["group"] in ("last", "tasks"):
-            return
-        if lang in ("", self.config.read) or tile.get("call_lang") == lang:
-            return
-        if (tile_id, lang) in self._saying:
-            return
-        self._saying.add((tile_id, lang))
-        spawn(self._card_line(tile_id, tile["line"], lang), self._translations)
-
-    async def _card_line(self, tile_id: str, line: str, lang: str) -> None:
-        assert self.gate
-        start = time.monotonic()
-        try:
-            text = await self.gate.translate(line, self.config.read, lang)
-        finally:
-            self._saying.discard((tile_id, lang))
-        if lang != self._call_lang:
-            # The others changed language meanwhile: the card gets the current one instead.
-            self._say_card(tile_id)
-        elif text and tile_id in self.tiles and not self.ended:
-            ms = int((time.monotonic() - start) * 1000)
-            self.emit("card_line", tile=tile_id, lang=lang, text=text, ms=ms)
 
     def _fold(self, e: Event) -> None:
         kind = e["type"]
@@ -789,7 +747,7 @@ class Meeting:
         self.fade(t)
         event = self.emit("phrase", t=t, id=self._next_phrase(), **fields)
         self._signals(event)
-        await self._translate_beside(event)
+        await self.subtitles.beside(event)
         self._pending.append(event["id"])
         flagged = keeper.flag(previous, event)
         if self.gate:
@@ -810,52 +768,6 @@ class Meeting:
         else:
             self._wake_keeper(
                 0.0 if flagged or due else KEEPER_EVERY_S - elapsed(self._last_keeper, t)
-            )
-
-    async def _translate_beside(self, event: Event) -> None:
-        """Others' speech in a language you do not read gets a translation for the subtitle
-        strip. In a live call it runs beside the outline and tiles and never holds them."""
-        if not self.gate:
-            return
-        read = self.config.read
-        if not self._warmed:
-            self._warmed = True
-            languages = self.config.speech.languages if self.config.speech else ("en", "ru")
-            sources = [lang for lang in languages if lang != read]
-            if self.realtime:
-                self._warming = asyncio.create_task(self.gate.warm(sources, read))
-            else:
-                await self.gate.warm(sources, read)
-        if event.get("speaker") != "others" or event.get("lang", "en") == read:
-            return
-        if not self.realtime:
-            await self._translate(event)
-            return
-        spawn(self._translate(event), self._translations)
-
-    async def _translate(self, event: Event) -> None:
-        """Past translation_wait_s the phrase keeps no translation: a late one is dropped."""
-        assert self.gate
-        start = time.monotonic()
-        wait = self.config.settings.translation_wait_s
-        try:
-            text = await asyncio.wait_for(
-                self.gate.translate(event["text"], event.get("lang", "en"), self.config.read),
-                wait,
-            )
-        except TimeoutError:
-            if not self.ended:
-                self.emit("translation", phrase=event["id"], late=True, ms=int(wait * 1000))
-            return
-        if text and not self.ended:
-            ms = int((time.monotonic() - start) * 1000)
-            self.emit(
-                "translation",
-                phrase=event["id"],
-                name=event.get("name", ""),
-                lang=self.config.read,
-                text=text,
-                ms=ms,
             )
 
     def _raise(self, t: str | None, phrase: int, reason: str) -> None:
@@ -1258,8 +1170,8 @@ class Meeting:
             await self._keep(t)
         if self._ordering:
             await asyncio.gather(self._ordering, return_exceptions=True)
-        if self._translations:
-            await asyncio.gather(*self._translations)
+        if self.subtitles.tasks:
+            await asyncio.gather(*self.subtitles.tasks)
         # A tile removed or a task solved again while this waits cancels its call: that one is
         # skipped, an error is not.
         calls = [*self._details, *self.coding_space.tasks]
