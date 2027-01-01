@@ -256,6 +256,9 @@ function isWord(id: string): boolean {
   return talkSize.get(id) === "word";
 }
 
+// The same wrappers each time, or laying out would put the whole board in again.
+const nearNodes = new Map<string, { group: HTMLElement; above: HTMLElement; below: HTMLElement }>();
+
 function withWords(id: string): HTMLElement[] {
   const host = Object.keys(near).find((h) => [...near[h].above, ...near[h].below].includes(id));
   if (isWord(id) && host && !isWord(host)) return [];
@@ -264,21 +267,24 @@ function withWords(id: string): HTMLElement[] {
   if (wordHost.delete(id)) changedAt.set(id, performance.now());
   const beside = near[id];
   if (!beside || isWord(id)) return [box];
-  const row = (ids: string[]) => {
-    const words = node("div", "words");
-    for (const w of ids.filter(isWord)) {
+  const words = (ids: string[]) =>
+    ids.filter(isWord).flatMap((w) => {
       const word = sized(w, "word");
-      if (!word) continue;
+      if (!word) return [];
       // A word that moved to another tile may have moved under the pointer.
       if (wordHost.get(w) !== id) changedAt.set(w, performance.now());
       wordHost.set(w, id);
-      words.append(word);
-    }
-    return words;
-  };
-  const group = node("div", "near");
-  group.append(row(beside.above), box, row(beside.below));
-  return [group];
+      return [word];
+    });
+  let g = nearNodes.get(id);
+  if (!g) {
+    g = { group: node("div", "near"), above: node("div", "words"), below: node("div", "words") };
+    nearNodes.set(id, g);
+  }
+  place(g.above, words(beside.above));
+  place(g.below, words(beside.below));
+  place(g.group, [g.above, box, g.below]);
+  return [g.group];
 }
 
 function liveTile(t: Tile): HTMLElement {
@@ -313,6 +319,7 @@ function showTile(m: Message): void {
   } else if (m.op === "remove") {
     if (dismissing === id) undoAt = { id, index: order.indexOf(id) };
     tileNodes.delete(id);
+    nearNodes.delete(id);
     order = order.filter((o) => o !== id);
     waiting = waiting.filter((o) => o !== id);
     pinned.delete(id);
@@ -579,6 +586,7 @@ function receive(m: Message): void {
       waiting = [];
       near = {};
       wordHost.clear();
+      nearNodes.clear();
       asked.clear();
       sectionCount = 0;
       resetCoding();

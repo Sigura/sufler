@@ -186,8 +186,17 @@ export function streamCoding(m: Message): void {
   const t = knownTab(String(m.tab));
   if (!t) return;
   t.streaming = m.clear === true ? "" : t.streaming + String(m.more ?? "");
-  if (t.id === frontTab) showCode();
+  // A solution comes in thousands of pieces: it is drawn once a frame, and only while you see
+  // it. Opening the view or another tab draws it in full.
+  if (t.id === frontTab && codingView && !streamFrame) {
+    streamFrame = requestAnimationFrame(() => {
+      streamFrame = 0;
+      showCode();
+    });
+  }
 }
+
+let streamFrame = 0;
 
 function toggleCodeView(): void {
   codingView = !codingView;
