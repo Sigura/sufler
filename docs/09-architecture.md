@@ -99,12 +99,12 @@ Each stage reads some event types and writes others. A stage can be replaced wit
 |---|---|
 | Text source | sound; replay of a saved log |
 | Desktop | X11 now, Wayland later |
-| Provider | OpenAI-style API (OpenAI, DeepSeek, local server), Claude, GigaChat |
-| Translator | provider model, local translation models |
+| Provider | OpenAI-style API (OpenAI, DeepSeek, local server, GigaChat), Claude |
+| Translator | provider model, GigaChat, local translation models of `text2audio` |
 | Surface | the window, the page |
 | Index | SQLite; OpenViking possible later |
 
-The three provider adapters are small and written in the project. The OpenAI-style one is written first, because it covers OpenAI, DeepSeek and the local server. The Claude and GigaChat adapters follow when a profile needs them. A provider library would replace them at the cost of a new dependency.
+The three provider adapters are small and written in the project. The OpenAI-style one is written first, because it covers OpenAI, DeepSeek and the local server. GigaChat needs no adapter of its own: its AI Studio API is OpenAI-style with a Bearer key. The Claude adapter follows when a profile needs it. A provider library would replace them at the cost of a new dependency.
 
 ## Untrusted text and the sandbox
 
