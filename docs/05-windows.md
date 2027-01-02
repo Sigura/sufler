@@ -180,6 +180,8 @@ An interview has two views. The questions view is the tiles. The coding view giv
 
 X11 cannot hide a window from screen capture, so keeping it on a screen you do not share is what keeps it out of the call. On Wayland, sharing one window keeps it out as well.
 
+With no call running, `Free GPU` in the top bar unloads the laptop's speech and translation models at once instead of after 10 minutes idle. A call that still waits for its text, or a voice name on its way, loads the speech models again. The vision model stays until you stop it, as you started it by hand.
+
 ## Debug panel
 
 The debug panel shows how Sufler itself is doing during the call. It is hidden at the start of every call and never opens by itself.

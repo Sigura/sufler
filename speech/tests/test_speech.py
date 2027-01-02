@@ -246,3 +246,30 @@ def test_a_piece_without_words_does_not_use_up_the_known_language(tmp_path: Path
 
     # The first piece is checked; the RECHECK pieces with words after it keep its language.
     assert asyncio.run(run()) == 1
+
+
+def test_a_voice_print_from_ended_names_the_voice_in_a_later_session(tmp_path: Path) -> None:
+    """The service that heard the voice may have stopped: its print comes back with the label."""
+
+    async def run() -> tuple[Any, Any]:
+        service = Service(Fake(), Labels(tmp_path / "labels.json"), "")
+        async with serve(service.handle, "127.0.0.1", 0) as server:
+            url = f"ws://127.0.0.1:{next(iter(server.sockets)).getsockname()[1]}"
+            async with connect(url) as ws:
+                await ws.send(json.dumps({"hello": "hub"}))
+                await ws.send(b"\x01" + tone(2, 1000))
+                await ws.send(json.dumps({"type": "end"}))
+                async with asyncio.timeout(2):
+                    while (ended := json.loads(await ws.recv()))["type"] != "ended":
+                        pass
+            async with connect(url) as ws:
+                await ws.send(json.dumps({"hello": "hub"}))
+                label = {"type": "label", "voice": "v1", "name": "Anna"}
+                await ws.send(json.dumps(label | {"print": ended["voices"]["v1"]}))
+                async with asyncio.timeout(2):
+                    return ended, json.loads(await ws.recv())
+
+    ended, labelled = asyncio.run(run())
+    assert ended["voices"] == {"v1": [[1.0, 0.0], 1]}
+    assert labelled == {"type": "labelled", "voice": "v1", "ok": True}
+    assert "Anna" in Labels(tmp_path / "labels.json").items

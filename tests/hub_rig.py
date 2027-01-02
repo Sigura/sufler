@@ -61,7 +61,9 @@ class FakeSpeech:
             if msg["type"] == "end":
                 for text in self.last_words:
                     await self.say("others", "v2", text, 30, ws)
-                await ws.send(json.dumps({"type": "ended"}))
+                await ws.send(json.dumps({"type": "ended", "voices": {"v2": [[1.0, 0.0], 3]}}))
+            elif msg["type"] == "label":
+                await ws.send(json.dumps({"type": "labelled", "voice": msg["voice"], "ok": True}))
 
     async def say(
         self,

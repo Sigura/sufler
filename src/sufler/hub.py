@@ -129,6 +129,9 @@ class Hub:
         # labelled in the view after the meeting.
         self.last: Meeting | None = None
         self.last_sound: Sound | None = None
+        # Labels given after the meeting, and those of them that found no speech service yet.
+        self.labelling: set[asyncio.Task[None]] = set()
+        self.labels_waiting = 0
         self.written: dict[str, str] = {}
         # Pages with the debug panel open, the tile last under a pointer, and what was sent.
         self.debug_pages: set[ServerConnection] = set()
@@ -264,13 +267,12 @@ class Hub:
         terms = interview.terms(self.config.kb, meeting.pack)
         self.sound = self._sound(
             meeting,
-            None if meeting.profile == "private" else self._kept(meeting),
+            self._kept(meeting),
             words=names + [w for w in terms if w not in names],
             on_phrase=heard,
             on_trouble=trouble,
             paused=lambda: meeting.paused,
             recorder=self.recorder,
-            private=lambda: meeting.profile == "private",
             on_option=chosen,
             on_change=self._announce,
             always_hq=self.config.settings.always_hq,
@@ -295,16 +297,27 @@ class Hub:
         """For `sufler serve` on the laptop, from its power check: whether the laptop's own speech
         service should run. A call's sound needs it while no service takes it or it runs on the
         laptop; with no server set, the start form needs it too, so the models load while you
-        fill it in. It stays up `speech_idle_s` after, so a short gap reloads no model. With no
+        fill it in; and so does a voice name given after the call that no service took. It stays
+        up `speech_idle_s` after, so a short gap reloads no model. With no
         GPU it serves only a call whose small model on the CPU you accepted."""
         speech, now = self.config.speech, time.monotonic()
         idle = self.config.settings.speech_idle_s
         sounds = [s for s in (self.sound, *self.kept_sounds) if s]
-        if any(s.option in OWN_SPEECH for s in sounds if gpu or s.cpu_ok) or (
-            gpu and speech and not speech.server and now - self.form_at < idle
+        if (
+            any(s.option in OWN_SPEECH for s in sounds if gpu or s.cpu_ok)
+            or (gpu and speech and not speech.server and now - self.form_at < idle)
+            or (gpu and self.labels_waiting)
         ):
             self.own_speech_at = now
         return now - self.own_speech_at < idle
+
+    def free_gpu(self) -> None:
+        """Free GPU from the page, with no call running: the translators and, at the next power
+        check, the laptop's speech service unload now instead of after their idle time. A call
+        that waits for its text, or a voice name, starts the service again."""
+        self.form_at = self.own_speech_at = -math.inf
+        translate.close_all()
+        self.speech_nudge.set()
 
     def _log_speech(self) -> None:
         """A `speech` event when the option in use or the count of kept spans changes."""
@@ -353,10 +366,6 @@ class Hub:
         if not meeting or meeting.profile == "private":
             return
         meeting.emit("action", name="private")
-        # A Private call keeps no sound, the sound kept before included.
-        if self.sound:
-            self.sound.forget_kept()
-            self.sound.kept = None
         old = meeting.log.path
         listeners = meeting.log.listeners
         meeting.log.close()
@@ -369,6 +378,10 @@ class Hub:
         if self.gate:
             self.gate.close()
         self.gate = meeting.gate = self._gate("private", meeting)
+        # The sound kept before is deleted; from here on it is kept for the private log.
+        if self.sound:
+            self.sound.forget_kept()
+            self.sound.kept = self._kept(meeting)
         self.pointer.write_text(str(new))
         self._announce()
 
@@ -546,10 +559,36 @@ class Hub:
                 write_whole(path, text)
                 self.written[name] = text
         writer.people(self.config.kb, [label], last.profile)
-        if self.last_sound:
-            await self.last_sound.label(voice, label)
+        sound = self.last_sound
+        if sound and sound.knows(voice) and self.config.profile(last.profile).store:
+            spawn(self._keep_label(sound, voice, label), self.labelling)
         self._done_view()
         self._broadcast({"type": "voice", "voice": voice, "name": label})
+
+    async def _keep_label(self, sound: Sound, voice: str, label: str) -> None:
+        """The label goes to a speech service for later meetings. With none up, the laptop's
+        own starts for it (own_speech_needed) and stops again after `speech_idle_s`; the label
+        is given up after that long."""
+        waited = False
+        give_up = time.monotonic() + self.config.settings.speech_idle_s
+        try:
+            while not await sound.label(voice, label):
+                if time.monotonic() > give_up:
+                    print(
+                        f"No speech service took the name {label!r} for later calls.",
+                        file=sys.stderr,
+                    )
+                    return
+                if not waited:
+                    waited = True
+                    self.labels_waiting += 1
+                    self.speech_nudge.set()
+                    self._announce()
+                await asyncio.sleep(self.config.settings.speech_check_s)
+        finally:
+            if waited:
+                self.labels_waiting -= 1
+                self._announce()
 
     def _amend(self, type_: str, **fields: Any) -> Meeting:
         """An event for the call that ended, into its closed log."""
@@ -635,6 +674,7 @@ class Hub:
             "kept_full": bool(m and self.sound and self.sound.kept and self.sound.kept.full),
             "kept_max_mb": self.config.settings.kept_max_mb,
             "kept_notice": self.kept_notice,
+            "labels_waiting": self.labels_waiting,
         }
 
     def _broadcast(self, message: dict[str, Any]) -> None:
@@ -699,6 +739,8 @@ class Hub:
             await self._label_voice(str(msg.get("voice", "")), str(msg.get("name", "")))
         elif kind == "rate" and not m and self.last and msg.get("mark") in writer.RATINGS:
             await self._rate_after(str(msg.get("id", ""))[:100], str(msg["mark"]))
+        elif kind == "free_gpu" and not m:
+            self.free_gpu()
         elif kind == "debug":
             if msg.get("on") is True:
                 self.debug_pages.add(ws)

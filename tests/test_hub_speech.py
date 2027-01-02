@@ -172,7 +172,7 @@ async def test_on_battery_with_no_gpu_the_laptop_does_no_speech_work(
         assert rig.last_state()["speech"] == "keep"
         await rig.send(rig.page, type="action", name="private")
         await asyncio.sleep(sound_module.RETRY_S + 0.2)
-        assert rig.last_state()["speech"] == "off"  # a Private call keeps nothing
+        assert rig.last_state()["speech"] == "keep"  # kept until its text is in, then deleted
         assert rig.speech.ws is None
         assert not await kept_spans(rig)  # the sound kept before it went too
 
@@ -226,14 +226,14 @@ async def test_the_small_model_on_the_cpu_transcribes_only_once_you_confirm_it(
             await listening.wait_closed()
 
 
-async def test_a_private_call_asks_for_the_cpu_and_keeps_nothing_meanwhile(
+async def test_a_private_call_asks_for_the_cpu_and_keeps_its_sound_meanwhile(
     tmp_path: Path, config: Config, script: Script
 ) -> None:
     async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=True)) as rig:
         await rig.send(rig.page, type="start", title="Sync", profile="private")
-        await until(lambda: rig.last_state()["speech"] == "off" and rig.last_state()["cpu_ask"])
-        assert rig.last_state()["speech"] == "off" and rig.last_state()["cpu_ask"]
-        assert not await kept_spans(rig)
+        await until(lambda: rig.last_state()["speech"] == "keep" and rig.last_state()["cpu_ask"])
+        assert rig.last_state()["speech"] == "keep" and rig.last_state()["cpu_ask"]
+        assert len(await kept_spans(rig)) == 1
         await rig.send(rig.page, type="confirm_cpu")
         await asyncio.wait_for(rig.speech.connected.wait(), 1)
         await until(lambda: rig.last_state()["speech"] == "laptop CPU")
@@ -483,3 +483,56 @@ async def test_kept_sound_older_than_its_age_is_deleted_at_start_and_said(
     assert not list((tmp_path / "kept").iterdir())
     lost = logged(folder / "events.jsonl", "kept_lost")
     assert [e["reason"] for e in lost] == ["it was older than 7 days"]
+
+
+async def test_a_private_call_keeps_its_sound_until_its_text_is_in(
+    tmp_path: Path, config: Config, script: Script, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sound_module, "RETRY_S", 0.1)
+    async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=False)) as rig:
+        await rig.send(rig.page, type="start", title="Sync", profile="private")
+        assert len(await kept_spans(rig)) == 1
+        rig.speech.last_words = ["Said while no service answered."]
+        rig.machine = Machine(gpu=True, mains=True)
+        meeting = rig.hub.meeting
+        assert meeting
+        await until(lambda: any(p.get("kept") for p in meeting.phrases.values()))
+        assert not await kept_spans(rig)  # deleted once its text is in
+        await rig.stop()
+
+
+async def test_a_voice_named_after_the_speech_service_stopped_starts_it_again(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    config = replace(config, settings=Settings(speech_check_s=0.1))
+    async with Rig(tmp_path, config, script) as rig:
+        await rig.start(title="Standup")
+        await rig.say("We ship on Friday.", "v2", 1)
+        await rig.stop()
+        port = next(iter(rig.speech_server.sockets)).getsockname()[1]
+        rig.speech_server.close()  # stopped after speech_idle_s with no call
+        await rig.speech_server.wait_closed()
+        await until(lambda: rig.hub.last_sound is not None and rig.hub.last_sound.ws is None)
+        await rig.send(rig.page, type="label_voice", voice="v2", name="Boris")
+        await until(lambda: rig.last_state()["labels_waiting"] == 1)
+        assert rig.hub.own_speech_needed(gpu=True)
+        texts = len(rig.speech.texts)
+        rig.speech_server = await serve(rig.speech.handle, "127.0.0.1", port)
+        await until(lambda: rig.last_state()["labels_waiting"] == 0)
+        label = {"type": "label", "voice": "v2", "name": "Boris", "print": [[1.0, 0.0], 3]}
+        assert label in rig.speech.texts[texts:]
+
+
+def test_free_gpu_stops_the_laptop_speech_service_unless_a_call_waits_for_it(
+    tmp_path: Path, config: Config
+) -> None:
+    no_server = replace(config, speech=SpeechConfig("ws://127.0.0.1:8790"))
+    hub = Hub(no_server, state=tmp_path)
+    hub.form_at = time.monotonic()
+    assert hub.own_speech_needed(gpu=True)
+    hub.free_gpu()
+    assert not hub.own_speech_needed(gpu=True)
+    assert hub.speech_nudge.is_set()
+    hub.kept_sounds.add(cast(sound_module.Sound, CallSound(sound_module.KEEP)))
+    hub.free_gpu()
+    assert hub.own_speech_needed(gpu=True)  # an ended call still waits for its text

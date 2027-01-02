@@ -116,7 +116,7 @@ A decision of 2026-12-31. The same code runs on both machines, each as a devbox 
 | no GPU, on battery | nothing during the call: the sound is kept and transcribed when the server or mains power comes back |
 
 1. The order above, checked again when the server comes or goes, so a call never stops because one option went away. The top bar says which one is in use.
-2. Kept sound: encrypted on disk, deleted as soon as its text is written, never kept for a Private call (decided 2026-12-31). The meeting files are written once its text is there.
+2. Kept sound: encrypted on disk, deleted as soon as its text is written, never kept for a Private call (decided 2026-12-31; since 2027-01-02 a Private call keeps it too, so it resumes after a hang, and deletes it once its text is written). The meeting files are written once its text is there.
 3. Power: on battery the laptop does no speech or embedding work on its CPU.
 4. Each role is one `devbox serve` command in docs/09-architecture.md, beside `scripts/sync.sh` for the folder.
 

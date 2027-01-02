@@ -7,9 +7,12 @@ Protocol, over one WebSocket per meeting:
 - service: {"type": "phrase", "stream": "me" | "others", "voice": "v2", "suggest": "Anna" | null,
   "text": "...", "lang": "en", "start": 12.3, "end": 15.1}, seconds since the stream began
 - hub: {"type": "label", "voice": "v2", "name": "Anna"} keeps the label for later meetings;
+  with "print": [mean, count] from an earlier session's "ended", in any session;
   {"type": "forget", "name": "Anna"} drops it
-- hub: {"type": "end"}; the service sends the phrases still being worked, then {"type": "ended"};
-  labels are still taken until the hub closes the socket
+- hub: {"type": "end"}; the service sends the phrases still being worked, then
+  {"type": "ended", "voices": {"v2": [mean, count]}}, each voice's print, which the hub keeps
+  in memory for labels given after this service stopped; labels are still taken until the hub
+  closes the socket
 """
 
 from __future__ import annotations
@@ -254,8 +257,14 @@ class Session:
             "end": piece.end,
         }
 
-    def label(self, voice: str, name: str) -> bool:
+    def label(self, voice: str, name: str, print_: Any = None) -> bool:
+        """`print_` is the voice's [mean, count] from an earlier session's `ended`, for a voice
+        this session never heard."""
         group = self.groups.means.get(voice)
+        if not group and isinstance(print_, list) and len(print_) == 2:
+            mean, count = print_
+            if isinstance(mean, list) and mean and isinstance(count, int) and count > 0:
+                group = ([float(x) for x in mean], count)
         if not group or not name:
             return False
         self.labels.give(name, *group)
@@ -310,10 +319,12 @@ class Service:
                     # groups stay until the hub closes, for labels given after the meeting.
                     session.close()
                     await worker
-                    await send({"type": "ended"})
+                    voices = {v: [m, n] for v, (m, n) in session.groups.means.items()}
+                    await send({"type": "ended", "voices": voices})
                     continue
                 if msg.get("type") == "label":
-                    ok = session.label(str(msg.get("voice")), str(msg.get("name", "")).strip())
+                    name = str(msg.get("name", "")).strip()
+                    ok = session.label(str(msg.get("voice")), name, msg.get("print"))
                     await send({"type": "labelled", "voice": msg.get("voice"), "ok": ok})
                 elif msg.get("type") == "forget":
                     ok = self.labels.forget(str(msg.get("name", "")))

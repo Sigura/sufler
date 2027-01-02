@@ -172,7 +172,7 @@ async def test_voices_are_labelled_in_the_view_after_the_meeting(
         await until(
             lambda: "**Boris**: We ship on Friday." in (folder / "transcript.md").read_text()
         )
-        assert {"type": "label", "voice": "v2", "name": "Boris"} in rig.speech.texts
+        await until(lambda: {"type": "label", "voice": "v2", "name": "Boris"} in rig.speech.texts)
         assert "**Boris**: We ship on Friday." in (folder / "transcript.md").read_text()
         assert (folder / "meeting.md").read_text() == "# Standup\n\nedited by you\n"  # kb-02
         assert "Line one" in (folder / "summary.md").read_text()

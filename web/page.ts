@@ -106,13 +106,16 @@ function warning(m: Message): string {
   const parts: string[] = [];
   const why = String(m.sound_trouble || (m.cpu_ask === true ? "No server answers." : "No server answers, and the laptop does no speech work."));
   if (m.speech === "keep" && m.kept_full === true) parts.push(`${why} Kept sound reached its limit of ${String(m.kept_max_mb)} MB: what is said now is not kept.`);
+  else if (m.speech === "keep" && m.profile === "private") parts.push(`${why} Private call: the sound is kept, encrypted, until a speech service transcribes it, then deleted.`);
   else if (m.speech === "keep") parts.push(`${why} The sound is kept, encrypted, and transcribed when a speech service is back.`);
-  else if (m.speech === "off") parts.push(`${why} Private call: what is said now is not transcribed or kept.`);
+  else if (m.speech === "off") parts.push(`${why} What is said now is not transcribed or kept.`);
   else if (m.sound_trouble) parts.push(String(m.sound_trouble));
   if (m.cpu_ask === true) parts.push("The laptop's CPU can transcribe with the small model, which transcribes worse.");
   const keptMb = Number(m.kept_mb ?? 0);
   if (keptMb > 0) parts.push(`${keptMb} MB of kept sound waits for its text.`);
   if (m.kept_notice) parts.push(String(m.kept_notice));
+  const names = Number(m.labels_waiting ?? 0);
+  if (names) parts.push(`Starting the speech service to keep ${names > 1 ? `${names} voice names` : "the voice name"} for later calls…`);
   const ended = Number(m.waiting ?? 0);
   if (ended) parts.push(`${ended} ended call${ended > 1 ? "s wait" : " waits"} for a speech service: the files are written once the kept sound has its text.`);
   // The hub decides it. Late text shows in the header, which turns red: a bar that comes and
@@ -157,6 +160,7 @@ function showState(m: Message): void {
   showUndoSection();
   el("debug_open").hidden = !inMeeting;
   el("compact_open").hidden = !inMeeting;
+  el("free_gpu").hidden = inMeeting;
   if (!inMeeting && document.body.classList.contains("compact")) toggleCompact();
   if (!inMeeting) closeDebug();
   el("private").hidden = !inMeeting || m.profile === "private";
@@ -820,7 +824,7 @@ for (const id of ACTIONS) {
 
 el("help_open").addEventListener("click", toggleHelp);
 el("compact_open").addEventListener("click", toggleCompact);
-for (const id of ["confirm_cpu", "dismiss_cpu", "always_hq"]) el(id).addEventListener("click", () => send({ type: id }));
+for (const id of ["confirm_cpu", "dismiss_cpu", "always_hq", "free_gpu"]) el(id).addEventListener("click", () => send({ type: id }));
 el("undo_dismiss").addEventListener("click", undoDismiss);
 el("start").addEventListener("click", start);
 el("debug_open").addEventListener("pointerdown", (event) => event.preventDefault()); // keeps the focus where it was
