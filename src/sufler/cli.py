@@ -26,8 +26,8 @@ from .replay import load_marks, replay, score
 from .wire import ProviderError, chat_once
 
 
-def _run(args: argparse.Namespace, config: config_module.Config) -> int:
-    hub = Hub(config, tuple(args.allow_host))
+def _run(args: argparse.Namespace, config: config_module.Config, hub: Hub | None = None) -> int:
+    hub = hub or Hub(config, tuple(args.allow_host))
 
     async def main() -> None:
         ready = asyncio.Event()
@@ -64,7 +64,7 @@ SPEECH_RETRY_MAX_S = 600.0
 def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
     """One command per machine, run as a devbox service (task 8). The server serves speech to
     your network; the laptop runs the hub, and its own speech service when `[speech] url` is
-    on this machine, for when the server does not answer."""
+    on this machine, while a call's sound has no other service (Hub.own_speech_needed)."""
     if not SPEECH_SCRIPT.exists():
         return _fail("sufler serve runs from the project checkout: scripts/ is missing.")
     env = {**os.environ, "SUFLER_CPU_WHISPER": config.settings.cpu_whisper_model}
@@ -74,6 +74,7 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
     if not (speech and speech.url and config_module.on_this_machine(speech.url)):
         return _run(args, config)
     url = speech.url
+    hub = Hub(config, tuple(args.allow_host))
     child: list[subprocess.Popen[bytes]] = []
     stop = threading.Event()
     # The watch thread may be starting a service while the hub exits: one of them at a time.
@@ -85,9 +86,11 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
 
     def follow_power() -> None:
         nonlocal started, retry_at, wait
-        # On battery with no GPU the laptop's CPU does no speech work: the service runs only
-        # while it may.
-        allowed = not config_module.on_battery_cpu(url, config_module.machine_for(config))
+        # The service runs only while a call needs it, and on battery with no GPU the laptop's
+        # CPU does no speech work.
+        machine = config_module.machine_for(config)
+        allowed = not config_module.on_battery_cpu(url, machine)
+        allowed = allowed and hub.own_speech_needed(machine.gpu)
         if child and (code := child[0].poll()) is not None:
             child.pop()
             quick = time.monotonic() - started < SPEECH_UP_S
@@ -105,18 +108,23 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
             proc.wait()
 
     def watch() -> None:
-        while not stop.wait(config.settings.power_check_s):
+        # The hub nudges it when a call's speech option changes, so the service starts at once.
+        while True:
+            hub.speech_nudge.wait(config.settings.power_check_s)
+            hub.speech_nudge.clear()
             with changing:
-                if not stop.is_set():
-                    follow_power()
+                if stop.is_set():
+                    return
+                follow_power()
 
     follow_power()
     threading.Thread(target=watch, daemon=True).start()
     try:
-        return _run(args, config)
+        return _run(args, config, hub)
     finally:
         with changing:
             stop.set()
+        hub.speech_nudge.set()
         for proc in child:
             proc.terminate()
             proc.wait()

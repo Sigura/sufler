@@ -38,12 +38,13 @@ KEEP, OFF = "keep", "off"
 
 
 def options(config: SpeechConfig, machine: Machine) -> list[tuple[str, str]]:
-    """The speech services to use, best first, as (option, url): the laptop's own GPU, then the
-    server while it answers, then the laptop's CPU. On battery the laptop's CPU does no speech
-    work, unless settings.json allows it."""
-    found = [(LAPTOP_GPU, config.url)] if config.url and machine.gpu else []
-    if config.server:
-        found.append((SERVER_GPU, config.server))
+    """The speech services to use, best first, as (option, url): the server while it answers,
+    then the laptop's own GPU, then the laptop's CPU. The laptop's service loads its models only
+    while no server takes the call (Hub.own_speech_needed). On battery the laptop's CPU does no
+    speech work, unless settings.json allows it."""
+    found = [(SERVER_GPU, config.server)] if config.server else []
+    if config.url and machine.gpu:
+        found.append((LAPTOP_GPU, config.url))
     if config.url and not machine.gpu and machine.cpu_allowed:
         found.append((LAPTOP_CPU, config.url))
     return found

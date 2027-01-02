@@ -7,12 +7,14 @@ import contextlib
 import functools
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
@@ -41,7 +43,7 @@ from .kb import index as kb_index
 from .kb import write_whole
 from .meeting import Meeting
 from .provider import Chat, Embed, Gate, See
-from .sound import Kept, Sound, kept_bytes, parec, started
+from .sound import KEEP, LAPTOP_CPU, LAPTOP_GPU, OFF, Kept, Sound, kept_bytes, parec, started
 from .wire import ProviderError, chat_once, embed_batch, read_image
 
 TICK_S = 0.5
@@ -57,6 +59,8 @@ FOR_PAGE = {
     "tile", "focus", "order", "translation", "details", "card_line", "divide", "pin",
     "dismiss", "action", "voice", "alert", "store_off", "task_unread", "mark", "coding",
 }  # fmt: skip
+# A call's sound on these options needs the laptop's own speech service: up, or loading.
+OWN_SPEECH = {LAPTOP_GPU, LAPTOP_CPU, KEEP, OFF}
 # A wrong microphone or output device is costly to notice late.
 NO_SPEECH_S = 20
 LATE_MS = 5000  # ui-03: text this late turns the top bar red
@@ -109,6 +113,10 @@ class Hub:
         self.machine: Callable[[], Machine] = lambda: machine_for(config)
         self.sound_trouble = ""
         self.speech_option = ""
+        # When the start form or a call last needed the laptop's own speech service.
+        self.form_at = self.own_speech_at = -math.inf
+        self.kept_sounds: set[Sound] = set()  # the sound of the calls in `waiting`
+        self.speech_nudge = threading.Event()  # tells `sufler serve` to look at the need now
         # Sound no service could take waits here, encrypted, outside the synced folder.
         self.kept_root = data_dir() / "kept"
         self.kept_key = CONFIG_PATH.parent / "kept.key"
@@ -248,6 +256,7 @@ class Hub:
 
         def chosen(option: str) -> None:
             self.speech_option = option
+            self.speech_nudge.set()
             self._log_speech()
             self._announce()
 
@@ -281,6 +290,21 @@ class Hub:
             on_lost=functools.partial(self._kept_lost, meeting),
             **live,
         )
+
+    def own_speech_needed(self, gpu: bool) -> bool:
+        """For `sufler serve` on the laptop, from its power check: whether the laptop's own speech
+        service should run. A call's sound needs it while no service takes it or it runs on the
+        laptop; with no server set, the start form needs it too, so the models load while you
+        fill it in. It stays up `speech_idle_s` after, so a short gap reloads no model. With no
+        GPU it serves only a call whose small model on the CPU you accepted."""
+        speech, now = self.config.speech, time.monotonic()
+        idle = self.config.settings.speech_idle_s
+        sounds = [s for s in (self.sound, *self.kept_sounds) if s]
+        if any(s.option in OWN_SPEECH for s in sounds if gpu or s.cpu_ok) or (
+            gpu and speech and not speech.server and now - self.form_at < idle
+        ):
+            self.own_speech_at = now
+        return now - self.own_speech_at < idle
 
     def _log_speech(self) -> None:
         """A `speech` event when the option in use or the count of kept spans changes."""
@@ -400,10 +424,13 @@ class Hub:
             self.done = {"type": "done", "profile": meeting.profile, "waiting": True}
             self._broadcast(self.done)
 
+        self.kept_sounds.add(sound)
+
         async def later() -> None:
             try:
                 await sound.transcribe_kept()
             finally:
+                self.kept_sounds.discard(sound)
                 await sound.close()
             # Every span has its text in the log now: nothing kept is needed, even when writing
             # the files fails.
@@ -646,6 +673,8 @@ class Hub:
         # An interview runs in the Interview profile, whatever profile the page sends.
         profile = "interview" if call_kind == "interview" else str(msg.get("profile") or "company")
         if kind == "brief" and not m:
+            self.form_at = time.monotonic()
+            self.speech_nudge.set()
             # An untitled call has no series yet: its title comes from the talk.
             title = str(msg.get("title") or "")[:200]
             _, pack = self._preset(call_kind, str(msg.get("pack") or ""), title or "Call")
@@ -655,6 +684,7 @@ class Hub:
             await self._start_from_page(msg, call_kind, profile)
         elif kind == "confirm_cpu" and m and self.sound:
             self.sound.confirm_cpu()
+            self.speech_nudge.set()
             self._announce()
         elif kind == "dismiss_cpu" and m and self.sound:
             self.sound.decline_cpu()

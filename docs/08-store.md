@@ -24,7 +24,8 @@ sufler-kb/
 |---|---|---|
 | `cpu_work_on_battery` | `false` | `true` lets speech and embeddings run on this laptop's CPU on battery too (task 8 keeps them off) |
 | `speech_check_s` | `10` | seconds between looks for a better speech service while a call is on a lesser one |
-| `power_check_s` | `10` | seconds between power checks of the laptop's own speech service (`sufler serve --role laptop`) |
+| `power_check_s` | `10` | seconds between checks of the power and of the need of the laptop's own speech service (`sufler serve --role laptop`) |
+| `speech_idle_s` | `600` | seconds the laptop's own speech service stays up with no call that needs it |
 | `cpu_whisper_model` | `"small"` | the whisper model a speech service with no GPU starts with, on the laptop or the server |
 | `always_hq` | `false` | `true` never offers the small model on the laptop's CPU: sound waits for the server or a GPU. The Always HQ button in the top bar writes it |
 | `kept_max_mb` | `2048` | kept sound of all calls together stops growing at this size; what is said then is not kept, and the top bar says so |

@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -628,7 +629,8 @@ def test_each_role_is_one_command(
     plugged = config_module.Machine(gpu=False, mains=True)
     monkeypatch.setattr(config_module, "this_machine", lambda: plugged)
     monkeypatch.setattr(cli.subprocess, "Popen", Child)
-    monkeypatch.setattr(cli, "_run", lambda args, config: started.append(["hub"]) or 0)
+    monkeypatch.setattr(cli, "Hub", NeedyHub)
+    monkeypatch.setattr(cli, "_run", lambda args, config, hub=None: started.append(["hub"]) or 0)
     script = str(cli.SPEECH_SCRIPT)
     with pytest.raises(SystemExit):
         cli._serve(argparse.Namespace(role="server"), config)
@@ -638,19 +640,40 @@ def test_each_role_is_one_command(
     laptop = replace(
         config, speech=SpeechConfig("ws://127.0.0.1:8790", server="ws://10.0.0.7:8790")
     )
-    assert cli._serve(argparse.Namespace(role="laptop"), laptop) == 0
+    assert cli._serve(LAPTOP, laptop) == 0
     assert started == [[script], ["hub"], ["terminated"]]
+
+    started.clear()
+    NeedyHub.needed = False
+    assert cli._serve(LAPTOP, laptop) == 0
+    assert started == [["hub"]]  # no call needs it: no models load
+    NeedyHub.needed = True
 
     started.clear()
     battery = config_module.Machine(gpu=False, mains=False)
     monkeypatch.setattr(config_module, "this_machine", lambda: battery)
-    assert cli._serve(argparse.Namespace(role="laptop"), laptop) == 0
+    assert cli._serve(LAPTOP, laptop) == 0
     assert started == [["hub"]]  # on battery with no GPU no speech service runs here
 
     started.clear()
     no_own = replace(config, speech=SpeechConfig("", server="ws://10.0.0.7:8790"))
-    assert cli._serve(argparse.Namespace(role="laptop"), no_own) == 0
+    assert cli._serve(LAPTOP, no_own) == 0
     assert started == [["hub"]]
+
+
+LAPTOP = argparse.Namespace(role="laptop", allow_host=[])
+
+
+class NeedyHub:
+    """The hub as `sufler serve` sees it: whether a call needs the laptop's speech service."""
+
+    needed = True
+
+    def __init__(self, config: Config, allow_hosts: tuple[str, ...]) -> None:
+        self.speech_nudge = threading.Event()
+
+    def own_speech_needed(self, gpu: bool) -> bool:
+        return self.needed
 
 
 def test_the_laptop_starts_its_speech_service_again_when_it_stopped(
@@ -674,15 +697,16 @@ def test_the_laptop_starts_its_speech_service_again_when_it_stopped(
     plugged = config_module.Machine(gpu=False, mains=True)
     monkeypatch.setattr(config_module, "this_machine", lambda: plugged)
     monkeypatch.setattr(cli.subprocess, "Popen", Crashed)
+    monkeypatch.setattr(cli, "Hub", NeedyHub)
     # A service that dies at once waits 0.05, 0.1, 0.2, 0.4 s between starts: about 5 starts
     # in 1.2 s, where a retry every check would make 24.
-    monkeypatch.setattr(cli, "_run", lambda args, config: time.sleep(1.2) or 0)
+    monkeypatch.setattr(cli, "_run", lambda args, config, hub=None: time.sleep(1.2) or 0)
     laptop = replace(
         config,
         speech=SpeechConfig("ws://127.0.0.1:8790"),
         settings=replace(config.settings, power_check_s=0.05),
     )
-    assert cli._serve(argparse.Namespace(role="laptop"), laptop) == 0
+    assert cli._serve(LAPTOP, laptop) == 0
     assert 3 <= len(started) <= 7, started
 
 

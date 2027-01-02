@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import shutil
 import sys
+import time
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 import pytest
 from conftest import Script, logged, until
@@ -22,13 +24,14 @@ from sufler.config import (
     Settings,
     SpeechConfig,
 )
+from sufler.hub import Hub
 
 
 def test_speech_runs_on_the_best_option_the_laptop_has() -> None:
     both = SpeechConfig("ws://127.0.0.1:8790", server="ws://10.0.0.7:8790")
     laptop = ("ws://127.0.0.1:8790",)
     cases = {
-        Machine(gpu=True, mains=False): [("laptop GPU", *laptop), ("server GPU", both.server)],
+        Machine(gpu=True, mains=False): [("server GPU", both.server), ("laptop GPU", *laptop)],
         Machine(gpu=False, mains=True): [("server GPU", both.server), ("laptop CPU", *laptop)],
         Machine(gpu=False, mains=False): [("server GPU", both.server)],
     }
@@ -106,21 +109,57 @@ async def test_a_recorder_that_ends_on_its_own_starts_again(
         await rig.stop()
 
 
-async def test_a_laptop_with_a_gpu_keeps_speech_at_home_while_the_server_answers(
+async def test_a_laptop_with_a_gpu_needs_its_own_speech_only_when_the_server_goes(
     tmp_path: Path, config: Config, script: Script
 ) -> None:
     config = replace(config, settings=Settings(speech_check_s=0.1))
     port = free_port()
     server, listening = await started_speech(port)
-    try:
-        async with Rig(tmp_path, config, script, server=f"ws://127.0.0.1:{port}") as rig:
-            await rig.start(title="Sync")
-            await asyncio.sleep(0.3)
-            assert rig.last_state()["speech"] == "laptop GPU"
-            assert not server.connected.is_set()
-    finally:
+    async with Rig(tmp_path, config, script, server=f"ws://127.0.0.1:{port}") as rig:
+        await rig.send(rig.page, type="brief", title="Sync")
+        assert not rig.hub.own_speech_needed(gpu=True)  # the server comes first
+        await rig.send(rig.page, type="start", title="Sync")
+        await until(lambda: rig.last_state()["speech"] == "server GPU")
+        assert server.connected.is_set() and rig.speech.ws is None  # the laptop is not asked
+        assert not rig.hub.own_speech_needed(gpu=True)
         listening.close()
         await listening.wait_closed()
+        await until(lambda: rig.last_state()["speech"] == "laptop GPU")
+        assert rig.hub.own_speech_needed(gpu=True)
+
+
+class CallSound:
+    """What the hub reads of a call's sound to decide on the laptop's speech service."""
+
+    def __init__(self, option: str) -> None:
+        self.option, self.cpu_ok = option, False
+
+
+def test_the_laptop_speech_service_runs_while_a_call_needs_it_and_a_while_after(
+    tmp_path: Path, config: Config
+) -> None:
+    settings = replace(config.settings, speech_idle_s=0.2)
+    no_server = replace(config, speech=SpeechConfig("ws://127.0.0.1:8790"), settings=settings)
+    hub = Hub(no_server, state=tmp_path)
+    assert not hub.own_speech_needed(gpu=True)
+    hub.form_at = time.monotonic()  # the start form asked for its brief
+    assert not hub.own_speech_needed(gpu=False)  # the CPU waits for you to accept it
+    assert hub.own_speech_needed(gpu=True)  # no server: the models load while you fill it in
+    time.sleep(0.25)
+    assert not hub.own_speech_needed(gpu=True)
+
+    call = CallSound(sound_module.KEEP)
+    hub.sound = cast(sound_module.Sound, call)
+    assert not hub.own_speech_needed(gpu=False)
+    call.cpu_ok = True
+    assert hub.own_speech_needed(gpu=False)
+    call.option = sound_module.SERVER_GPU
+    assert hub.own_speech_needed(gpu=False)  # still within speech_idle_s
+    time.sleep(0.25)
+    assert not hub.own_speech_needed(gpu=False)
+    hub.sound = None
+    hub.kept_sounds.add(cast(sound_module.Sound, CallSound(sound_module.KEEP)))
+    assert hub.own_speech_needed(gpu=True)  # an ended call's kept sound waits for its text
 
 
 async def test_on_battery_with_no_gpu_the_laptop_does_no_speech_work(
