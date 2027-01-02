@@ -31,8 +31,13 @@ class Engine(Protocol):
         out. It keeps state between frames, so each stream gets its own."""
         ...
 
+    def detect(self, pcm: bytes, languages: list[str]) -> tuple[str, float]:
+        """The likeliest of `languages` for a speech piece, and its probability."""
+        ...
+
     def transcribe(self, pcm: bytes, languages: list[str], words: list[str]) -> tuple[str, str]:
-        """Text and language of a speech piece; the language is one of `languages`."""
+        """Text and language of a speech piece; the language is one of `languages`, detected
+        when there are several."""
         ...
 
     def embed(self, pcm: bytes) -> list[float]: ...
@@ -125,14 +130,16 @@ class Models:
 
         return chance
 
+    def detect(self, pcm: bytes, languages: list[str]) -> tuple[str, float]:
+        _, _, probs = self._whisper.detect_language(self._audio(pcm))
+        allowed = [(p, lang) for lang, p in probs if lang in languages] or [(0.0, "en")]
+        probability, language = max(allowed)
+        return language, probability
+
     def transcribe(self, pcm: bytes, languages: list[str], words: list[str]) -> tuple[str, str]:
         audio = self._audio(pcm)
         prompt = ", ".join(words) or None
-        language = languages[0] if len(languages) == 1 else None
-        if language is None:
-            _, _, probs = self._whisper.detect_language(audio)
-            allowed = [(p, lang) for lang, p in probs if lang in languages] or [(0.0, "en")]
-            language = max(allowed)[1]
+        language = languages[0] if len(languages) == 1 else self.detect(pcm, languages)[0]
         if language == "ru" and self._gigaam:
             return self._gigaam(audio), language
         segments, _ = self._whisper.transcribe(

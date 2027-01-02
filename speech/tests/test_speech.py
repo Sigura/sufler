@@ -13,7 +13,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from sufler_speech.engine import FRAME, RATE
-from sufler_speech.server import Cutter, Service
+from sufler_speech.server import RECHECK, Cutter, Piece, Service, Session
 from sufler_speech.voices import Groups, Labels
 
 LOUD, QUIET = 1000, 0
@@ -28,8 +28,14 @@ def tone(seconds: float, level: int) -> bytes:
 class Fake:
     """Stands in for the models: speech is a loud frame, the voice is the sample value."""
 
-    def __init__(self) -> None:
+    def __init__(self, sure: float = 1.0) -> None:
         self.texts: list[str] = []
+        self.sure = sure  # how sure the fake language check is
+        self.checked = 0
+
+    def detect(self, pcm: bytes, languages: list[str]) -> tuple[str, float]:
+        self.checked += 1
+        return languages[0], self.sure
 
     def new_vad(self) -> Callable[[bytes], float]:
         return lambda frame: 1.0 if struct.unpack_from("<h", frame)[0] else 0.0
@@ -201,3 +207,18 @@ def test_end_sends_the_phrase_still_being_said(tmp_path: Path) -> None:
 def test_end_after_a_pause_sends_no_phrase_twice(tmp_path: Path) -> None:
     got = asyncio.run(_end(tmp_path, [b"\x01" + tone(2, 1000) + tone(2, QUIET)]))
     assert [m["type"] for m in got] == ["phrase", "ended", "labelled"]
+
+
+def test_a_voice_sure_of_its_language_is_checked_again_only_every_few_pieces(
+    tmp_path: Path,
+) -> None:
+    async def check_count(engine: Fake, pieces: int) -> int:
+        session = Session(engine, Labels(tmp_path / "labels.json"), ["ru", "en"], [])
+        for n in range(pieces):
+            phrase = await session.phrase(Piece("others", tone(1.5, 1000), n * 2.0, n * 2 + 1.5))
+            assert phrase and phrase["lang"] == "ru" and phrase["voice"] == "v1"
+        return engine.checked
+
+    # Checked at the first piece, kept for the next RECHECK, checked again at the fifth.
+    assert asyncio.run(check_count(Fake(), RECHECK + 2)) == 2
+    assert asyncio.run(check_count(Fake(sure=0.5), RECHECK + 2)) == RECHECK + 2

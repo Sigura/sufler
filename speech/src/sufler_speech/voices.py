@@ -79,8 +79,12 @@ class Groups:
         self.means: dict[str, tuple[list[float], int]] = {}
         self.last: str | None = None
 
+    def nearest(self, vector: list[float]) -> str | None:
+        """The group `vector` would join; None for a new voice."""
+        return _closest(self.means, vector, JOIN_ABOVE)
+
     def assign(self, vector: list[float]) -> str:
-        voice = _closest(self.means, vector, JOIN_ABOVE)
+        voice = self.nearest(vector)
         if voice is not None:
             mean, n = self.means[voice]
             self.means[voice] = (_merge(mean, n, vector), n + 1)
