@@ -416,6 +416,8 @@ class Sound:
             for _, url in self._options():
                 if await self._send_kept(url):
                     return
+            # No service took it: the laptop's own may have to start (Hub.own_speech_needed).
+            self._choose(KEEP)
             await asyncio.sleep(self.check_s)
 
     def _phrase(

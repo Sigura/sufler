@@ -222,3 +222,27 @@ def test_a_voice_sure_of_its_language_is_checked_again_only_every_few_pieces(
     # Checked at the first piece, kept for the next RECHECK, checked again at the fifth.
     assert asyncio.run(check_count(Fake(), RECHECK + 2)) == 2
     assert asyncio.run(check_count(Fake(sure=0.5), RECHECK + 2)) == RECHECK + 2
+
+
+class Coughs(Fake):
+    """Every second piece has no words."""
+
+    def transcribe(self, pcm: bytes, languages: list[str], words: list[str]) -> tuple[str, str]:
+        self.texts.append("")
+        return (
+            ("", languages[0])
+            if len(self.texts) % 2 == 0
+            else super().transcribe(pcm, languages, words)
+        )
+
+
+def test_a_piece_without_words_does_not_use_up_the_known_language(tmp_path: Path) -> None:
+    async def run() -> int:
+        engine = Coughs()
+        session = Session(engine, Labels(tmp_path / "labels.json"), ["ru", "en"], [])
+        for n in range(2 * RECHECK + 1):
+            await session.phrase(Piece("others", tone(1.5, 1000), n * 2.0, n * 2 + 1.5))
+        return engine.checked
+
+    # The first piece is checked; the RECHECK pieces with words after it keep its language.
+    assert asyncio.run(run()) == 1

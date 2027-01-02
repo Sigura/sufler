@@ -385,6 +385,22 @@ async def test_a_hub_restarted_while_a_call_waits_for_its_kept_sound_goes_on_wai
         assert not rig.hub.meeting  # it does not start listening again
 
 
+async def test_kept_sound_no_service_takes_after_a_restart_needs_the_laptop_speech_service(
+    tmp_path: Path, config: Config, script: Script
+) -> None:
+    config = replace(config, settings=Settings(speech_check_s=0.1))
+    async with Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=False)) as rig:
+        await rig.send(rig.page, type="start", title="Sync")
+        assert len(await kept_spans(rig)) == 1
+        await rig.stop()
+    restarted = Rig(tmp_path, config, script, machine=Machine(gpu=False, mains=False))
+    async with restarted as rig:
+        assert rig.hub.kept_sounds
+        await until(lambda: rig.hub.own_speech_needed(gpu=True))
+        assert rig.hub.speech_nudge.is_set()
+        assert rig.hub.speech_option != sound_module.KEEP  # not taken for a live call's option
+
+
 async def test_a_call_made_private_later_deletes_the_sound_kept_before(
     tmp_path: Path, config: Config, script: Script
 ) -> None:

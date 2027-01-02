@@ -221,8 +221,9 @@ class Session:
         )
         languages, detected = self.languages, None
         known = self.known.get(near or "")
-        if len(languages) > 1 and near and known and known[1] < RECHECK:
-            languages, self.known[near] = [known[0]], (known[0], known[1] + 1)
+        reused = known if len(languages) > 1 and near and known and known[1] < RECHECK else None
+        if reused:
+            languages = [reused[0]]
         elif len(languages) > 1:
             detected = await asyncio.to_thread(self.engine.detect, piece.pcm, languages)
             languages = [detected[0]]
@@ -231,6 +232,9 @@ class Session:
         )
         if not text:
             return None
+        if reused and near:
+            # Only a piece with words counts: coughs would use up the recheck unheard.
+            self.known[near] = (reused[0], reused[1] + 1)
         voice, suggest = "me", None
         if others:
             voice = self.groups.assign(vector) if vector is not None else self.groups.last or ""

@@ -424,6 +424,8 @@ class Hub:
             self.done = {"type": "done", "profile": meeting.profile, "waiting": True}
             self._broadcast(self.done)
 
+        # An ended call's option only tells `sufler serve` to look again, not the next call's page.
+        sound.on_option = lambda option: self.speech_nudge.set()
         self.kept_sounds.add(sound)
 
         async def later() -> None:
