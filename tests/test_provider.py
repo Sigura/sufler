@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, batched
+from conftest import LOCAL, OUTSIDE, Script, batched, logged
 
 from sufler import config as config_module
 from sufler.config import ConfigError, Profile, ProviderConfig
@@ -173,14 +173,14 @@ async def test_a_removed_tile_closes_its_running_stream(meeting: Meeting) -> Non
     meeting.dismiss("gone", "12:00:02.0")
     assert await asyncio.to_thread(stopped.wait, 3)
     shown = len(sent)
-    await asyncio.sleep(0.05)
+    await asyncio.gather(*meeting.gathered.tasks, return_exceptions=True)
     # The page drops the half it showed, and nothing comes after.
     assert len(sent) == shown and sent[-1] == {
         "type": "details_text",
         "tile": "gone",
         "clear": True,
     }
-    calls = [e for e in read_log(meeting.log.path) if e["type"] == "call"]
+    calls = logged(meeting.log.path, "call")
     assert [(c["stage"], c.get("cancelled")) for c in calls] == [("details", True)]
 
 

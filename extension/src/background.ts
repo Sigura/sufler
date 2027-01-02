@@ -2,6 +2,8 @@
 // they read to the local hub. Nothing is read from a tab you did not bind (code-13), and nothing
 // from a call app (code-12).
 
+// As tasks.BLOCKED_HOSTS, which the hub enforces too, and cli.DEFAULT_PORT
+// (test_extension.py checks both, and the other values copied from the hub).
 const BLOCKED_HOSTS = ["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"];
 const DEFAULT_PORT = 8765;
 
@@ -88,7 +90,13 @@ async function openSocket(): Promise<WebSocket> {
     });
   };
   ws.onclose = () => {
-    if (socket === ws) socket = null;
+    if (socket !== ws) return;
+    socket = null;
+    // A picture the hub refused as too large, or a hub that stopped, gets no reply: say so now.
+    for (const [id, resolve] of waiting) {
+      waiting.delete(id);
+      resolve({ error: "the Sufler hub closed the connection" });
+    }
   };
   ws.send(JSON.stringify({ hello: "extension" }));
   socket = ws;
@@ -189,6 +197,20 @@ async function inject(tabId: number, nonce: string): Promise<void> {
 async function unbind(tabId: number): Promise<void> {
   await chrome.storage.session.remove("bound");
   await badge("", "bind this tab", tabId);
+  await stopReading(tabId);
+}
+
+// A page that left the site or was closed takes no script, and its reader went with it.
+async function stopReading(tabId: number): Promise<void> {
+  await chrome.scripting
+    .executeScript({
+      target: { tabId },
+      func: () => {
+        const stop = (globalThis as { suflerStop?: () => void }).suflerStop;
+        if (stop) stop();
+      },
+    })
+    .catch((e: Error) => console.info(`Sufler: no reader to stop in tab ${tabId}: ${e.message}`));
 }
 
 async function bind(tab: chrome.tabs.Tab): Promise<void> {
@@ -202,8 +224,11 @@ async function bind(tab: chrome.tabs.Tab): Promise<void> {
     await badge("no", "this page is not read", tab.id);
     return;
   }
-  // Only one tab is bound: the one bound before loses its badge.
-  if (current) await badge("", "bind this tab", current.tab);
+  // Only one tab is bound: the one bound before loses its badge and its reader.
+  if (current) {
+    await badge("", "bind this tab", current.tab);
+    await stopReading(current.tab);
+  }
   const nonce = crypto.randomUUID();
   const b: Bound = { tab: tab.id, origin: new URL(tab.url).origin, nonce };
   await chrome.storage.session.set({ bound: b });
@@ -214,20 +239,32 @@ async function bind(tab: chrome.tabs.Tab): Promise<void> {
 
 // Shown inside the page, in a closed shadow root so the page's styles don't touch it; the text is
 // copied while the page still has the focus the hotkey left it.
-function showCopied(text: string, error: string, note = ""): void {
-  const host = document.createElement("div");
-  const root = host.attachShadow({ mode: "closed" });
-  const box = document.createElement("div");
-  box.style.cssText =
-    "position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:420px;padding:10px 14px;" +
-    "background:#1f2937;color:#f9fafb;font:13px/1.4 sans-serif;border-radius:8px;white-space:pre-wrap;" +
-    "max-height:40vh;overflow:auto;box-shadow:0 4px 16px rgba(0,0,0,.3)";
-  root.append(box);
-  document.documentElement.append(host);
+// One toast per page: "reading" stays until the answer takes its place.
+function showCopied(text: string, error: string, note = "", pending = false): void {
+  const g = globalThis as { suflerToast?: { host: HTMLElement; box: HTMLElement; timer: number } };
+  let t = g.suflerToast;
+  if (!t || !t.host.isConnected) {
+    const host = document.createElement("div");
+    const root = host.attachShadow({ mode: "closed" });
+    const box = document.createElement("div");
+    box.style.cssText =
+      "position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:420px;padding:10px 14px;" +
+      "background:#1f2937;color:#f9fafb;font:13px/1.4 sans-serif;border-radius:8px;white-space:pre-wrap;" +
+      "max-height:40vh;overflow:auto;box-shadow:0 4px 16px rgba(0,0,0,.3)";
+    root.append(box);
+    document.documentElement.append(host);
+    t = g.suflerToast = { host, box, timer: 0 };
+  }
+  const toast = t;
+  clearTimeout(toast.timer);
   const done = (note: string) => {
-    box.textContent = note;
-    setTimeout(() => host.remove(), 5000);
+    toast.box.textContent = note;
+    toast.timer = setTimeout(() => toast.host.remove(), 5000) as unknown as number;
   };
+  if (pending) {
+    toast.box.textContent = note;
+    return;
+  }
   if (error) return done(`Sufler: ${error}`);
   if (note) return done(note);
   navigator.clipboard.writeText(text).then(
@@ -342,8 +379,8 @@ async function capture(tabId: number, windowId: number): Promise<{ image: string
   return prepare(tabId, await chrome.tabs.captureVisibleTab(windowId, { format: "png" }));
 }
 
-async function toast(tabId: number, text: string, error: string, note = ""): Promise<void> {
-  await chrome.scripting.executeScript({ target: { tabId }, func: showCopied, args: [text, error, note] });
+async function toast(tabId: number, text: string, error: string, note = "", pending = false): Promise<void> {
+  await chrome.scripting.executeScript({ target: { tabId }, func: showCopied, args: [text, error, note, pending] });
 }
 
 async function copyText(tab: chrome.tabs.Tab): Promise<void> {
@@ -351,7 +388,18 @@ async function copyText(tab: chrome.tabs.Tab): Promise<void> {
     await badge("no", "this page is not read", tab.id);
     return;
   }
+  // The text is copied and shown by a script in the page: without one the model's reading is lost.
+  const scripted = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => true }).then(
+    () => true,
+    () => false,
+  );
+  if (!scripted) {
+    await badge("no", "this page takes no script: its text cannot be copied", tab.id);
+    return;
+  }
   const shot = await capture(tab.id, tab.windowId);
+  // After the capture, or the notice would be in the picture.
+  await toast(tab.id, "", "", "Sufler is reading the text…", true);
   const id = crypto.randomUUID();
   const reply = new Promise<{ text?: string; error?: string }>((resolve) => {
     waiting.set(id, resolve);
@@ -392,12 +440,17 @@ chrome.commands.onCommand.addListener((command, tab) => {
   if (command === "screenshot" && tab) void screenshot(tab);
 });
 
-chrome.runtime.onMessage.addListener((msg, sender) => {
-  void bound().then((b) => {
+// The reply says whether the task reached the hub, so the content script sends it again if not.
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  void bound().then(async (b) => {
     const url = sender.tab?.url ?? "";
-    if (!b || sender.tab?.id !== b.tab || sender.id !== chrome.runtime.id || blocked(url)) return;
-    if (msg?.type === "task") void send({ ...msg, url, title: sender.tab?.title ?? "" }, b.tab);
+    if (!b || sender.tab?.id !== b.tab || sender.id !== chrome.runtime.id || blocked(url) || msg?.type !== "task") {
+      reply(false);
+      return;
+    }
+    reply((await send({ ...msg, url, title: sender.tab?.title ?? "" }, b.tab)) === "");
   });
+  return true;
 });
 
 // Leaving the site in the bound tab, or closing it, unbinds it. A page that only changes its

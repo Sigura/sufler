@@ -33,7 +33,7 @@ An interview type is a pack. `Data Scientist` is the default and comes with Sufl
 |---|---|
 | Subjects | statistics, experiments, machine learning, metrics, SQL, Python and pandas, case questions |
 | Skills | `plain`, `coding` (Python and SQL), `estimate`, `behaviour`, `case` |
-| Checker | runs Python and SQL on the examples from the task |
+| Checker | a model checks Python and SQL against the examples from the task; no code runs |
 
 ## Subject documents
 
@@ -108,6 +108,6 @@ Each new skill starts from a scenario, as each piece does.
 | Outline keeper | small, fast | none |
 | Answer writer | strong | knowledge base lookup |
 | Searcher | small | internet search, interview and personal profiles only |
-| Code checker | local | lint, and a run in the in-memory sandbox; nothing else |
+| Code checker | strong | none: it reads the code and the examples, and runs nothing |
 | Summariser | local | none |
 | Pack drafter | local | none |

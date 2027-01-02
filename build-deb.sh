@@ -350,22 +350,6 @@ Terminal=false
 Categories=Office;
 DESKTOP
 
-cat > "$STAGE/usr/share/applications/${PKG_NAME}-meet.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Sufler Meet
-Comment=Google Meet in the browser's Sufler profile
-Exec=/opt/${PKG_NAME}/bin/${PKG_NAME} meet %u
-Icon=camera-web
-Terminal=false
-Categories=Office;
-Actions=teams;
-
-[Desktop Action teams]
-Name=Microsoft Teams
-Exec=/opt/${PKG_NAME}/bin/${PKG_NAME} meet teams
-DESKTOP
-
 MAINTAINER="$(git config user.name 2>/dev/null || true) <$(git config user.email 2>/dev/null || true)>"
 [[ "$MAINTAINER" == " <>" || "$MAINTAINER" == *"<>" || "$MAINTAINER" == " <"* ]] && MAINTAINER="Unknown <unknown@example.com>"
 cat > "$STAGE/DEBIAN/control" <<CONTROL
@@ -422,8 +406,9 @@ check_pkg "Architecture matches this machine (${PKG_ARCH})" '[[ "$PKG_ARCH" == "
 check_pkg "Launcher is in the package (${LAUNCHER#.})" '[[ -n "$LAUNCHER" ]]'
 check_pkg "Menu entry is in the package (${DESKTOP_ENTRY#.})" '[[ -n "$DESKTOP_ENTRY" ]]'
 check_pkg "Hub is in the package" 'grep -q "/lib/${PKG_NAME}/hub.py$" <<<"$PKG_FILES"'
-check_pkg "Compiled page is in the package" 'grep -q "/lib/${PKG_NAME}/web/page.js$" <<<"$PKG_FILES"'
-for module in common coding debug; do
+# Every page module tsc compiles, page.js first among them.
+for module in web/*.ts; do
+    module="$(basename "$module" .ts)"
     check_pkg "Page module ${module}.js is in the package" "grep -q \"/lib/\${PKG_NAME}/web/${module}.js\$\" <<<\"\$PKG_FILES\""
 done
 check_pkg "Diagram renderer is in the package" 'grep -q "/lib/${PKG_NAME}/web/mermaid.js$" <<<"$PKG_FILES"'

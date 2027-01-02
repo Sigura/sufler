@@ -7,6 +7,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import subprocess
 import textwrap
 from dataclasses import replace
@@ -14,13 +15,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, make_config
+from conftest import LOCAL, OUTSIDE, Script, logged, make_config, until
+from hub_rig import Rig
 from PIL import Image
-from test_hub import Rig
 from websockets.exceptions import InvalidStatus
 
+from sufler import cli, gathered, images, limits, tasks, writer
 from sufler import config as config_module
-from sufler import images, limits, tasks
 from sufler import provider as provider_module
 from sufler.config import Config, ConfigError, Profile, ProviderConfig
 from sufler.images import image_pieces, join_strips
@@ -72,15 +73,8 @@ def vision_config(tmp_path: Path, *providers: ProviderConfig) -> Config:
 
 
 def events(rig: Rig, kind: str) -> list[dict[str, Any]]:
-    return [m for m in rig.messages if m.get("type") == kind]
-
-
-async def until(check: Any, seconds: float = 5) -> None:
-    for _ in range(int(seconds / 0.05)):
-        if check():
-            return
-        await asyncio.sleep(0.05)
-    raise AssertionError("timed out")
+    """The call's logged events of one type: task and call events do not go to the page."""
+    return logged(rig.hub.meeting.log.path, kind) if rig.hub.meeting else []
 
 
 def test_the_hub_lets_in_the_extension_the_manifest_key_names() -> None:
@@ -487,6 +481,10 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
     assert hidden["hidden"] >= 10
     assert hidden["editor"] == "textarea" and hidden["code"].startswith("def two_sum")
     assert hidden["focus"] == "textarea answer"
+    # Read once when bound, and again when bound anew after an unbind, with nothing changed.
+    rebound = [t for t in tasks_by_page["hidden.html?rebind"] if t["source"] == "extension"]
+    assert len(rebound) == 2, rebound
+    assert steps["rebound hidden.html?rebind"]["unboundReads"] == 0
 
     assert steps["copied hidden.html?copy"]["clip"] == "Problem 2. Shortest subarray."
     assert "hidden.html?copy" not in tasks_by_page  # copied for you, not made part of the task
@@ -494,3 +492,17 @@ async def test_the_extension_reads_the_bound_tab_in_chromium(
     assert "hidden.html?front" not in tasks_by_page  # the tab in front while the bound one changed
     assert steps["call app monaco.html"]["badge"] == "no"  # code-12
     assert not [t for t in events(rig, "task") if "meet.google.com" in t["url"]]
+
+
+def test_values_the_extension_and_the_page_share_with_the_hub_match() -> None:
+    def const(path: str, name: str) -> str:
+        found = re.search(rf"const {name}\b[^=]*= ([^;]+);", (ROOT / path).read_text())
+        assert found, f"{name} in {path}"
+        return found[1]
+
+    background = "extension/src/background.ts"
+    assert json.loads(const(background, "BLOCKED_HOSTS")) == list(tasks.BLOCKED_HOSTS)
+    assert int(const(background, "MIN_FONT_PX")) == images.MIN_FONT_PX
+    assert int(const(background, "DEFAULT_PORT")) == cli.DEFAULT_PORT
+    assert tuple(json.loads(const("web/done.ts", "MARKS"))) == writer.RATINGS
+    assert int(const("web/page.ts", "ORDER_WAIT_MS")) == round(gathered.ORDER_WAIT_S * 1000)

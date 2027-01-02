@@ -7,6 +7,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING
 
+from .config import SpeechConfig
 from .events import Event, ms_since, spawn
 
 if TYPE_CHECKING:
@@ -73,20 +74,27 @@ class Subtitles:
         if not m.gate:
             return
         read = m.config.read
+        if event.get("speaker") != "others" or event.get("lang", "en") == read:
+            return
+        # Loaded at the first phrase that needs it: a call all in your language loads no
+        # model. That phrase may come late; the next ones find the model ready.
         if not self._warmed:
             self._warmed = True
-            languages = m.config.speech.languages if m.config.speech else ("en", "ru")
+            languages = (m.config.speech or SpeechConfig("")).languages
             sources = [lang for lang in languages if lang != read]
             if m.realtime:
                 self._warming = asyncio.create_task(m.gate.warm(sources, read))
             else:
                 await m.gate.warm(sources, read)
-        if event.get("speaker") != "others" or event.get("lang", "en") == read:
-            return
         if not m.realtime:
             await self._translate(event)
             return
         spawn(self._translate(event), self.tasks)
+
+    def stop_warming(self) -> None:
+        """At the call's end: no model of another source language loads after it."""
+        if self._warming:
+            self._warming.cancel()
 
     async def _translate(self, event: Event) -> None:
         """Past translation_wait_s the phrase keeps no translation: a late one is dropped."""
@@ -96,7 +104,7 @@ class Subtitles:
         wait = m.config.settings.translation_wait_s
         try:
             text = await asyncio.wait_for(
-                m.gate.translate(event["text"], event.get("lang", "en"), m.config.read),
+                m.gate.translate(event["text"], event.get("lang", "en"), m.config.read, wait),
                 wait,
             )
         except TimeoutError:

@@ -44,12 +44,6 @@ export function patch(box: HTMLElement, parts: Part[]): void {
   for (const n of old.values()) n.remove();
 }
 
-// Moving the same tiles back into place would still drop a selection or focus inside them.
-export function place(into: HTMLElement, boxes: HTMLElement[]): void {
-  const now = into.children;
-  if (boxes.length !== now.length || boxes.some((b, i) => b !== now[i])) into.replaceChildren(...boxes);
-}
-
 // The header wraps on a narrow window: a panel that opens below it starts at its bottom.
 export function underHeader(): string {
   return `${document.querySelector("header")?.getBoundingClientRect().bottom ?? 52}px`;

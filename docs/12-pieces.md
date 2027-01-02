@@ -12,11 +12,11 @@ Each piece is useful alone and ends with its scenarios passing.
 | 5. Coding tasks: capture from the bound task source by screenshot and selection, tabs, solving, checker | the coding space | code-01 to code-11, code-14, win-13, win-18, win-19 |
 | 5b. Coding page extension (optional), needs piece 5 | the task and the whole code read from the bound tab, each change sent to the hub, your code compared with the checked solution | code-12, code-13, code-15, code-16, code-17 |
 | 6. Subtitles and two-language cards | live translation of others' speech | tr-01 to tr-06, tr-09 |
-| 7. Capture service and speech service | text from sound for every app and mixed-language calls, selection, screenshot, the sound check, the warning when the window sits on the meeting screen | cap-01, cap-02, cap-04, cap-06, cap-07, cap-08, tr-07, ans-03, win-06 |
+| 7. Capture service and speech service | text from sound for every app and mixed-language calls, selection, screenshot, the sound check | cap-01, cap-02, cap-04, cap-06, cap-07, cap-08, tr-07, ans-03 |
 | 8. Knowledge base, summary, Telegram | Markdown files, index, search | sto-01, sto-02, kb-01 to kb-05, kb-07 to kb-10, ui-02, ui-04, tr-08, arch-03 |
 | 9. Packs, interview types, subject documents with tags, the signals that size the tiles, the "next" forecast, search, the Interview and Personal profiles | tuned meetings, rehearsal on a recording | pack-01 to pack-09, ans-04, ans-09, ans-10, ans-12, win-12, win-14, flow-01, flow-02 |
 | 10. Voice groups | Person 1, 2, 3 per meeting, your labels, saved labels as suggestions | ppl-01, ppl-02 |
-| 11. Wayland | the Desktop interface for Plasma 6 | way-01 |
+| 11. Wayland | the same Sufler on Plasma 6, with no display server calls | way-01 |
 | 12. Preparation: likely questions, the brief, rehearsal with a model as interviewer, the score | a call you come to prepared | prep-01 to prep-05 |
 
 Order since 2026-12-30: 0, 1, 2, then 7 and 10, then 3 onward. Meeting text comes from sound only; the optional extension of piece 5b reads the coding task page only. Piece 5 ends on its own scenarios without 5b. Pieces 1 and 2 are built. Pieces 7 and 10 are built: the page's sound controls pass a browser test with a stand-in speech engine, and the caption and extension code is removed from the repository. They wait for a run with the real models and a test in real calls.
@@ -57,12 +57,12 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 | 1 | 5/5 | exit | 5 real calls | ⬜ | waits for a run with the real models |
 | 2. Meeting helper | 1/3 | piece 3 | window, presets, cards | 🟡 | tile desk, presets, level-2 details, answers prepared (#9), Mermaid diagrams in level-2 details; no answer card yet |
 | 2 | 2/3 | piece 4 | gather, divide, pin, dismiss | ✅ | dismiss spreads, near duplicates merge, order (#14) |
-| 2 | 3/3 | piece 6, part 1 | subtitle strip | 🔨 | live translation by any provider or a text2audio model (#35); GigaChat by default, nllb as fallback |
-| 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | 🔨 | extension: bound tab, visible text, editor code, where you work, screenshot through a vision model; laptop checks for capture and selection; coding view with tabs, versions, streamed solution and your code against it; no checker, no column view (win-19) |
+| 2 | 3/3 | piece 6, part 1 | subtitle strip | 🟡 | live translation by any provider or a text2audio model (#35); GigaChat by default, nllb as fallback |
+| 3. Interview helper | 1/4 | pieces 5, 5b | coding tasks, extension | 🟡 | extension: bound tab, visible text, editor code, where you work, screenshot through a vision model; coding view with tabs, versions, streamed solution and your code against it; no checker, no column view (win-19) |
 | 3 | 2/4 | piece 8 | knowledge base | 🟡 | index, search, `sufler add`, lookup log (#5, #6, #12, #13); no Telegram |
 | 3 | 3/4 | piece 9 | packs, signals | 🟡 | Data Scientist pack, type changed during the call, signals size the tiles, the Interview profile; no Personal profile |
 | 3 | 4/4 | piece 12 | preparation | 🟡 | brief, series by tag or title (#15); no likely questions, no rehearsal |
-| 4. Rest | 1/1 | pieces 6 part 2, 11 | two-language cards, Wayland | 🔨 | two-language cards: a card's line in the language the others speak, through the subtitle strip's translators; `Say it in English` (tr-06) and Wayland not yet |
+| 4. Rest | 1/1 | pieces 6 part 2, 11 | two-language cards, Wayland | 🟡 | two-language cards: a card's line in the language the others speak, through the subtitle strip's translators; `Say it in English` (tr-06) not yet; Wayland needs no code of its own and waits for way-01 on Plasma 6 |
 | Next | 1–7/12 | tasks 1 to 7 | matching, answers, sources, kb module, lookup log, tiles, series | ✅ | #8 to #16 |
 | Next | 8/12 | task 8, step 1 | order of speech options | ✅ | server GPU, laptop GPU, laptop CPU on mains, move without stopping the call (#17) |
 | Next | 9/12 | task 8, step 2 | kept sound | ✅ | encrypted, transcribed later, calls that wait for their text (#17) |
@@ -73,11 +73,11 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 | Milestone | ✅ | 🟡 | 🔨 | ⬜ | Tasks |
 |---|---|---|---|---|---|
 | 1. Live transcript | 2 | 2 | | 1 | 5 |
-| 2. Meeting helper | 1 | 1 | 1 | | 3 |
-| 3. Interview helper | | 3 | 1 | | 4 |
-| 4. Rest | | | | 1 | 1 |
+| 2. Meeting helper | 1 | 2 | | | 3 |
+| 3. Interview helper | | 4 | | | 4 |
+| 4. Rest | | 1 | | | 1 |
 | Next | 11 | 1 | | | 12 |
-| All | 14 | 7 | 2 | 2 | 25 |
+| All | 14 | 10 | | 1 | 25 |
 
 ## Open questions
 
@@ -97,15 +97,12 @@ State on 2027-01-01, from the pieces above, the tasks on the Requests page and t
 - That a browser window in app mode can be kept from taking the keyboard on Plasma 5.27.
 - That the headphone monitor source records cleanly next to the microphone on this laptop.
 - That the phone's browser lets a page vibrate. iPhone browsers may not.
-- Everything on the Wayland page.
+- way-01 on a Plasma 6 Wayland session (see the Wayland page).
 - That Monaco's full text can be read from an extension in the laptop's own browser. In Playwright's Chromium it is, with a script inside the page (tests/test_extension.py), as are CodeMirror 6 and Ace.
-- That the primary selection holds all the code after Ctrl+A in Monaco. Run `scripts/laptop-check-selection.sh` on the laptop.
-- That a window can be captured while another one covers it on Plasma 5.27. Run `scripts/laptop-check-covered.sh` on the laptop; in the container a covered window was captured whole and a minimized one not at all.
 - That the test browser can map meet.google.com, teams.microsoft.com and zoom.us to the local test server.
 - That the browser's one-tab permission keeps the extension reading the bound tab while another window is active. In Playwright's Chromium it goes on reading while another tab is in front; another window on the laptop is not checked.
-- That a screenshot of the bound source can be taken and compared every 2 seconds without a delay you notice. Run `scripts/laptop-check-shot-interval.sh` on the laptop.
 - That cutting a piece at the quietest point near 6 seconds keeps words whole and the speech text as good as on full phrases.
 - That search over 10,000 files stays under 0.2 seconds on the laptop, and that the first index of them is built in an acceptable time.
 - Real delays and costs of any step.
 
-Checked in a container on Ubuntu 24.04: KWin starts on a virtual display; `wmctrl`, `xdotool`, `xclip` and a screenshot work there; a file played into a virtual PulseAudio device is recorded from its monitor. PipeWire's own session manager did not start in the container, so tests there use PulseAudio.
+Checked in a container on Ubuntu 24.04: KWin starts on a virtual display; a file played into a virtual PulseAudio device is recorded from its monitor. PipeWire's own session manager did not start in the container, so tests there use PulseAudio.

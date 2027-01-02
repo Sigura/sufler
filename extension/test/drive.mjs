@@ -90,7 +90,8 @@ for (const name of ["monaco", "codemirror", "ace"]) {
   const page = await open(url);
   say("bound", { url, badge: await bind(url) });
   await sleep(1500);
-  // Another tab in front: the bound one is still read, without a new click.
+  // Another tab in front, without a new click. A real browser pauses the hidden tab's reads until
+  // it shows again; Playwright keeps every tab visible, so here the edits arrive at once.
   const other = await context.newPage();
   await other.goto(`${base}/hidden.html?front`);
   await other.bringToFront();
@@ -146,6 +147,30 @@ for (const name of ["monaco", "codemirror", "ace"]) {
   await page.focus("#answer");
   await sleep(2500);
   say("hidden", { url });
+  await page.close();
+}
+
+{
+  // Bound again after an unbind: the page is read at once, though nothing on it changed.
+  const url = `${base}/hidden.html?rebind`;
+  const page = await open(url);
+  await bind(url);
+  await sleep(1500);
+  await bind(url); // the same tab again unbinds it
+  await sleep(500);
+  // Unbound, the page is not read: a change sends the worker nothing.
+  await worker.evaluate(() => {
+    globalThis.suflerTasks = 0;
+    chrome.runtime.onMessage.addListener((m) => {
+      if (m?.type === "task") globalThis.suflerTasks += 1;
+    });
+  });
+  await page.evaluate(() => document.body.append("Changed while unbound."));
+  await sleep(1500);
+  const unboundReads = await worker.evaluate(() => globalThis.suflerTasks);
+  await bind(url);
+  await sleep(1500);
+  say("rebound", { url, unboundReads });
   await page.close();
 }
 

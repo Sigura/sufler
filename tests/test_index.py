@@ -15,7 +15,7 @@ from typing import Any
 
 import call_5
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, batched, make_config, say
+from conftest import LOCAL, OUTSIDE, Script, batched, logged, make_config, say
 
 from sufler import brief as brief_module
 from sufler import cli
@@ -251,7 +251,7 @@ def every_phrase(meeting: Meeting) -> None:
 
 
 def lookups(meeting: Meeting) -> list[dict[str, Any]]:
-    return [e for e in read_log(meeting.log.path) if e["type"] == "lookup"]
+    return logged(meeting.log.path, "lookup")
 
 
 async def test_a_search_takes_the_section_titles_and_the_last_three_phrases(

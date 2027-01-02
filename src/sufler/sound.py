@@ -21,9 +21,11 @@ from websockets.exceptions import ConnectionClosed
 
 from .config import Machine, Settings, SpeechConfig, this_machine
 
-RATE = 16000
+RATE = 16000  # as the speech service has it, with the stream bytes MIC and OTHERS
 CHUNK = RATE * 2 // 10  # 100 ms of 16-bit samples
 RETRY_S = 2
+# A recorder that ended on its own starts again after 1 s, doubling while it keeps dying.
+RECORDER_RETRY_S, RECORDER_RETRY_MAX_S, RECORDER_UP_S = 1.0, 60.0, 30.0
 END_WAIT_S = 30
 # How often a call on a lesser option looks for a better one, and whether it may stay.
 OPEN_S = 5
@@ -36,12 +38,13 @@ KEEP, OFF = "keep", "off"
 
 
 def options(config: SpeechConfig, machine: Machine) -> list[tuple[str, str]]:
-    """The speech services to use, best first, as (option, url): the laptop's own GPU, then the
-    server while it answers, then the laptop's CPU. On battery the laptop's CPU does no speech
-    work, unless settings.json allows it."""
-    found = [(LAPTOP_GPU, config.url)] if config.url and machine.gpu else []
-    if config.server:
-        found.append((SERVER_GPU, config.server))
+    """The speech services to use, best first, as (option, url): the server while it answers,
+    then the laptop's own GPU, then the laptop's CPU. The laptop's service loads its models only
+    while no server takes the call (Hub.own_speech_needed). On battery the laptop's CPU does no
+    speech work, unless settings.json allows it."""
+    found = [(SERVER_GPU, config.server)] if config.server else []
+    if config.url and machine.gpu:
+        found.append((LAPTOP_GPU, config.url))
     if config.url and not machine.gpu and machine.cpu_allowed:
         found.append((LAPTOP_CPU, config.url))
     return found
@@ -126,16 +129,15 @@ class Kept:
 
     def read(self, path: Path) -> Iterator[bytes]:
         """Each chunk as the stream's byte and its samples. A hub killed in the middle of a
-        write leaves a cut last record: it is skipped."""
-        data = path.read_bytes()
-        at = 0
-        while at + 16 <= len(data):
-            size = int.from_bytes(data[at : at + 4], "big")
-            nonce, sealed = data[at + 4 : at + 16], data[at + 16 : at + 16 + size]
-            if len(sealed) < size:
-                return
-            yield self.aead.decrypt(nonce, sealed, path.name.encode())
-            at += 16 + size
+        write leaves a cut last record: it is skipped. Read record by record: an hour of both
+        streams is about 230 MB."""
+        with path.open("rb") as file:
+            while len(head := file.read(16)) == 16:
+                size = int.from_bytes(head[:4], "big")
+                sealed = file.read(size)
+                if len(sealed) < size:
+                    return
+                yield self.aead.decrypt(head[4:], sealed, path.name.encode())
 
     def forget(self) -> None:
         self.close_span()
@@ -175,7 +177,6 @@ class Sound:
         paused: Callable[[], bool] = lambda: False,
         recorder: Callable[[str], list[str]] = parec,
         machine: Callable[[], Machine] = this_machine,
-        private: Callable[[], bool] = lambda: False,
         on_option: Callable[[str], None] = lambda option: None,
         kept: Kept | None = None,
         on_kept: Callable[[datetime, list[tuple[dict[str, Any], datetime]]], None] = (
@@ -193,7 +194,7 @@ class Sound:
         self.wake = asyncio.Event()
         self.config, self.words = config, words
         self.on_phrase, self.on_trouble, self.paused = on_phrase, on_trouble, paused
-        self.recorder, self.machine, self.private = recorder, machine, private
+        self.recorder, self.machine = recorder, machine
         self.on_option, self.kept, self.on_kept = on_option, kept, on_kept
         self.option = ""
         self.ws: ClientConnection | None = None
@@ -201,6 +202,9 @@ class Sound:
         # the session's number, so two people never share a name. `live` is the session that
         # takes the call's sound now.
         self.sessions = self.live = 0
+        # Each voice's [mean, count] from its session's `ended`, by the voice's name here: a label
+        # given after that service stopped still finds the voice. In memory only.
+        self.prints: dict[str, list[Any]] = {}
         self.sending: asyncio.Task[bool] | None = None
         self.stopping = False
         self.procs: list[asyncio.subprocess.Process] = []
@@ -241,19 +245,13 @@ class Sound:
     async def _run(self) -> None:
         streams = {MIC: self.config.mic, OTHERS: self.config.others}
         for device in streams.values():
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    *self.recorder(device),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-            except OSError as exc:
-                self.on_trouble(f"Cannot record {device}: {exc}")
+            proc = await self._record(device)
+            if not proc:
                 return
             self.procs.append(proc)
         pumps = [
-            asyncio.create_task(self._pump(n, proc))
-            for n, proc in zip(streams, self.procs, strict=True)
+            asyncio.create_task(self._pump(n, device, proc))
+            for (n, device), proc in zip(streams.items(), self.procs, strict=True)
         ]
         try:
             while not self.ended.is_set() and not self.stopping:
@@ -267,7 +265,7 @@ class Sound:
                         name == LAPTOP_CPU for name, _ in options(self.config, self.machine())
                     )
                     self._ask(cpu and not self.cpu_ok and not self.cpu_declined)
-                    self._choose(OFF if self.private() else KEEP)
+                    self._choose(KEEP if self.kept else OFF)
                     self.wake.clear()
                     with contextlib.suppress(TimeoutError):
                         await asyncio.wait_for(self.wake.wait(), RETRY_S)
@@ -346,13 +344,31 @@ class Sound:
         self.drains.add(task)
         task.add_done_callback(self.drains.discard)
 
+    async def _kept_text(
+        self,
+        ws: ClientConnection,
+        start: datetime,
+        session: int,
+        phrases: list[tuple[dict[str, Any], datetime]],
+    ) -> bool:
+        """The phrases of one kept span as the service writes them; True once it is over."""
+        async for raw in ws:
+            msg = json.loads(raw)
+            if msg.get("type") == "phrase":
+                phrases.append(self._phrase(msg, start, session))
+            elif msg.get("type") == "ended":
+                self._keep_prints(msg, session)
+                return True
+        return False
+
     async def _send_kept(self, url: str) -> bool:
         """Sends each kept span to the service at `url` in a session of its own and hands its
         text to `on_kept`; a span is deleted once its text is there. A span that cannot be
         decrypted (the key was replaced) can never have text: it is deleted and passed to
         `on_lost`. True when none is left."""
         assert self.kept
-        for path in self.kept.spans():
+        # Newest first: what was said last matters most to the call still running.
+        for path in reversed(self.kept.spans()):
             opened = await self._open([(KEEP, url)], quiet=True)
             if not opened:
                 return False
@@ -360,17 +376,14 @@ class Sound:
             self.sessions += 1
             session, start = self.sessions, started(path)
             phrases: list[tuple[dict[str, Any], datetime]] = []
+            # Replies are read while the span is still sent: unread ones would fill the socket
+            # on a long span and hold the service.
+            receiving = asyncio.create_task(self._kept_text(ws, start, session, phrases))
             try:
                 for record in self.kept.read(path):
                     await ws.send(record)
                 await ws.send(json.dumps({"type": "end"}))
-                async for raw in ws:
-                    msg = json.loads(raw)
-                    if msg.get("type") == "phrase":
-                        phrases.append(self._phrase(msg, start, session))
-                    elif msg.get("type") == "ended":
-                        break
-                else:
+                if not await receiving:
                     return False
             except (OSError, ConnectionClosed):
                 return False
@@ -379,6 +392,9 @@ class Sound:
                 self.kept.drop(path)
                 continue
             finally:
+                receiving.cancel()
+                # Its failure, if any, is the one handled above.
+                await asyncio.gather(receiving, return_exceptions=True)
                 await ws.close()
             self.on_kept(start, phrases)
             self.kept.drop(path)
@@ -404,6 +420,8 @@ class Sound:
             for _, url in self._options():
                 if await self._send_kept(url):
                     return
+            # No service took it: the laptop's own may have to start (Hub.own_speech_needed).
+            self._choose(KEEP)
             await asyncio.sleep(self.check_s)
 
     def _phrase(
@@ -422,6 +440,7 @@ class Sound:
                     if self.on_phrase:
                         await self.on_phrase(*self._phrase(msg, since, session))
                 elif msg.get("type") == "ended":
+                    self._keep_prints(msg, session)
                     if ws is not self.ws:
                         return
                     # The session stays open for the labels you give after the meeting.
@@ -429,27 +448,87 @@ class Sound:
         if ws is self.ws:
             self.ws = None
 
-    async def _pump(self, stream: int, proc: asyncio.subprocess.Process) -> None:
-        assert proc.stdout
-        head = bytes([stream])
-        while chunk := await proc.stdout.read(CHUNK):
-            ws = self.ws
-            # A pause sends silence: nothing said leaves, and the service's clock keeps time.
-            data = bytes(len(chunk)) if self.paused() else chunk
-            if ws:
-                with contextlib.suppress(ConnectionClosed):  # the session loop reconnects
-                    await ws.send(head + data)
-            elif self.kept and self.option == KEEP and not self.private() and not self.stopping:
-                was = self.kept.full
-                self.kept.write(stream, data)
-                if self.kept.full != was:
-                    self.on_change()
+    async def _record(self, device: str) -> asyncio.subprocess.Process | None:
+        try:
+            return await asyncio.create_subprocess_exec(
+                *self.recorder(device),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        except OSError as exc:
+            self.on_trouble(f"Cannot record {device}: {exc}")
+            return None
 
-    async def label(self, voice: str, name: str) -> None:
-        """Only the service that still holds the voice's group can keep its label."""
+    async def _pump(self, stream: int, device: str, proc: asyncio.subprocess.Process) -> None:
+        head = bytes([stream])
+        wait = RECORDER_RETRY_S
+        while True:
+            began = time.monotonic()
+            assert proc.stdout
+            while chunk := await proc.stdout.read(CHUNK):
+                ws = self.ws
+                # A pause sends silence: nothing said leaves, and the service's clock keeps time.
+                data = bytes(len(chunk)) if self.paused() else chunk
+                if ws:
+                    with contextlib.suppress(ConnectionClosed):  # the session loop reconnects
+                        await ws.send(head + data)
+                elif self.kept and self.option == KEEP and not self.stopping:
+                    was = self.kept.full
+                    self.kept.write(stream, data)
+                    if self.kept.full != was:
+                        self.on_change()
+            if self.stopping:
+                return
+            # parec ended on its own (the sound server restarted, the device went away): it is
+            # started again, sooner after a long run, and the page says why the stream paused.
+            code = await proc.wait()
+            what = "microphone" if stream == MIC else "speakers' sound"
+            self.on_trouble(f"The recorder of the {what} stopped (exit code {code}); restarting.")
+            wait = RECORDER_RETRY_S if time.monotonic() - began > RECORDER_UP_S else wait
+            await asyncio.sleep(wait)
+            wait = min(wait * 2, RECORDER_RETRY_MAX_S)
+            if self.stopping:
+                return
+            again = await self._record(device)
+            if again and self.stopping:
+                again.terminate()
+                await again.wait()
+                return
+            if again:
+                self.procs[self.procs.index(proc)] = proc = again
+
+    def knows(self, voice: str) -> bool:
+        """Whether a label for `voice` can still reach a service."""
+        _, _, session = voice.partition("/")
+        return bool(self.ws and int(session or 1) == self.live) or voice in self.prints
+
+    async def label(self, voice: str, name: str) -> bool:
+        """True once a service took the label: the one that still holds the voice's group, or
+        else the first that answers, given the voice's print. False when none answers."""
         base, _, session = voice.partition("/")
+        msg: dict[str, Any] = {"type": "label", "voice": base, "name": name}
         if self.ws and int(session or 1) == self.live:
-            await self.ws.send(json.dumps({"type": "label", "voice": base, "name": name}))
+            with contextlib.suppress(OSError, ConnectionClosed):
+                await self.ws.send(json.dumps(msg))
+                return True
+        msg["print"] = self.prints.get(voice)
+        for _, url in self._options():
+            opened = await self._open([(KEEP, url)], quiet=True)
+            if not opened:
+                continue
+            async with opened[1] as ws:
+                with contextlib.suppress(OSError, ConnectionClosed, TimeoutError):
+                    await ws.send(json.dumps(msg))
+                    async with asyncio.timeout(OPEN_S):
+                        async for raw in ws:
+                            if json.loads(raw).get("type") == "labelled":
+                                return True
+        return False
+
+    def _keep_prints(self, msg: dict[str, Any], session: int) -> None:
+        voices = msg.get("voices")
+        for voice, print_ in voices.items() if isinstance(voices, dict) else ():
+            self.prints[f"{voice}/{session}" if session > 1 else voice] = print_
 
     async def stop(self) -> None:
         """Stops recording, then waits for the phrases still being worked on."""

@@ -36,7 +36,7 @@ class Chat(Protocol):
 
 Embed = Callable[[ProviderConfig, list[str]], tuple[list[list[float]], int]]
 See = Callable[[ProviderConfig, str, str], tuple[str, int]]
-LocalTranslate = Callable[[ProviderConfig, str, str, str], tuple[str, int]]
+LocalTranslate = Callable[[ProviderConfig, str, str, str, float | None], tuple[str, int]]
 R = TypeVar("R")
 
 
@@ -136,10 +136,12 @@ class Gate:
                 return reply
         return None
 
-    async def translate(self, text: str, source: str, target: str) -> str | None:
+    async def translate(
+        self, text: str, source: str, target: str, wait: float | None = None
+    ) -> str | None:
         """`text` in the language `target`, by the first translation provider that answers: a
         chat model, in a batch with the phrases waiting for it, or a text2audio model run on
-        this machine."""
+        this machine, which gives up after `wait` seconds queued behind others."""
         for provider in self.for_stage("translation"):
             if self.closed:
                 return None
@@ -147,7 +149,7 @@ class Gate:
                 reply = await self._attempt(
                     "translation",
                     provider,
-                    lambda p: self._local_translate(p, text, source, target),
+                    lambda p: self._local_translate(p, text, source, target, wait),
                 )
             else:
                 key = (provider.name, source, target)
@@ -172,11 +174,14 @@ class Gate:
         return await self._attempt("translation", provider, call, phrases=len(texts))
 
     async def warm(self, sources: list[str], target: str) -> None:
-        """Loads the text2audio translation models of the profile before the first phrase."""
+        """Loads the text2audio translation models of the profile for every language of the call,
+        at the first phrase that needs one."""
         for provider in self.for_stage("translation"):
             if provider.kind != "text2audio":
                 continue
             for source in sources:
+                if self.closed:
+                    return
                 try:
                     await asyncio.to_thread(self._local_warm, provider, source, target)
                 except ProviderError as exc:

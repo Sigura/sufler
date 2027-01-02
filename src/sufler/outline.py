@@ -117,13 +117,25 @@ class Outline:
         self.open = section.id
         self.trail.append(section.id)
 
+    def _chain(self, sid: int) -> list[Section]:
+        """The section and its parents, up to the root."""
+        chain = [self.sections[sid]]
+        while chain[-1].parent is not None:
+            chain.append(self.sections[chain[-1].parent])
+        return chain
+
     def _under(self, sid: int, ancestor: int) -> bool:
-        at: int | None = sid
-        while at is not None:
-            if at == ancestor:
-                return True
-            at = self.sections[at].parent
-        return False
+        return any(s.id == ancestor for s in self._chain(sid))
+
+    def context(self) -> str:
+        """The titles of the root section and of the open section: no agent remembers the call,
+        the outline does. A title the keeper has not given yet says nothing and is left out."""
+        section = self.current
+        if not section:
+            return ""
+        chain = self._chain(section.id)
+        ends = [chain[-1], section] if len(chain) > 1 else [section]
+        return " ".join(s.title for s in ends if not s.untitled)
 
     def compacts(self) -> list[dict[str, Any]]:
         """The compact form of each section the talk reached, for a model to sum up the call."""

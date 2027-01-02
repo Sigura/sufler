@@ -6,10 +6,12 @@ import argparse
 import asyncio
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -24,8 +26,8 @@ from .replay import load_marks, replay, score
 from .wire import ProviderError, chat_once
 
 
-def _run(args: argparse.Namespace, config: config_module.Config) -> int:
-    hub = Hub(config, tuple(args.allow_host))
+def _run(args: argparse.Namespace, config: config_module.Config, hub: Hub | None = None) -> int:
+    hub = hub or Hub(config, tuple(args.allow_host))
 
     async def main() -> None:
         ready = asyncio.Event()
@@ -38,6 +40,14 @@ def _run(args: argparse.Namespace, config: config_module.Config) -> int:
             webbrowser.open(f"http://127.0.0.1:{args.port}")
         await server
 
+    # A service stop sends SIGTERM, whose default ends Python without its finally blocks: the
+    # speech service and the translators would go on holding their models and ports.
+    def terminated(*_: object) -> None:
+        # A second SIGTERM would cut the cleanup the first one started.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, terminated)
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
@@ -45,13 +55,16 @@ def _run(args: argparse.Namespace, config: config_module.Config) -> int:
     return 0
 
 
+DEFAULT_PORT = 8765  # the extension's DEFAULT_PORT too
 SPEECH_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "start-speech.sh"
+SPEECH_UP_S = 120.0
+SPEECH_RETRY_MAX_S = 600.0
 
 
 def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
     """One command per machine, run as a devbox service (task 8). The server serves speech to
     your network; the laptop runs the hub, and its own speech service when `[speech] url` is
-    on this machine, for when the server does not answer."""
+    on this machine, while a call's sound has no other service (Hub.own_speech_needed)."""
     if not SPEECH_SCRIPT.exists():
         return _fail("sufler serve runs from the project checkout: scripts/ is missing.")
     env = {**os.environ, "SUFLER_CPU_WHISPER": config.settings.cpu_whisper_model}
@@ -61,17 +74,33 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
     if not (speech and speech.url and config_module.on_this_machine(speech.url)):
         return _run(args, config)
     url = speech.url
+    hub = Hub(config, tuple(args.allow_host))
     child: list[subprocess.Popen[bytes]] = []
     stop = threading.Event()
+    # The watch thread may be starting a service while the hub exits: one of them at a time.
+    changing = threading.Lock()
+    # Each start loads the speech models; one that dies soon after (port taken, out of memory)
+    # waits twice as long before the next try, up to SPEECH_RETRY_MAX_S.
+    started = retry_at = 0.0
+    wait = 0.0
 
     def follow_power() -> None:
-        # On battery with no GPU the laptop's CPU does no speech work: the service runs only
-        # while it may.
-        allowed = not config_module.on_battery_cpu(url, config_module.machine_for(config))
+        nonlocal started, retry_at, wait
+        # The service runs only while a call needs it, and on battery with no GPU the laptop's
+        # CPU does no speech work.
+        machine = config_module.machine_for(config)
+        allowed = not config_module.on_battery_cpu(url, machine)
+        allowed = allowed and hub.own_speech_needed(machine.gpu)
         if child and (code := child[0].poll()) is not None:
             child.pop()
-            print(f"The speech service stopped (exit code {code}).", file=sys.stderr)
-        if allowed and not child:
+            quick = time.monotonic() - started < SPEECH_UP_S
+            wait = min(max(wait * 2, config.settings.power_check_s), SPEECH_RETRY_MAX_S)
+            wait = wait if quick else 0.0
+            retry_at = time.monotonic() + wait
+            again = f"; next try in {wait:.0f} s" if wait else ""
+            print(f"The speech service stopped (exit code {code}){again}.", file=sys.stderr)
+        if allowed and not child and time.monotonic() >= retry_at:
+            started = time.monotonic()
             child.append(subprocess.Popen([str(SPEECH_SCRIPT)], env=env))
         elif not allowed and child:
             proc = child.pop()
@@ -79,15 +108,23 @@ def _serve(args: argparse.Namespace, config: config_module.Config) -> int:
             proc.wait()
 
     def watch() -> None:
-        while not stop.wait(config.settings.power_check_s):
-            follow_power()
+        # The hub nudges it when a call's speech option changes, so the service starts at once.
+        while True:
+            hub.speech_nudge.wait(config.settings.power_check_s)
+            hub.speech_nudge.clear()
+            with changing:
+                if stop.is_set():
+                    return
+                follow_power()
 
     follow_power()
     threading.Thread(target=watch, daemon=True).start()
     try:
-        return _run(args, config)
+        return _run(args, config, hub)
     finally:
-        stop.set()
+        with changing:
+            stop.set()
+        hub.speech_nudge.set()
         for proc in child:
             proc.terminate()
             proc.wait()
@@ -341,7 +378,7 @@ def main() -> int:
     serve.add_argument("--role", choices=("laptop", "server"), required=True)
     for hub in (run, serve):
         hub.add_argument("--host", default="127.0.0.1")
-        hub.add_argument("--port", type=int, default=8765)
+        hub.add_argument("--port", type=int, default=DEFAULT_PORT)
         hub.add_argument(
             "--allow-host",
             action="append",

@@ -14,7 +14,8 @@ from .kb import KB, scope_for
 if TYPE_CHECKING:
     from .meeting import Meeting
 
-# A gather waits this long for the stronger model to order the related tiles.
+# A gather waits this long for the stronger model to order the related tiles; ORDER_WAIT_MS in
+# web/page.ts is the same wait on the page.
 ORDER_WAIT_S = 0.3
 
 
@@ -32,12 +33,15 @@ class Gathered:
             task.cancel()
             self.tasks.discard(task)
 
+    def will_order(self, tile_id: str | None, related: list[str]) -> bool:
+        """The page waits ORDER_WAIT_S for an order only when one is asked for."""
+        return bool(tile_id and self.meeting.gate and len(related) > 1)
+
     def order_later(self, tile_id: str | None, related: list[str]) -> None:
-        m = self.meeting
         if self.ordering:
             self.ordering.cancel()
         self.ordering = None
-        if tile_id and m.gate and len(related) > 1:
+        if tile_id and self.will_order(tile_id, related):
             self.ordering = asyncio.create_task(self._order(tile_id, related))
 
     async def _order(self, tile_id: str, related: list[str]) -> None:
@@ -47,7 +51,7 @@ class Gathered:
         assert m.gate
         said = [m.phrases[p] for p in sorted(m.phrases)[-keeper.SAID_PHRASES :]]
         material = keeper.order_material(
-            m.tiles[tile_id], m.context(), said, [m.tiles[i] for i in related]
+            m.tiles[tile_id], m.outline.context(), said, [m.tiles[i] for i in related]
         )
         try:
             reply = await asyncio.wait_for(
@@ -114,8 +118,7 @@ class Gathered:
                 m.emit("details", tile=tile_id, **found)
                 written = True
         finally:
-            # A call that failed or was cancelled takes back the half the page shows.
+            # A call that failed or was cancelled takes back the half the page shows, or its
+            # "Writing details…" when nothing came.
             clear = {"type": "details_text", "tile": tile_id, "clear": True}
-            end_stream(
-                self._writing, tile_id, clear if shown and not written else None, m.on_stream
-            )
+            end_stream(self._writing, tile_id, None if written else clear, m.on_stream)

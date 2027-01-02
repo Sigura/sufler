@@ -7,11 +7,14 @@ import contextlib
 import functools
 import hashlib
 import json
+import math
 import os
+import re
 import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
@@ -27,7 +30,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from . import brief, interview, report, tasks, translate, writer
-from .board import near_words
+from .board import PACK_GROUPS, near_words
 from .config import (
     CONFIG_PATH,
     SETTINGS_NAME,
@@ -40,21 +43,24 @@ from .kb import index as kb_index
 from .kb import write_whole
 from .meeting import Meeting
 from .provider import Chat, Embed, Gate, See
-from .sound import Kept, Sound, kept_bytes, parec, started
+from .sound import KEEP, LAPTOP_CPU, LAPTOP_GPU, OFF, Kept, Sound, kept_bytes, parec, started
 from .wire import ProviderError, chat_once, embed_batch, read_image
 
 TICK_S = 0.5
-STATIC = {
-    "/": ("index.html", "text/html"),
-    "/page.js": ("page.js", "text/javascript"),
-    "/common.js": ("common.js", "text/javascript"),
-    "/coding.js": ("coding.js", "text/javascript"),
-    "/debug.js": ("debug.js", "text/javascript"),
-    # Copied from the mermaid package by `npm run build`: the page never loads it from the web.
-    "/mermaid.js": ("mermaid.js", "text/javascript"),
-}
+# The page and its modules: web/*.ts built by `npm run build`, and mermaid.js copied from its
+# package, so the page never loads it from the web.
+WEB = resources.files("sufler").joinpath("web")
 VIEW_EVENTS = {"phrase", "outline", "compact"}
 WORD_EVENTS = {"tile", "signal"}
+# The log events the page shows (its receive() in web/page.ts), live and in a replay. The rest
+# stays in the log: a task event alone carries up to 50k characters of page text, and the
+# transcript is shown only after the meeting.
+FOR_PAGE = {
+    "tile", "focus", "order", "translation", "details", "card_line", "divide", "pin",
+    "dismiss", "action", "voice", "alert", "store_off", "task_unread", "mark", "coding",
+}  # fmt: skip
+# A call's sound on these options needs the laptop's own speech service: up, or loading.
+OWN_SPEECH = {LAPTOP_GPU, LAPTOP_CPU, KEEP, OFF}
 # A wrong microphone or output device is costly to notice late.
 NO_SPEECH_S = 20
 LATE_MS = 5000  # ui-03: text this late turns the top bar red
@@ -70,7 +76,7 @@ def state_dir() -> Path:
 
 
 def data_dir() -> Path:
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "sufler"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "sufler"
 
 
 class Hub:
@@ -89,8 +95,11 @@ class Hub:
         self.config = config
         self.hosts = {"127.0.0.1", "localhost", *allow_hosts}
         self.state = state or state_dir()
+        self.private_log = self.state / "private.jsonl"
         self.pointer = self.state / "current"
         self.meeting: Meeting | None = None
+        self.views_due: set[str] = set()  # the views a call_soon will send
+        self.views_sent: dict[str, str] = {}  # each view as last sent, not sent again unchanged
         # From a stop until the call's files are written, nothing else touches the call.
         self.stopping = False
         self.gate: Gate | None = None
@@ -104,6 +113,10 @@ class Hub:
         self.machine: Callable[[], Machine] = lambda: machine_for(config)
         self.sound_trouble = ""
         self.speech_option = ""
+        # When the start form or a call last needed the laptop's own speech service.
+        self.form_at = self.own_speech_at = -math.inf
+        self.kept_sounds: set[Sound] = set()  # the sound of the calls in `waiting`
+        self.speech_nudge = threading.Event()  # tells `sufler serve` to look at the need now
         # Sound no service could take waits here, encrypted, outside the synced folder.
         self.kept_root = data_dir() / "kept"
         self.kept_key = CONFIG_PATH.parent / "kept.key"
@@ -116,6 +129,9 @@ class Hub:
         # labelled in the view after the meeting.
         self.last: Meeting | None = None
         self.last_sound: Sound | None = None
+        # Labels given after the meeting, and those of them that found no speech service yet.
+        self.labelling: set[asyncio.Task[None]] = set()
+        self.labels_waiting = 0
         self.written: dict[str, str] = {}
         # Pages with the debug panel open, the tile last under a pointer, and what was sent.
         self.debug_pages: set[ServerConnection] = set()
@@ -144,6 +160,7 @@ class Hub:
         meeting.on_stream = self._broadcast
         self.last_heard = time.monotonic()
         self.speech_logged, self.debug_tile = None, None
+        self.views_sent = {}
         meeting.log.listeners.append(self._on_event)
         self.pointer.write_text(str(meeting.log.path))
 
@@ -185,7 +202,7 @@ class Hub:
             name = f"{now:%Y-%m-%d-%H%M}-{writer.slug(title)}"
             path = self.config.kb / "meetings" / f"{now:%Y}" / f"{now:%m}" / name / "events.jsonl"
         else:
-            path = self.state / "private.jsonl"
+            path = self.private_log
         header: dict[str, Any] = {
             "date": f"{now:%Y-%m-%d}",
             "profile": profile,
@@ -242,32 +259,65 @@ class Hub:
 
         def chosen(option: str) -> None:
             self.speech_option = option
+            self.speech_nudge.set()
             self._log_speech()
             self._announce()
 
-        def kept(start: datetime, phrases: list[tuple[dict[str, Any], datetime]]) -> None:
-            self._kept_text(meeting, start, phrases)
-
         names = list(self.config.names)
         terms = interview.terms(self.config.kb, meeting.pack)
-        self.sound = Sound(
-            speech,
-            names + [w for w in terms if w not in names],
-            heard,
-            trouble,
-            lambda: meeting.paused,
-            self.recorder,
-            self.machine,
-            lambda: meeting.profile == "private",
-            chosen,
-            None if meeting.profile == "private" else self._kept(meeting),
-            kept,
-            self.config.settings.speech_check_s,
-            self._announce,
-            self.config.settings.always_hq,
-            functools.partial(self._kept_lost, meeting),
+        self.sound = self._sound(
+            meeting,
+            self._kept(meeting),
+            words=names + [w for w in terms if w not in names],
+            on_phrase=heard,
+            on_trouble=trouble,
+            paused=lambda: meeting.paused,
+            recorder=self.recorder,
+            on_option=chosen,
+            on_change=self._announce,
+            always_hq=self.config.settings.always_hq,
         )
         self.sound.start()
+
+    def _sound(self, meeting: Meeting, kept: Kept | None, **live: Any) -> Sound:
+        """The call's sound; `live` has what only a call still recording needs."""
+        assert self.config.speech
+        return Sound(
+            self.config.speech,
+            live.pop("words", []),
+            machine=self.machine,
+            kept=kept,
+            on_kept=functools.partial(self._kept_text, meeting),
+            check_s=self.config.settings.speech_check_s,
+            on_lost=functools.partial(self._kept_lost, meeting),
+            **live,
+        )
+
+    def own_speech_needed(self, gpu: bool) -> bool:
+        """For `sufler serve` on the laptop, from its power check: whether the laptop's own speech
+        service should run. A call's sound needs it while no service takes it or it runs on the
+        laptop; with no server set, the start form needs it too, so the models load while you
+        fill it in; and so does a voice name given after the call that no service took. It stays
+        up `speech_idle_s` after, so a short gap reloads no model. With no
+        GPU it serves only a call whose small model on the CPU you accepted."""
+        speech, now = self.config.speech, time.monotonic()
+        idle = self.config.settings.speech_idle_s
+        sounds = [s for s in (self.sound, *self.kept_sounds) if s]
+        if (
+            any(s.option in OWN_SPEECH for s in sounds if gpu or s.cpu_ok)
+            or (gpu and speech and not speech.server and now - self.form_at < idle)
+            or (gpu and self.labels_waiting)
+        ):
+            self.own_speech_at = now
+        return now - self.own_speech_at < idle
+
+    def free_gpu(self) -> None:
+        """Free GPU from the page, with no call running: the translators and, at the next power
+        check, the laptop's speech service unload now instead of after their idle time. A call
+        that waits for its text, or a voice name, starts the service again."""
+        self.form_at = self.own_speech_at = -math.inf
+        translate.close_all()
+        self.speech_nudge.set()
 
     def _log_speech(self) -> None:
         """A `speech` event when the option in use or the count of kept spans changes."""
@@ -286,14 +336,14 @@ class Hub:
             folder, self.kept_key, path, int(self.config.settings.kept_max_mb * 1024 * 1024)
         )
 
-    def _drop_old(self, meeting: Meeting, folder: Path) -> None:
+    def _drop_old(self, meeting: Meeting, kept: Kept) -> None:
         """Kept sound older than `kept_max_days` is deleted: no speech service took it in time."""
         days = self.config.settings.kept_max_days
         cutoff = datetime.now() - timedelta(days=days)
-        old = [p for p in folder.glob("*.kept") if started(p) < cutoff]
+        old = [p for p in kept.spans() if started(p) < cutoff]
         for path in old:
             self._kept_lost(meeting, started(path), f"it was older than {days:g} days")
-            path.unlink()
+            kept.drop(path)
         if old:
             self.kept_notice = (
                 f"Kept sound older than {days:g} days was deleted: no speech service took it. "
@@ -316,14 +366,10 @@ class Hub:
         if not meeting or meeting.profile == "private":
             return
         meeting.emit("action", name="private")
-        # A Private call keeps no sound, the sound kept before included.
-        if self.sound:
-            self.sound.forget_kept()
-            self.sound.kept = None
         old = meeting.log.path
         listeners = meeting.log.listeners
         meeting.log.close()
-        new = self.state / "private.jsonl"
+        new = self.private_log
         shutil.move(old, new)
         with contextlib.suppress(OSError):  # the folder may hold files of the user: then it stays
             old.parent.rmdir()
@@ -332,6 +378,10 @@ class Hub:
         if self.gate:
             self.gate.close()
         self.gate = meeting.gate = self._gate("private", meeting)
+        # The sound kept before is deleted; from here on it is kept for the private log.
+        if self.sound:
+            self.sound.forget_kept()
+            self.sound.kept = self._kept(meeting)
         self.pointer.write_text(str(new))
         self._announce()
 
@@ -340,10 +390,13 @@ class Hub:
         if not meeting or self.stopping:
             return
         self.stopping = True
+        # Writing the summary can take a while: the page says so at once.
+        self._announce()
         try:
             await self._finish(meeting)
         finally:
             self.stopping = False
+            self._announce()
 
     async def _finish(self, meeting: Meeting) -> None:
         sound, self.sound, self.sound_trouble, self.speech_option = self.sound, None, "", ""
@@ -367,6 +420,9 @@ class Hub:
             meeting.log.path.unlink()
         self.pointer.unlink(missing_ok=True)
         self.meeting = self.gate = None
+        # Between calls no translation model is needed; the next call loads its own at its
+        # first phrase.
+        translate.close_all()
         self._broadcast(self.done)
         self._announce()
 
@@ -381,10 +437,15 @@ class Hub:
             self.done = {"type": "done", "profile": meeting.profile, "waiting": True}
             self._broadcast(self.done)
 
+        # An ended call's option only tells `sufler serve` to look again, not the next call's page.
+        sound.on_option = lambda option: self.speech_nudge.set()
+        self.kept_sounds.add(sound)
+
         async def later() -> None:
             try:
                 await sound.transcribe_kept()
             finally:
+                self.kept_sounds.discard(sound)
                 await sound.close()
             # Every span has its text in the log now: nothing kept is needed, even when writing
             # the files fails.
@@ -394,6 +455,9 @@ class Hub:
                 await self._store(meeting, meeting.gate)
             finally:
                 sound.forget_kept()
+                # The models this call's late text loaded; a call running now keeps its own.
+                if not self.meeting and len(self.waiting) == 1:
+                    translate.close_all()
 
         spawn(later(), self.waiting).add_done_callback(lambda _: self._announce())
         self._announce()
@@ -412,18 +476,10 @@ class Hub:
                 shutil.rmtree(owner.parent)
                 continue
             meeting = Meeting.resume(path, self.config)
-            self._drop_old(meeting, owner.parent)
+            kept = self._kept(meeting)
+            self._drop_old(meeting, kept)
             meeting.gate = self._gate(meeting.profile, meeting)
-            sound = Sound(
-                speech,
-                [],
-                machine=self.machine,
-                kept=self._kept(meeting),
-                on_kept=functools.partial(self._kept_text, meeting),
-                check_s=self.config.settings.speech_check_s,
-                on_lost=functools.partial(self._kept_lost, meeting),
-            )
-            self._wait_for_text(meeting, sound, None)
+            self._wait_for_text(meeting, self._sound(meeting, kept), None)
 
     async def _store(self, meeting: Meeting, gate: Gate | None) -> dict[str, str]:
         folder = meeting.log.path.parent
@@ -488,16 +544,13 @@ class Hub:
             "folder": str(self.last.log.path.parent),
             "summary": self.written["summary.md"],
             "sections": writer.sections(self.last),
+            "ratings": writer.ratings(read_log(self.last.log.path)),
         }
 
     async def _label_after(self, voice: str, label: str) -> None:
         """A label given in the view after the meeting: into the log, the files that still hold
         what Sufler wrote, and the speech service for later meetings."""
-        last = self.last
-        assert last
-        last.log = EventLog(last.log.path)
-        last.emit("voice", voice=voice, name=label)
-        last.log.close()
+        last = self._amend("voice", voice=voice, name=label)
         folder = last.log.path.parent
         for name, text in writer.relabelled(last, self.written).items():
             path = folder / name
@@ -506,10 +559,55 @@ class Hub:
                 write_whole(path, text)
                 self.written[name] = text
         writer.people(self.config.kb, [label], last.profile)
-        if self.last_sound:
-            await self.last_sound.label(voice, label)
+        sound = self.last_sound
+        if sound and sound.knows(voice) and self.config.profile(last.profile).store:
+            spawn(self._keep_label(sound, voice, label), self.labelling)
         self._done_view()
         self._broadcast({"type": "voice", "voice": voice, "name": label})
+
+    async def _keep_label(self, sound: Sound, voice: str, label: str) -> None:
+        """The label goes to a speech service for later meetings. With none up, the laptop's
+        own starts for it (own_speech_needed) and stops again after `speech_idle_s`; the label
+        is given up after that long."""
+        waited = False
+        give_up = time.monotonic() + self.config.settings.speech_idle_s
+        try:
+            while not await sound.label(voice, label):
+                if time.monotonic() > give_up:
+                    print(
+                        f"No speech service took the name {label!r} for later calls.",
+                        file=sys.stderr,
+                    )
+                    return
+                if not waited:
+                    waited = True
+                    self.labels_waiting += 1
+                    self.speech_nudge.set()
+                    self._announce()
+                await asyncio.sleep(self.config.settings.speech_check_s)
+        finally:
+            if waited:
+                self.labels_waiting -= 1
+                self._announce()
+
+    def _amend(self, type_: str, **fields: Any) -> Meeting:
+        """An event for the call that ended, into its closed log."""
+        last = self.last
+        assert last
+        last.log = EventLog(last.log.path)
+        last.emit(type_, **fields)
+        last.log.close()
+        return last
+
+    async def _rate_after(self, item: str, mark: str) -> None:
+        """A tile or coding tab you marked in the view after the meeting goes into the log."""
+        self._amend("rate", id=item, mark=mark)
+        # Only this item changes: the view of a long call is not built again for each mark.
+        assert self.done
+        for rated in self.done.get("ratings", []):
+            if rated["id"] == item:
+                rated["mark"] = mark
+        self._broadcast({"type": "rated", "id": item, "mark": mark})
 
     def _tiles(self, title: str, profile: str, pack: str) -> list[dict[str, Any]]:
         return brief.brief(self.config.kb, title, profile, pack, kb_index.providers_of(self.config))
@@ -536,7 +634,7 @@ class Hub:
             tiles = [
                 t | {"id": f"{t['group']}-{pack}-{n}"}
                 for n, t in enumerate(self._tiles(title, m.profile, pack), 1)
-                if t["group"] in ("prep", "agenda")
+                if t["group"] in PACK_GROUPS
             ]
             m.swap_notes(old, tiles)
             self._announce()
@@ -554,17 +652,19 @@ class Hub:
         m = self.meeting
         return {
             "type": "state",
-            "listening": bool(m and not m.paused),
-            "paused": bool(m and m.paused),
+            "listening": bool(m and not m.paused and not self.stopping),
+            "stopping": self.stopping,
+            "paused": bool(m and m.paused and not self.stopping),
             "profile": m.profile if m else None,
             "title": m.header.get("title") if m else None,
             "kind": m.header.get("kind", "meeting") if m else None,
             "pack": m.pack if m else None,
             "packs": interview.packs(self.config.kb),
             "default_pack": interview.DEFAULT_PACK,
-            "me": list(self.config.names),
             "no_speech": bool(m and not m.paused and self.no_speech),
             "late": bool(m and not m.paused and self.late),
+            "no_speech_s": NO_SPEECH_S,
+            "late_s": LATE_MS // 1000,
             "sound": self.config.speech is not None,
             "sound_trouble": self.sound_trouble,
             "speech": self.speech_option if m else "",
@@ -574,6 +674,7 @@ class Hub:
             "kept_full": bool(m and self.sound and self.sound.kept and self.sound.kept.full),
             "kept_max_mb": self.config.settings.kept_max_mb,
             "kept_notice": self.kept_notice,
+            "labels_waiting": self.labels_waiting,
         }
 
     def _broadcast(self, message: dict[str, Any]) -> None:
@@ -583,20 +684,28 @@ class Hub:
         self._broadcast(self._state())
 
     def _on_event(self, event: Event) -> None:
-        self._broadcast(event)
+        if event["type"] in FOR_PAGE:
+            self._broadcast(event)
         # The log tells its listeners before the meeting folds the event in: the views are
-        # built once the emit is over, or they would show the state before it.
-        outline, words = event["type"] in VIEW_EVENTS, event["type"] in WORD_EVENTS
-        if self.meeting and (outline or words):
-            asyncio.get_running_loop().call_soon(self._views, self.meeting, outline, words)
+        # built once the emit is over, or they would show the state before it. A phrase brings
+        # a burst of tile and signal events: each view is built once for all of them.
+        due = {"outline"} if event["type"] in VIEW_EVENTS else set()
+        due |= {"words"} if event["type"] in WORD_EVENTS else set()
+        if self.meeting and due - self.views_due:
+            if not self.views_due:
+                asyncio.get_running_loop().call_soon(self._views, self.meeting)
+            self.views_due |= due
 
-    def _views(self, meeting: Meeting, outline: bool, words: bool) -> None:
+    def _views(self, meeting: Meeting) -> None:
+        due, self.views_due = self.views_due, set()
         if meeting is not self.meeting:
             return
-        if outline:
-            self._broadcast(_outline_view(meeting))
-        if words:
-            self._broadcast(_words_view(meeting))
+        for name, view in (("outline", _outline_view), ("words", _words_view)):
+            if name in due:
+                message = json.dumps(view(meeting), ensure_ascii=False)
+                if message != self.views_sent.get(name):
+                    self.views_sent[name] = message
+                    broadcast(self.pages, message)
 
     async def _from_page(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
         kind, m = msg.get("type"), self.meeting
@@ -606,27 +715,18 @@ class Hub:
         # An interview runs in the Interview profile, whatever profile the page sends.
         profile = "interview" if call_kind == "interview" else str(msg.get("profile") or "company")
         if kind == "brief" and not m:
+            self.form_at = time.monotonic()
+            self.speech_nudge.set()
             # An untitled call has no series yet: its title comes from the talk.
             title = str(msg.get("title") or "")[:200]
             _, pack = self._preset(call_kind, str(msg.get("pack") or ""), title or "Call")
             tiles = self._brief(title, profile, pack)
             await _send(ws, tiles)
         elif kind == "start" and not m and self.config.speech:
-            agenda = [line.strip("-*• \t") for line in str(msg.get("agenda", "")).splitlines()]
-            agenda = [line for line in agenda if line]
-            if profile in self.config.profiles:
-                if self.last_sound:
-                    await self.last_sound.close()
-                    self.last_sound = None
-                self.start(
-                    profile,
-                    agenda,
-                    str(msg.get("title", ""))[:200],
-                    str(msg.get("kind") or "meeting"),
-                    str(msg.get("pack") or ""),
-                )
+            await self._start_from_page(msg, call_kind, profile)
         elif kind == "confirm_cpu" and m and self.sound:
             self.sound.confirm_cpu()
+            self.speech_nudge.set()
             self._announce()
         elif kind == "dismiss_cpu" and m and self.sound:
             self.sound.decline_cpu()
@@ -636,16 +736,11 @@ class Hub:
         elif kind == "pack" and isinstance(msg.get("pack"), str):
             self.change_pack(msg["pack"])
         elif kind == "label_voice":
-            voice, label = str(msg.get("voice", "")), str(msg.get("name", "")).strip()[:60]
-            if not voice or voice == "me" or not label:
-                return
-            if m:
-                m.emit("voice", voice=voice, name=label)
-                # A private meeting leaves nothing behind, a label included.
-                if self.sound and self.config.profile(m.profile).store:
-                    await self.sound.label(voice, label)
-            elif self.last:
-                await self._label_after(voice, label)
+            await self._label_voice(str(msg.get("voice", "")), str(msg.get("name", "")))
+        elif kind == "rate" and not m and self.last and msg.get("mark") in writer.RATINGS:
+            await self._rate_after(str(msg.get("id", ""))[:100], str(msg["mark"]))
+        elif kind == "free_gpu" and not m:
+            self.free_gpu()
         elif kind == "debug":
             if msg.get("on") is True:
                 self.debug_pages.add(ws)
@@ -674,6 +769,43 @@ class Hub:
                 if name == "pause":
                     self.last_heard, self.no_speech = time.monotonic(), False
                 self._announce()
+
+    async def _start_from_page(self, msg: dict[str, Any], call_kind: str, profile: str) -> None:
+        agenda = [line.strip("-*• \t") for line in str(msg.get("agenda", "")).splitlines()]
+        agenda = [line for line in agenda if line]
+        title = str(msg.get("title", ""))[:200]
+        chosen = {"kind": call_kind, "pack": str(msg.get("pack") or ""), "profile": profile}
+        # Started before the page offered the title's last preset, with nothing chosen by
+        # hand: the preset applies all the same (win-11).
+        if msg.get("remembered"):
+            chosen |= brief.preset(self.config.kb, title) or {}
+        if chosen["kind"] == "interview":
+            chosen["profile"] = "interview"
+        if chosen["profile"] not in self.config.profiles:
+            return
+        if self.last_sound:
+            await self.last_sound.close()
+            self.last_sound = None
+        self.start(
+            chosen["profile"],
+            agenda,
+            title,
+            chosen["kind"] if chosen["kind"] in ("meeting", "interview") else "meeting",
+            chosen["pack"],
+        )
+
+    async def _label_voice(self, voice: str, name: str) -> None:
+        label = name.strip()[:60]
+        if not voice or voice == "me" or not label:
+            return
+        m = self.meeting
+        if m:
+            m.emit("voice", voice=voice, name=label)
+            # A private meeting leaves nothing behind, a label included.
+            if self.sound and self.config.profile(m.profile).store:
+                await self.sound.label(voice, label)
+        elif self.last:
+            await self._label_after(voice, label)
 
     async def _handle(self, ws: ServerConnection) -> None:
         role = None
@@ -763,16 +895,19 @@ class Hub:
             await _send(ws, reply)
 
     async def _welcome(self, ws: ServerConnection) -> None:
-        """A screen is a view of the log: a page that opens late gets the whole log first."""
-        await _send(ws, self._state())
-        await _send(ws, {"type": "reset"})
+        """A screen is a view of the log: a page that opens late gets the whole log first. The
+        reset goes first, so the state then finds a cleared page and offers the form; `replayed`
+        tells it the log is over and live events follow. Nothing awaits between reading the log
+        and joining the pages, so no event falls between the replay and the live ones."""
+        replay: list[dict[str, Any]] = [{"type": "reset", "replay": True}, self._state()]
         if self.meeting:
-            for event in read_log(self.meeting.log.path):
-                await _send(ws, event)
-            await _send(ws, _outline_view(self.meeting))
-            await _send(ws, _words_view(self.meeting))
+            replay += [e for e in read_log(self.meeting.log.path) if e["type"] in FOR_PAGE]
+            replay += [_outline_view(self.meeting), _words_view(self.meeting)]
         elif self.done:
-            await _send(ws, self.done)
+            replay.append(self.done)
+        replay.append({"type": "replayed"})
+        for message in replay:
+            broadcast([ws], json.dumps(message, ensure_ascii=False))
         self.pages.add(ws)
 
     def _request(self, connection: ServerConnection, request: Request) -> Response | None:
@@ -786,10 +921,11 @@ class Hub:
             if origin in (f"http://{host}", tasks.EXTENSION_ORIGIN):
                 return None
             return connection.respond(HTTPStatus.FORBIDDEN, "unknown origin\n")
-        if request.path not in STATIC:
+        name = "index.html" if request.path == "/" else request.path[1:]
+        if not re.fullmatch(r"index\.html|\w+\.js", name) or not WEB.joinpath(name).is_file():
             return connection.respond(HTTPStatus.NOT_FOUND, "not found\n")
-        name, mime = STATIC[request.path]
-        body = resources.files("sufler").joinpath("web", name).read_bytes()
+        mime = "text/html" if name == "index.html" else "text/javascript"
+        body = WEB.joinpath(name).read_bytes()
         headers = Headers(
             {
                 "Content-Type": f"{mime}; charset=utf-8",

@@ -1,38 +1,35 @@
 # Wayland
 
-Sufler starts on X11, because the notebook runs Plasma 5.27 on X11. Plasma 6 uses Wayland by default and its X11 session is being retired, so a move to the next Kubuntu release brings Wayland. Facts on this page are from memory and need a check on a Plasma 6 machine.
+Sufler runs the same on X11 and on Wayland. The notebook runs Plasma 5.27 on X11 today; Plasma 6 uses Wayland by default and its X11 session is being retired, so a move to the next Kubuntu release brings Wayland. Decided on 2027-01-02: Wayland is supported from now on, with no separate Desktop implementation.
 
-## The Desktop interface
+## Why nothing has to be ported
 
-Everything that touches the desktop goes through one interface with two implementations. The rest of Sufler does not know which one runs.
+Sufler makes no call to the display server. What it takes from the desktop goes through three things that work the same on both:
 
-| Call | X11 now | Wayland later |
+| Part | How | On Wayland |
 |---|---|---|
-| Active window title | `xdotool` | KWin over D-Bus or a KWin script |
-| Selected text | `xclip -o -selection primary` | `wl-paste --primary` |
-| Screenshot | `import` | the desktop portal, or KWin's screenshot call with a permission in the app's desktop file |
-| Global shortcuts | key grab | KDE's global shortcut service or the shortcuts portal |
-| Find the screen a window is on | `xdotool getwindowgeometry` with `xrandr` | a KWin script |
-| Keep a window from taking focus | KWin window rule | the default behaviour, plus a window rule |
-| List screens | `xrandr` | KWin over D-Bus |
-| Sound | PulseAudio commands | the same commands; PipeWire answers them |
+| Sound | `parec` on `@DEFAULT_SOURCE@` and `@DEFAULT_MONITOR@` (`mic` and `others` in `config.toml`) | Plasma 6 runs PipeWire with its PulseAudio server, which answers `parec` and both names |
+| The window | a browser page the hub serves; `sufler` opens it with the default browser | the same page |
+| The coding task | the Chrome extension reads the bound tab, takes tab screenshots and writes the clipboard through Chrome | the same: its hotkeys (`Alt+Shift+B`, `Alt+Shift+S`) are Chrome shortcuts, not global ones |
 
-`wmctrl` and `xdotool` do not see Wayland windows.
+The Desktop interface planned at first (active window title with `xdotool`, the primary selection with `xclip`, screenshots with `import`, global key grabs) was never built: the extension took that job. `wmctrl` and `xdotool` do not see Wayland windows, and nothing in Sufler uses them.
 
 ## What gets better
 
-- Screen sharing goes through a portal where you pick one window or one screen, so sharing the whole desktop by mistake is harder.
-- Plasma 6 is reported to have a way to keep chosen windows out of screen capture. If that holds, the window could stay hidden even on a shared screen. To check.
+- Screen sharing goes through a portal where you pick one window or one screen, so sharing the whole desktop by mistake is harder, and when you share one window, the Sufler window stays out of the call even on the same screen.
 - A window cannot take the keyboard without being asked to, which is the rule Sufler wants.
 
-## What gets harder
+## If desktop capture outside the browser is ever built
 
-- Reading the active window and finding the screen it is on need KWin's own interfaces. Other Wayland desktops would need their own code.
-- Screenshots ask for permission once.
-- An app cannot place its own windows on Wayland. Sufler never places its window, you do, so this limit does not touch it.
+Reading a window that is not a Chrome tab would need KDE's own interfaces on Wayland, and other Wayland desktops would need their own code. Estimated at 2 to 4 days; nothing planned needs it.
 
-## Order of work
+| Call | X11 | Wayland |
+|---|---|---|
+| Active window title | `xdotool` | KWin over D-Bus or a KWin script |
+| Selected text | `xclip -o -selection primary` | `wl-paste --primary` |
+| Screenshot | `import` | the desktop portal, which asks for permission, or KWin's screenshot call with a permission in the app's desktop file |
+| Global shortcuts | key grab | KDE's global shortcut service or the shortcuts portal |
 
-1. Keep every desktop call behind the interface from the first piece.
-2. Run the window and capture scenarios on X11.
-3. When the notebook moves to Plasma 6, write the Wayland implementation and run the same scenarios again.
+## Not checked yet
+
+On a Plasma 6 Wayland session (scenario way-01): both sound streams record, the extension's two hotkeys work, the copy reaches the clipboard, and the bound tab is read. The container has no PipeWire session manager and no Wayland compositor, so this runs on the notebook.

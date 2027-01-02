@@ -86,10 +86,15 @@ def meeting_file(meeting: Meeting) -> str:
     )
 
 
+def transcript_lines(meeting: Meeting) -> dict[int, int]:
+    """The line of each phrase in `transcript.md`, by phrase id."""
+    return {i: n for n, i in enumerate(in_time(meeting), TRANSCRIPT_TOP + 1)}
+
+
 def _marked(meeting: Meeting, mark: str) -> list[str]:
     """Each marked phrase with its source: who said it, when, and its line in `transcript.md`."""
     ids = sorted({m["phrase"] for m in meeting.marks if m["mark"] == mark})
-    row = {i: n for n, i in enumerate(in_time(meeting), TRANSCRIPT_TOP + 1)}
+    row = transcript_lines(meeting)
     return [
         f"{_line(meeting, meeting.phrases[i])} ([line {row[i]}](transcript.md#L{row[i]}))"
         for i in ids
@@ -128,7 +133,7 @@ def _marked_part(meeting: Meeting) -> str:
 def relabelled(meeting: Meeting, written: dict[str, str]) -> dict[str, str]:
     """The files that carry voice names, written again after a label given in the view after
     the meeting. The summary keeps the lines the model wrote."""
-    top = written["summary.md"].split("\n## Decisions", 1)[0]
+    top = written["summary.md"].split(f"\n## {MARKED[0][1]}", 1)[0]
     return {
         "meeting.md": meeting_file(meeting),
         "transcript.md": transcript(meeting),
@@ -137,8 +142,10 @@ def relabelled(meeting: Meeting, written: dict[str, str]) -> dict[str, str]:
 
 
 def sections(meeting: Meeting) -> list[dict[str, Any]]:
-    """The whole talk by section, for the view after the meeting."""
+    """The whole talk by section, for the view after the meeting. Each phrase carries its line
+    in `transcript.md`, which the summary's links name."""
     out = []
+    row = transcript_lines(meeting)
     for s in (meeting.outline.sections[sid] for sid in meeting.outline.order):
         phrases = [meeting.phrases[i] for i in s.phrases if i in meeting.phrases]
         if not phrases:
@@ -151,6 +158,7 @@ def sections(meeting: Meeting) -> list[dict[str, Any]]:
                 "name": _name(meeting, p),
                 "voice": p.get("voice"),
                 "text": p["text"],
+                "line": row[p["id"]],
             }
             for p in phrases
         ]
@@ -204,7 +212,8 @@ def _person_part(kb: Path, stem: str, scope: str) -> list[str]:
     the calls that see the file; a file with no scope is private and takes them all."""
     out: list[str] = []
     for folder in sorted(summarized(kb), reverse=True):
-        if scope and header(folder)[1] != scope:
+        title, folder_scope, _ = header(folder)
+        if scope and folder_scope != scope:
             continue
         where = Path("..") / folder.relative_to(kb)
         rows: list[str] = []
@@ -215,9 +224,8 @@ def _person_part(kb: Path, stem: str, scope: str) -> list[str]:
                 if slug(name) == stem and row not in rows:
                     rows.append(row)
         if rows:
-            title = header(folder)[0] or folder.name
             meeting = (where / "summary.md").as_posix()
-            out += ["", f"### [{title}, {folder.name[:10]}]({meeting})", "", *rows]
+            out += ["", f"### [{title or folder.name}, {folder.name[:10]}]({meeting})", "", *rows]
     return out
 
 
@@ -235,7 +243,7 @@ def people(kb: Path, names: list[str], scope: str) -> None:
         path = folder / f"{stem}.md"
         new = f"---\nscope: {scope}\n---\n# {name}\n\n"
         old = path.read_text(encoding="utf-8") if path.is_file() else new
-        found = _person_part(kb, stem, index._front(old.splitlines())[0].get("scope", ""))
+        found = _person_part(kb, stem, index.front_matter(old.splitlines())[0].get("scope", ""))
         if not found and path.is_file() and GENERATED not in old:
             continue
         body = found or ["", "Nothing asked or decided in the stored meetings yet."]
@@ -247,3 +255,32 @@ def people(kb: Path, names: list[str], scope: str) -> None:
             text = old.rstrip("\n") + ("\n\n" if old.strip() else "") + block + "\n"
         if text != old:
             write_whole(path, text)
+
+
+# MARKS in web/done.ts names the same marks.
+RATINGS = USED, NOT_USEFUL = ("used", "not useful")
+
+
+def ratings(events: list[Event]) -> list[dict[str, Any]]:
+    """The tiles that were a card or larger and the coding tabs of a call, each marked used or
+    not useful: a click or pin counts as used and a dismiss as not useful, until you mark it
+    yourself in the view after the meeting. None is still unmarked."""
+    titles: dict[str, str] = {}
+    out: dict[str, dict[str, Any]] = {}
+    # Kept for every tile: a click makes a sticker a card only after its focus event.
+    marks: dict[str, str] = {}
+    for e in events:
+        kind = e["type"]
+        if kind == "tile" and e.get("op") == "add":
+            titles[e["id"]] = e.get("title", "")
+        if kind == "tile" and e.get("size") in ("card", "large") and e["id"] in titles:
+            out.setdefault(e["id"], {"id": e["id"], "kind": "tile", "title": titles[e["id"]]})
+        elif kind == "coding" and e.get("op") == "tab":
+            out[e["tab"]] = {"id": e["tab"], "kind": "tab", "title": e.get("title", "")}
+        elif kind in ("focus", "pin") and e.get("tile") and e.get("on", True):
+            marks.setdefault(e["tile"], USED)
+        elif kind == "dismiss" and e.get("tile"):
+            marks.setdefault(e["tile"], NOT_USEFUL)
+        elif kind == "rate" and e.get("id"):
+            marks[e["id"]] = e["mark"]
+    return [item | {"mark": marks.get(item["id"])} for item in out.values()]

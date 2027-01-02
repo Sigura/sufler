@@ -5,8 +5,14 @@ from __future__ import annotations
 
 from .events import Event
 
+# web/page.ts maps these to its .r0-.r3 classes.
 SIZES = ("word", "sticker", "card", "large")
+# The groups of tiles that come with an interview pack: another pack swaps them.
+PACK_GROUPS = ("prep", "agenda")
 WORD, STICKER, CARD, LARGE = range(4)
+# A dismiss counts on the tile's siblings too: each needs DISMISS_PENALTY more signals to grow.
+# A starting value, tuned after real use.
+DISMISS_PENALTY = 1
 
 
 def related_tiles(
@@ -56,3 +62,35 @@ def near_words(
 
 def tile_keys(tile: Event) -> set[str]:
     return {k.lower() for k in tile.get("keys") or []}
+
+
+class Penalties:
+    """Signals each tile still needs before it grows, from the dismiss of a sibling. A click, a
+    pin or a question to you that names the tile takes it away, and so does the undo."""
+
+    def __init__(self) -> None:
+        self.left: dict[str, int] = {}
+        self.matched: dict[int, list[str]] = {}  # phrase id -> tiles it gave a signal
+        self._dismissed: list[list[str]] = []  # the siblings of each dismiss, for its undo
+
+    def fold(self, e: Event) -> None:
+        kind = e["type"]
+        freed: list[str] = []
+        if kind == "signal" and e.get("phrase") is not None:
+            self.matched.setdefault(e["phrase"], []).append(e["tile"])
+        if kind == "signal" and e.get("penalty"):
+            self.left[e["tile"]] = self.left.get(e["tile"], 1) - 1
+        elif kind == "dismiss":
+            self._dismissed.append(e.get("siblings", []))
+            for tile_id in e.get("siblings", []):
+                self.left[tile_id] = DISMISS_PENALTY
+        elif kind == "action" and e.get("name") == "undo_dismiss" and self._dismissed:
+            freed = self._dismissed.pop()
+        elif kind == "focus" and e.get("tile"):
+            freed = [e["tile"], *e.get("related", [])]
+        elif kind == "pin" and e["on"]:
+            freed = [e["tile"]]
+        elif kind == "mark" and e.get("mark") == "question_to_me":
+            freed = self.matched.get(e["phrase"], [])
+        for tile_id in freed:
+            self.left.pop(tile_id, None)

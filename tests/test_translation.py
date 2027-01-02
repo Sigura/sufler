@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import LOCAL, OUTSIDE, Script, make_config
+from conftest import LOCAL, OUTSIDE, Script, logged, make_config, until
 
 from sufler import config as config_module
 from sufler import limits
@@ -41,7 +41,7 @@ async def hear(m: Meeting, second: float, text: str, lang: str, name: str = "Ann
 
 
 def translations(m: Meeting) -> list[dict[str, Any]]:
-    return [e for e in read_log(m.log.path) if e["type"] == "translation"]
+    return logged(m.log.path, "translation")
 
 
 def translation_calls(m: Meeting) -> list[dict[str, Any]]:
@@ -126,7 +126,7 @@ async def test_replay_of_a_stored_log_gives_the_same_strip(
     calls = len(script.calls)
     await replay(events, tmp_path / "replayed.jsonl", config)
     assert len(script.calls) == calls
-    again = [e for e in read_log(tmp_path / "replayed.jsonl") if e["type"] == "translation"]
+    again = logged(tmp_path / "replayed.jsonl", "translation")
     assert again == translations(meeting)
     assert [(t["phrase"], t["name"]) for t in again] == [(1, "Anna"), (3, "Boris")]
 
@@ -136,7 +136,9 @@ async def test_a_text2audio_provider_translates_on_this_machine_also_in_private(
 ) -> None:
     asked: list[tuple[str, str, str, str]] = []
 
-    def local(p: ProviderConfig, text: str, source: str, target: str) -> tuple[str, int]:
+    def local(
+        p: ProviderConfig, text: str, source: str, target: str, wait: float | None
+    ) -> tuple[str, int]:
         asked.append((p.name, text, source, target))
         return f"[{target}] {text}", 0
 
@@ -172,7 +174,7 @@ async def test_the_model_is_warmed_before_the_first_translation(
         Profile("private", (T2A,), False),
         lambda **f: m.emit("call", **f),
         script,
-        local_translate=lambda p, text, source, target: (done.append("translate") or text, 0),
+        local_translate=lambda p, text, source, target, wait: (done.append("translate") or text, 0),
         local_warm=lambda p, source, target: done.append(f"warm {source}-{target}"),
     )
     await hear(m, 0, "Привет", "ru")
@@ -219,12 +221,12 @@ async def test_a_text2audio_model_only_translates(
         Profile("private", (T2A, LOCAL), False),
         lambda **f: m.emit("call", **f),
         script,
-        local_translate=lambda p, text, source, target: (text, 0),
+        local_translate=lambda p, text, source, target, wait: (text, 0),
         local_warm=lambda p, source, target: None,
     )
     await hear(m, 0, "Привет", "ru")
     await m.finish()
-    calls = [e for e in read_log(m.log.path) if e["type"] == "call"]
+    calls = logged(m.log.path, "call")
     # The outline and the summary skip it; the translation takes it first.
     assert {c["provider"] for c in calls if c["stage"] != "translation"} == {"local"}
     assert [c["provider"] for c in calls if c["stage"] == "translation"] == ["nllb"]
@@ -242,7 +244,7 @@ async def test_phrases_that_come_while_a_translation_is_out_go_in_one_request(
     m = make_meeting(tmp_path, config, script, "company", realtime=True)
     script.translate_s = 0.2
     await hear(m, 0, "Раз", "ru")
-    await asyncio.sleep(0.05)
+    await until(lambda: any("translation" in kind for _, kind in script.calls))
     await hear(m, 1, "Два", "ru")
     await hear(m, 2, "Три", "ru")
     await m.finish()
@@ -287,7 +289,7 @@ async def test_a_provider_past_its_rpm_is_skipped_for_the_next_one(
     m = make_meeting(tmp_path, config, script, "company", realtime=False)
     for i, text in enumerate(["Раз", "Два", "Три"]):
         await hear(m, i, text, "ru")
-    calls = [e for e in read_log(m.log.path) if e["type"] == "call"]
+    calls = logged(m.log.path, "call")
     # The outline's calls count against the same key as the translations.
     sent = [c for c in calls if c["provider"] == "outside" and "skipped" not in c]
     assert len(sent) == 2
@@ -378,7 +380,7 @@ def card(m: Meeting, tile_id: str, line: str) -> None:
 
 
 def card_lines(m: Meeting) -> list[dict[str, Any]]:
-    return [e for e in read_log(m.log.path) if e["type"] == "card_line"]
+    return logged(m.log.path, "card_line")
 
 
 async def test_a_card_gets_its_line_in_the_language_the_others_speak(
@@ -431,6 +433,8 @@ async def test_one_phrase_in_another_language_does_not_change_the_cards(
     """A misheard phrase or a quote: the others' language changes on the second phrase in a row."""
     await hear(meeting, 0, "Какой сейчас процент падений?", "ru")
     card(meeting, "prep-1", "Crash rate fell to 0.2%")
+    # The Russian line comes before the others switch: a slower one is dropped as late, by design.
+    await asyncio.gather(*meeting.subtitles.tasks)
     await hear(meeting, 2, "Rollback", "en")
     await hear(meeting, 4, "Откат готов?", "ru")
     await hear(meeting, 6, "Yes, the old build is ready.", "en")

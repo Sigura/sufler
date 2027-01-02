@@ -6,11 +6,11 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-from conftest import Script, say
+from conftest import Script, logged, say
 
 from sufler import coding
 from sufler.config import Config
-from sufler.events import EventLog, read_log
+from sufler.events import EventLog
 from sufler.meeting import Meeting
 from sufler.provider import Gate
 
@@ -30,14 +30,14 @@ def interview(tmp_path: Path, config: Config, script: Script, kind: str = "inter
 
 
 def events(m: Meeting, kind: str) -> list[dict[str, Any]]:
-    return [e for e in read_log(m.log.path) if e["type"] == kind]
+    return logged(m.log.path, kind)
 
 
 async def settle(m: Meeting) -> None:
-    for _ in range(50):
-        if not m.coding_space._solving:
-            return
-        await asyncio.sleep(0.02)
+    """Waits for the solving calls, and for any a finished one started; a hung call fails."""
+    async with asyncio.timeout(5):
+        while m.coding_space.tasks:
+            await asyncio.gather(*m.coding_space.tasks, return_exceptions=True)
 
 
 async def test_a_task_opens_a_tab_and_its_solution_streams_in(

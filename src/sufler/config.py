@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 CONFIG_PATH = (
-    Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "sufler/config.toml"
+    Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "sufler/config.toml"
 )
 
 SAMPLE = """\
@@ -175,7 +175,7 @@ class Settings:
     cpu_work_on_battery: bool = False
     # While on a lesser speech option, how often a better one is looked for.
     speech_check_s: float = 10.0
-    # How often the laptop's own speech service checks the power.
+    # How often the laptop's own speech service checks the power and whether a call needs it.
     power_check_s: float = 10.0
     # The whisper model a speech service with no GPU starts with (scripts/start-speech.sh).
     cpu_whisper_model: str = "small"
@@ -193,6 +193,8 @@ class Settings:
     broad_key: int = 3
     # A translation for the subtitle strip that takes longer than this is dropped.
     translation_wait_s: float = 3.0
+    # The laptop's own speech service stops after this long with no call that needs it.
+    speech_idle_s: float = 600.0
 
 
 @dataclass(frozen=True)

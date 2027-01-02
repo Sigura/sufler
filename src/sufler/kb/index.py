@@ -130,7 +130,13 @@ def in_scope(scope: str, profile: str) -> bool:
     return not profile or profile in scope.split(",") or (not scope and profile == UNSCOPED)
 
 
-def _front(lines: list[str]) -> tuple[dict[str, str], int]:
+def _stored_model(db: sqlite3.Connection) -> str | None:
+    """The model the index was built with, or None before the first build."""
+    row = db.execute("select value from meta where key = 'model'").fetchone()
+    return str(row[0]) if row else None
+
+
+def front_matter(lines: list[str]) -> tuple[dict[str, str], int]:
     """The `key: value` lines of a front matter, and the index of the first line after it."""
     if lines[:1] != ["---"] or "---" not in lines[1:]:
         return {}, 0
@@ -212,7 +218,7 @@ class _File:
     unshared: bool = False  # it lists scopes it may not share, so it is private
 
 
-def _read(
+def read_file(
     kb: Path, path: Path, meetings: dict[Path, dict[str, str]], providers: Providers | None = None
 ) -> _File:
     """A file with its scope: a note takes `scope`, `index` and its title from its front matter
@@ -220,7 +226,7 @@ def _read(
     `index` of its `meeting.md`."""
     data = path.read_bytes()
     lines = data.decode("utf-8", errors="replace").splitlines()
-    front, start = _front(lines)
+    front, start = front_matter(lines)
     rel = path.relative_to(kb)
     h1 = next((ln[2:].strip() for ln in lines[start:] if ln.startswith("# ")), "")
     title = front.get("title") or h1 or path.stem.replace("-", " ")
@@ -303,8 +309,7 @@ def update(
     lists hold (`file_scope`); a change of them reaches unchanged files too."""
     db = _connect(kb)
     with db:
-        stored = db.execute("select value from meta where key = 'model'").fetchone()
-        if stored is None or stored[0] != model:
+        if _stored_model(db) != model:
             db.executescript("delete from words; delete from parts; delete from files;")
             db.execute("insert or replace into meta values ('model', ?)", (model,))
     known = {
@@ -316,7 +321,7 @@ def update(
     unchanged = 0
     unshared: list[str] = []
     for path in _files(kb):
-        f = _read(kb, path, meetings, providers)
+        f = read_file(kb, path, meetings, providers)
         seen.add(f.path)
         if f.unshared:
             unshared.append(f.path)
@@ -379,6 +384,27 @@ def embedding_provider(config: Config) -> ProviderConfig | None:
     return next((p for p in config.profile("private").providers if p.embed_model), None)
 
 
+def no_model_reason(config: Config, model: str) -> str:
+    """Why the index's model has no provider."""
+    configured = embedding_provider(config)
+    now = configured.embed_model if configured else ""
+    if not model:
+        return "the index was built without embeddings" + (
+            f": run `sufler index` to embed it with {now}"
+            if now
+            else "; give a provider of the private profile an embed_model and run `sufler index`"
+        )
+    if not now:
+        return (
+            f"the index was embedded with {model}, and no provider of the private profile has "
+            "an embedding model"
+        )
+    return (
+        f"the index was embedded with {model}, the private profile embeds with {now}: "
+        "run `sufler index`"
+    )
+
+
 def embeds_on_battery(provider: ProviderConfig | None, machine: Machine) -> bool:
     """Whether the index would be embedded on the laptop's CPU on battery: `sufler index` and the
     hub never do that."""
@@ -410,8 +436,7 @@ class Index:
 
     def __init__(self, kb: Path) -> None:
         self.db = _connect(kb)
-        row = self.db.execute("select value from meta where key = 'model'").fetchone()
-        self.model = row[0] if row else ""
+        self.model = _stored_model(self.db) or ""
         # Ordered by file and line, so equal scores rank the same after a rebuild.
         rows = self.db.execute(
             "select id, vector, scope, pack, hidden from parts join files using (path) "

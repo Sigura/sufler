@@ -7,13 +7,23 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import coding, keeper
-from .board import CARD, LARGE, SIZES, STICKER, WORD, related_tiles, tile_keys
+from . import coding, keeper, report
+from .board import (
+    CARD,
+    LARGE,
+    PACK_GROUPS,
+    SIZES,
+    STICKER,
+    WORD,
+    Penalties,
+    related_tiles,
+    tile_keys,
+)
 from .compactor import Compactor
 from .config import Config
 from .events import Event, EventLog, elapsed, read_log, since, spawn
 from .gathered import Gathered
-from .kb import KB, Hit, embedding_provider, query_provider, scope_for
+from .kb import KB, Hit, no_model_reason, query_provider, scope_for
 from .names import NameAlert
 from .outline import Outline
 from .provider import Gate
@@ -28,9 +38,8 @@ OUT_OF_ORDER_S = 60  # how far back a phrase of the other stream can come
 STORE_TILES = 8  # tiles from search hits on screen at once
 STORE_HITS = 3
 QUERY_PHRASES = 3  # the last phrases in a search query, after the section titles
-# A dismiss counts on the tile's siblings too: each needs DISMISS_PENALTY more signals to grow,
-# and the MUTE_AFTER-th dismiss in one group mutes it. Starting values, tuned after real use.
-DISMISS_PENALTY = 1
+# The MUTE_AFTER-th dismiss in one group mutes it (board.DISMISS_PENALTY: what each dismiss
+# costs the siblings). A starting value, tuned after real use.
 MUTE_AFTER = 2
 # Tiles this close in meaning are siblings; this close, they say the same thing and merge.
 # Starting values, to be tuned on real calls.
@@ -40,38 +49,6 @@ MADE_IN_CALL = ("talk", "store")
 # Tiles that are a part of a document: the same source makes them siblings. An agenda or a
 # summary is one file of many subjects.
 DOCUMENT_GROUPS = ("prep", "store")
-
-
-class Penalties:
-    """Signals each tile still needs before it grows, from the dismiss of a sibling. A click, a
-    pin or a question to you that names the tile takes it away, and so does the undo."""
-
-    def __init__(self) -> None:
-        self.left: dict[str, int] = {}
-        self.matched: dict[int, list[str]] = {}  # phrase id -> tiles it gave a signal
-        self._dismissed: list[list[str]] = []  # the siblings of each dismiss, for its undo
-
-    def fold(self, e: Event) -> None:
-        kind = e["type"]
-        freed: list[str] = []
-        if kind == "signal" and e.get("phrase") is not None:
-            self.matched.setdefault(e["phrase"], []).append(e["tile"])
-        if kind == "signal" and e.get("penalty"):
-            self.left[e["tile"]] = self.left.get(e["tile"], 1) - 1
-        elif kind == "dismiss":
-            self._dismissed.append(e.get("siblings", []))
-            for tile_id in e.get("siblings", []):
-                self.left[tile_id] = DISMISS_PENALTY
-        elif kind == "action" and e.get("name") == "undo_dismiss" and self._dismissed:
-            freed = self._dismissed.pop()
-        elif kind == "focus" and e.get("tile"):
-            freed = [e["tile"], *e.get("related", [])]
-        elif kind == "pin" and e["on"]:
-            freed = [e["tile"]]
-        elif kind == "mark" and e.get("mark") == "question_to_me":
-            freed = self.matched.get(e["phrase"], [])
-        for tile_id in freed:
-            self.left.pop(tile_id, None)
 
 
 class Meeting:
@@ -153,6 +130,7 @@ class Meeting:
     def _fold(self, e: Event) -> None:
         kind = e["type"]
         self._penalties.fold(e)
+        tile = self.tiles.get(e.get("tile") or "")
         if kind == "meeting":
             self.header = e
             self.profile = e["profile"]
@@ -189,8 +167,8 @@ class Meeting:
         elif kind == "tile":
             self._fold_tile(e)
         elif kind == "card_line":
-            if e["tile"] in self.tiles:
-                self.tiles[e["tile"]] |= {"call_lang": e["lang"], "call_line": e["text"]}
+            if tile is not None:
+                tile |= {"call_lang": e["lang"], "call_line": e["text"]}
         elif kind == "lookup":
             self._lookup_count += 1
             # A question's search can be logged before an earlier phrase's: the time never goes
@@ -204,36 +182,34 @@ class Meeting:
             self._embeds.append(e)
         elif kind == "focus":
             self.focused = e["tile"]
-            if e["tile"] in self.tiles and self.first_picked is None:
-                self.first_picked = self.tiles[e["tile"]]["title"]
+            if tile is not None and self.first_picked is None:
+                self.first_picked = tile["title"]
             if e["tile"]:
                 self._freed.add(e["tile"])
         elif kind == "dismiss":
-            if e["tile"] in self.tiles:
-                self.dismissed.append(self.tiles[e["tile"]])
+            if tile is not None:
+                self.dismissed.append(tile)
                 self._dismisses.append(e)
                 self._can_undo = True
                 if e.get("mute"):
                     self._mutes.append(e["mute"])
         elif kind == "details":
-            if e["tile"] in self.tiles:
-                self.tiles[e["tile"]]["details"] = {
-                    k: e[k] for k in ("explain", "example", "sources")
-                }
-                self.tiles[e["tile"]]["diagram"] = e.get("diagram", "")
+            if tile is not None:
+                tile["details"] = {k: e[k] for k in ("explain", "example", "sources")}
+                tile["diagram"] = e.get("diagram", "")
         elif kind == "diagram_failed":
-            if e["tile"] in self.tiles:
-                self.tiles[e["tile"]]["diagram_failed"] = self.tiles[e["tile"]].get("diagram")
+            if tile is not None:
+                tile["diagram_failed"] = tile.get("diagram")
         elif kind == "pin":
-            if e["tile"] in self.tiles:
-                self.tiles[e["tile"]]["pinned"] = e["on"]
+            if tile is not None:
+                tile["pinned"] = e["on"]
             if e["on"]:
                 self._freed.add(e["tile"])
         elif kind == "signal":
             if e["phrase"] is not None and e["why"] in ("own", "others", "question"):
                 self._keyed.add((e["phrase"], e["tile"]))
-            if e["tile"] in self.tiles:
-                self.tiles[e["tile"]]["last"] = e["t"]
+            if tile is not None:
+                tile["last"] = e["t"]
         elif kind == "end":
             self.ended = True
         self.outline.apply(e)
@@ -415,7 +391,8 @@ class Meeting:
             if tile_id
             else []
         )
-        self.emit("focus", t=t, tile=tile_id, related=related)
+        order = {"order": True} if self.gathered.will_order(tile_id, related) else {}
+        self.emit("focus", t=t, tile=tile_id, related=related, **order)
         for i in [tile_id, *related] if tile_id else []:
             self.emit("signal", t=t, tile=i, phrase=None, why="click", **self._lookup_of(i))
             self._grow(t, i, CARD)
@@ -427,7 +404,10 @@ class Meeting:
         self.coding_space.task(t, **fields)
 
     def _remove(self, tile_id: str, t: str | None, **why: Any) -> None:
-        """A removed tile takes its details call with it: nobody is left to read the answer."""
+        """A removed tile lets go of the gather and takes its details call with it: nobody is left
+        to read the answer."""
+        if self.focused == tile_id:
+            self.focus(None, t)
         self.gathered.drop(tile_id)
         self.emit("tile", t=t, op="remove", id=tile_id, **why)
 
@@ -449,9 +429,7 @@ class Meeting:
         gathered one: they belong to another type of interview. `tiles` come in their place."""
         mine = (f"notes/{old}/", f"packs/{old}/")
         for tile_id, tile in list(self.tiles.items()):
-            if tile["group"] in ("prep", "agenda") and tile.get("source", "").startswith(mine):
-                if self.focused == tile_id:
-                    self.focus(None, t)
+            if tile["group"] in PACK_GROUPS and tile.get("source", "").startswith(mine):
                 self._remove(tile_id, t, why="pack")
         for tile in tiles:
             self.emit("tile", t=t, op="add", **tile)
@@ -463,8 +441,6 @@ class Meeting:
         tile = self.tiles.get(tile_id)
         if not tile:
             return
-        if self.focused == tile_id:
-            self.focus(None, t)
         siblings = [i for i, o in self.tiles.items() if i != tile_id and self._siblings(tile, o)]
         group = [d["id"] for d in self.dismissed if self._siblings(d, tile)]
         mute = [*group, tile_id] if len(group) + 1 >= MUTE_AFTER else []
@@ -512,8 +488,6 @@ class Meeting:
                 after=after,
             )
             after = part
-        if self.focused == tile_id:
-            self.focus(None, t)
         self._remove(tile_id, t)
 
     def _add_tile(
@@ -651,7 +625,7 @@ class Meeting:
         store = self._open_store()
         # The shift compares bare phrases: the same titles in front of each would hide it.
         texts, whys = [event["text"]], ["phrase"]
-        context = self.context()
+        context = self.outline.context()
         if context and (self.tiles or store):
             texts.append(f"{context} {event['text']}")
             whys.append("context")
@@ -674,6 +648,10 @@ class Meeting:
             self._model = provider.embed_model
             recent = [v for i, v in sorted(self._vectors.items()) if i < event["id"]]
             self._vectors[event["id"]] = vectors[0]
+            # Only the last few are compared. Twice as many stay for a phrase whose embedding
+            # comes back after a later one's.
+            for old in sorted(self._vectors)[: -2 * keeper.SHIFT_WINDOW]:
+                del self._vectors[old]
             shifted = "shift" if shift and keeper.shift(recent, vectors[0]) else None
             await self._close_tiles(
                 event,
@@ -701,19 +679,7 @@ class Meeting:
         """A search never takes one raw phrase: the section titles, then the last phrases."""
         ids = range(last - QUERY_PHRASES + 1, last + 1)
         said = [self.phrases[i]["text"] for i in ids if i in self.phrases]
-        return " ".join(x for x in (self.context(), *said) if x)
-
-    def context(self) -> str:
-        """The titles of the root section and of the open section: no agent remembers the call,
-        the outline does. A title the keeper has not given yet says nothing and is left out."""
-        section = self.outline.current
-        if not section:
-            return ""
-        chain = [section]
-        while chain[-1].parent is not None:
-            chain.append(self.outline.sections[chain[-1].parent])
-        ends = [chain[-1], section] if len(chain) > 1 else [section]
-        return " ".join(s.title for s in ends if not s.untitled)
+        return " ".join(x for x in (self.outline.context(), *said) if x)
 
     def _tied(self, before: int) -> set[str]:
         """Tiles tied to the open section: an earlier phrase of it gave them a signal."""
@@ -743,7 +709,9 @@ class Meeting:
         model = self.store.model
         provider = query_provider(self.config, model)
         found = (
-            await self.gate.embed_by(provider, [query], why) if provider else _no_model(self, model)
+            await self.gate.embed_by(provider, [query], why)
+            if provider
+            else no_model_reason(self.config, model)
         )
         if isinstance(found, str):
             if not self._store_off and not self.ended:
@@ -837,9 +805,12 @@ class Meeting:
         me = event["speaker"] == "me"
         tied = self._tied(event["id"])
         for tile_id, tile_vector in list(self._tile_vectors.items()):
+            # Removed tiles keep their vectors for _siblings; a phrase is not measured to them.
+            if tile_id not in self.tiles:
+                continue
             close = keeper.cosine(tile_vector, vector)
             boost = keeper.OPEN_SECTION_BOOST if tile_id in tied else 1.0
-            if tile_id not in self.tiles or close * boost < keeper.CLOSE_ABOVE:
+            if close * boost < keeper.CLOSE_ABOVE:
                 continue
             keyed = (event["id"], tile_id) in self._keyed
             if me and keyed:
@@ -895,7 +866,7 @@ class Meeting:
                 shown,
                 new,
                 flagged[1] if flagged else None,
-                [t["title"] for t in self.tiles.values()],
+                [tile["title"] for tile in self.tiles.values()],
                 self.skills,
             ),
         )
@@ -987,6 +958,7 @@ class Meeting:
             await asyncio.gather(self.gathered.ordering, return_exceptions=True)
         if self.subtitles.tasks:
             await asyncio.gather(*self.subtitles.tasks)
+        self.subtitles.stop_warming()
         # A tile removed or a task solved again while this waits cancels its call: that one is
         # skipped, an error is not.
         calls = [*self.gathered.tasks, *self.coding_space.tasks]
@@ -997,61 +969,9 @@ class Meeting:
         if self.store:
             self.store.close()
             self.store = None
-        self.emit("load", t=t, **self._load())
-        self.emit("end", t=t)
-
-    def _load(self) -> dict[str, Any]:
-        """How much embedding and searching the call took, per phrase and per minute of talk."""
         said = [self.phrases[i]["t"] for i in sorted(self.phrases)]
-        minutes = elapsed(said[0], said[-1]) / 60 if len(said) > 1 else 0.0
-        done = [e for e in self._embeds if "error" not in e]
-        why: dict[str, int] = {}
-        for e in done:
-            why[e.get("why", "")] = why.get(e.get("why", ""), 0) + 1
-
-        def rate(n: int, per: float) -> float:
-            return round(n / per, 2) if per else 0.0
-
-        return {
-            "phrases": len(said),
-            "minutes": round(minutes, 2),
-            "embeds": len(done),
-            "embed_texts": sum(int(e.get("texts", 1)) for e in done),
-            "embed_errors": len(self._embeds) - len(done),
-            "embed_ms": sum(int(e.get("ms", 0)) for e in self._embeds),
-            "embed_chars": sum(int(e["chars"]) for e in self._embeds),
-            "embeds_by_why": why,
-            "searches": self._lookup_count,
-            "per_phrase": {
-                "embeds": rate(len(done), len(said)),
-                "searches": rate(self._lookup_count, len(said)),
-            },
-            "per_minute": {
-                "embeds": rate(len(done), minutes),
-                "searches": rate(self._lookup_count, minutes),
-            },
-        }
-
-
-def _no_model(meeting: Meeting, model: str) -> str:
-    """Why the index's model has no provider."""
-    configured = embedding_provider(meeting.config)
-    now = configured.embed_model if configured else ""
-    if not model:
-        return "the index was built without embeddings" + (
-            f": run `sufler index` to embed it with {now}"
-            if now
-            else "; give a provider of the private profile an embed_model and run `sufler index`"
-        )
-    if not now:
-        return (
-            f"the index was embedded with {model}, and no provider of the private profile has "
-            "an embedding model"
-        )
-    return (
-        f"the index was embedded with {model}, the private profile embeds with {now}: "
-        "run `sufler index`"
-    )
+        self.emit("load", t=t, **report.load(said, self._embeds, self._lookup_count))
+        self.emit("end", t=t)
 
 
 def _vector(store: KB, path: str) -> list[float] | None:

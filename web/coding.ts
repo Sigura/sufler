@@ -72,7 +72,8 @@ function yourCode(t: CodeTab): HTMLElement {
 export function showCodeButtons(): void {
   const open = openTabs();
   const button = el("code_view");
-  button.hidden = !inMeeting || codeTabs.size === 0;
+  // The view stays open with its last tab closed, so Undo close and the way back remain.
+  button.hidden = !inMeeting || (codeTabs.size === 0 && !codingView);
   button.textContent = codingView ? "Questions" : "Code";
   button.append(node("span", "count", codingView || !open.length ? "" : String(open.length)));
   button.classList.toggle("badge", !codingView && unseen.size > 0);
@@ -106,7 +107,7 @@ function showCode(): void {
   const t = frontTab ? codeTabs.get(frontTab) : undefined;
   const parts: Part[] = [];
   if (t) {
-    const from = { extension: "from the bound tab", screenshot: "from a screenshot", speech: "heard", selection: "from the selection" };
+    const from = { extension: "from the bound tab", screenshot: "from a screenshot", speech: "heard" };
     const version = t.versions > 1 ? ` · version ${t.versions}` : "";
     const source = `${from[t.source as keyof typeof from] ?? t.source}${version}`;
     // Each key carries the tab, so another tab in front replaces every part.
@@ -128,7 +129,7 @@ function showCode(): void {
     parts.push({ key: key("solution"), sig: text || String(t.unsolved), make: () => {
       const solution = node("div", "solution size-m");
       if (text) solution.append(...solutionNodes(text));
-      else solution.append(node("p", "waiting", t.unsolved ? "No model answered." : "Solving…"));
+      else solution.append(node("p", "waiting", t.unsolved ? "No model answered. The Debug panel (`) shows each call and its error." : "Solving…"));
       return solution;
     } });
     if (t.code) parts.push({ key: key("mine"), sig: `${t.code}\0${t.solution}`, make: () => yourCode(t) });
@@ -185,12 +186,34 @@ export function streamCoding(m: Message): void {
   const t = knownTab(String(m.tab));
   if (!t) return;
   t.streaming = m.clear === true ? "" : t.streaming + String(m.more ?? "");
-  if (t.id === frontTab) showCode();
+  // A solution comes in thousands of pieces: it is drawn once a frame, and only while you see
+  // it. Opening the view or another tab draws it in full.
+  if (t.id === frontTab && codingView && !streamFrame) {
+    streamFrame = requestAnimationFrame(() => {
+      streamFrame = 0;
+      showCode();
+    });
+  }
+}
+
+let streamFrame = 0;
+
+// The page lays the tiles out again when the view changes: the coding view opens a gathered
+// tile in the details columns instead of a frame among the tiles.
+let viewChanged = (): void => {};
+
+export function onViewChange(f: () => void): void {
+  viewChanged = f;
+}
+
+export function inCodingView(): boolean {
+  return codingView && inMeeting;
 }
 
 function toggleCodeView(): void {
   codingView = !codingView;
   showCode();
+  viewChanged();
 }
 
 function nextTask(): void {
@@ -244,11 +267,12 @@ export function resetCoding(): void {
   codingView = false;
   unseen.clear();
   showCode();
+  viewChanged();
 }
 
 // C, N and W, as plain letters.
 export function codingKey(key: string): void {
-  if (!inMeeting || codeTabs.size === 0) return;
+  if (!inMeeting || (codeTabs.size === 0 && !codingView)) return;
   if (key === "c") toggleCodeView();
   if (key === "n" && codingView) nextTask();
   if (key === "w" && codingView && frontTab) closeTab(frontTab);

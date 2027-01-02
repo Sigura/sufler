@@ -7,9 +7,12 @@ Protocol, over one WebSocket per meeting:
 - service: {"type": "phrase", "stream": "me" | "others", "voice": "v2", "suggest": "Anna" | null,
   "text": "...", "lang": "en", "start": 12.3, "end": 15.1}, seconds since the stream began
 - hub: {"type": "label", "voice": "v2", "name": "Anna"} keeps the label for later meetings;
+  with "print": [mean, count] from an earlier session's "ended", in any session;
   {"type": "forget", "name": "Anna"} drops it
-- hub: {"type": "end"}; the service sends the phrases still being worked, then {"type": "ended"};
-  labels are still taken until the hub closes the socket
+- hub: {"type": "end"}; the service sends the phrases still being worked, then
+  {"type": "ended", "voices": {"v2": [mean, count]}}, each voice's print, which the hub keeps
+  in memory for labels given after this service stopped; labels are still taken until the hub
+  closes the socket
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import hmac
 import json
 import os
 import struct
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,6 +48,10 @@ EMBED_MIN_S = 1.0
 # A piece of the others this long is checked, in windows of EMBED_MIN_S, for a second voice.
 TURN_MIN_S = 2 * EMBED_MIN_S
 STREAMS = {0: "me", 1: "others"}
+# In a call of several languages, a voice whose language whisper found this sure keeps it for
+# its next RECHECK pieces: whisper's language check is a pass of its encoder of its own.
+SURE_LANGUAGE = 0.8
+RECHECK = 3
 TOKEN_ENV = "SUFLER_SPEECH_TOKEN"
 FRAME_BYTES = FRAME * 2
 
@@ -145,6 +153,8 @@ class Session:
         self.languages, self.words = languages or ["en"], words
         self.cutters = {n: Cutter(name, engine.new_vad()) for n, name in STREAMS.items()}
         self.groups = Groups()
+        # voice -> its language and the pieces transcribed in it since it was last checked
+        self.known: dict[str, tuple[str, int]] = {}
         self.queue: asyncio.Queue[Piece | None] = asyncio.Queue()
 
     def feed(self, data: bytes) -> None:
@@ -197,21 +207,45 @@ class Session:
     async def phrase(
         self, piece: Piece, vector: list[float] | None = None
     ) -> dict[str, Any] | None:
+        others = piece.stream == "others"
+        if (
+            others
+            and vector is None
+            and (piece.end - piece.start >= EMBED_MIN_S or not self.groups.last)
+        ):
+            vector = await asyncio.to_thread(self.engine.embed, piece.pcm)
+        # The voice it will join, if any: a piece with no text joins none.
+        near = (
+            "me"
+            if not others
+            else self.groups.nearest(vector)
+            if vector is not None
+            else self.groups.last
+        )
+        languages, detected = self.languages, None
+        known = self.known.get(near or "")
+        reused = known if len(languages) > 1 and near and known and known[1] < RECHECK else None
+        if reused:
+            languages = [reused[0]]
+        elif len(languages) > 1:
+            detected = await asyncio.to_thread(self.engine.detect, piece.pcm, languages)
+            languages = [detected[0]]
         text, lang = await asyncio.to_thread(
-            self.engine.transcribe, piece.pcm, self.languages, self.words
+            self.engine.transcribe, piece.pcm, languages, self.words
         )
         if not text:
             return None
+        if reused and near:
+            # Only a piece with words counts: coughs would use up the recheck unheard.
+            self.known[near] = (reused[0], reused[1] + 1)
         voice, suggest = "me", None
-        if piece.stream == "others":
-            if vector is not None:
-                voice = self.groups.assign(vector)
-            elif piece.end - piece.start >= EMBED_MIN_S or not self.groups.last:
-                vector = await asyncio.to_thread(self.engine.embed, piece.pcm)
-                voice = self.groups.assign(vector)
-            else:
-                voice = self.groups.last
+        if others:
+            voice = self.groups.assign(vector) if vector is not None else self.groups.last or ""
             suggest = self.labels.suggest(self.groups.means[voice][0])
+        if detected and detected[1] >= SURE_LANGUAGE:
+            self.known[voice] = (detected[0], 0)
+        elif detected:
+            self.known.pop(voice, None)
         return {
             "type": "phrase",
             "stream": piece.stream,
@@ -223,8 +257,14 @@ class Session:
             "end": piece.end,
         }
 
-    def label(self, voice: str, name: str) -> bool:
+    def label(self, voice: str, name: str, print_: Any = None) -> bool:
+        """`print_` is the voice's [mean, count] from an earlier session's `ended`, for a voice
+        this session never heard."""
         group = self.groups.means.get(voice)
+        if not group and isinstance(print_, list) and len(print_) == 2:
+            mean, count = print_
+            if isinstance(mean, list) and mean and isinstance(count, int) and count > 0:
+                group = ([float(x) for x in mean], count)
         if not group or not name:
             return False
         self.labels.give(name, *group)
@@ -256,6 +296,17 @@ class Service:
             await ws.send(json.dumps(message, ensure_ascii=False))
 
         worker = asyncio.create_task(session.work(send))
+
+        # A model that fails (out of GPU memory, say) would leave the socket open and deaf: the
+        # hub would wait for text forever. Closed, the hub connects again.
+        async def watch() -> None:
+            try:
+                await worker
+            except Exception:
+                traceback.print_exc()
+                await ws.close(1011, "the speech models failed")
+
+        watcher = asyncio.create_task(watch())
         try:
             async for message in ws:
                 if isinstance(message, bytes):
@@ -268,10 +319,12 @@ class Service:
                     # groups stay until the hub closes, for labels given after the meeting.
                     session.close()
                     await worker
-                    await send({"type": "ended"})
+                    voices = {v: [m, n] for v, (m, n) in session.groups.means.items()}
+                    await send({"type": "ended", "voices": voices})
                     continue
                 if msg.get("type") == "label":
-                    ok = session.label(str(msg.get("voice")), str(msg.get("name", "")).strip())
+                    name = str(msg.get("name", "")).strip()
+                    ok = session.label(str(msg.get("voice")), name, msg.get("print"))
                     await send({"type": "labelled", "voice": msg.get("voice"), "ok": ok})
                 elif msg.get("type") == "forget":
                     ok = self.labels.forget(str(msg.get("name", "")))
@@ -280,6 +333,7 @@ class Service:
             pass
         # Gone without "end": nobody is left to receive what is queued.
         worker.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
 
 
 def main() -> None:
@@ -291,7 +345,7 @@ def main() -> None:
     parser.add_argument(
         "--russian", choices=("gigaam", "whisper"), default="gigaam", help="model for Russian"
     )
-    data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "sufler-speech"
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "sufler-speech"
     parser.add_argument("--data", type=Path, default=data, help="labels and model cache")
     args = parser.parse_args()
     token = os.environ.get(TOKEN_ENV, "")

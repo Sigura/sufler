@@ -7,11 +7,13 @@
 <link rel="icon" href="data:,">
 <style>
   :root { color-scheme: dark; --bg: #111317; --panel: #181b21; --raised: #20242c; --line: #2a2f38;
-          --text: #e6e8eb; --dim: #8a929f; --faint: #5d6470; --accent: #6cb6ff; --me: #8fd19e;
+          --text: #e6e8eb; --dim: #8a929f; --faint: #808896; --accent: #6cb6ff; --me: #8fd19e;
           --red: #ff5d5d; --amber: #ffc857; --violet: #c4a7ff; --teal: #5fd4c4; --radius: 8px; }
   * { box-sizing: border-box; }
   /* a rule that sets display must not bring back what the page hides */
   [hidden] { display: none !important; }
+  /* a button that is not there now keeps its place, so the others do not move */
+  .away { visibility: hidden; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, sans-serif;
          display: flex; flex-direction: column; }
@@ -36,7 +38,9 @@
   #stop { color: var(--red); border-color: rgb(255 93 93 / 45%); }
   #stop:hover { background: rgb(255 93 93 / 12%); border-color: var(--red); }
   header button.confirm { background: var(--red); color: #fff; border-color: var(--red); }
-  body.offline main, body.offline #done, body.offline #offer { opacity: 0.45; pointer-events: none; }
+  /* the tiles stay readable and scroll: you may still need them while the hub comes back */
+  body.offline main { opacity: 0.7; }
+  body.offline #done, body.offline #offer { opacity: 0.45; pointer-events: none; }
   body.offline #status { color: var(--amber); }
   #help { position: fixed; right: 16px; z-index: 6; width: min(420px, calc(100% - 32px)); padding: 12px 16px;
           background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); font-size: 0.85em;
@@ -44,13 +48,13 @@
   #help table { border-collapse: collapse; width: 100%; }
   #help td { padding: 3px 0; vertical-align: top; }
   #help td:first-child { color: var(--accent); white-space: nowrap; padding-right: 14px; }
-  #alert { display: none; padding: 10px 16px; background: var(--red); color: #fff; font-weight: 600; }
+  #alert { display: none; position: fixed; left: 0; right: 0; z-index: 4; padding: 10px 16px; background: var(--red);
+           color: #fff; font-weight: 600; box-shadow: 0 6px 18px rgb(0 0 0 / 35%); }
   #alert.show { display: block; }
   #alert.show:not(.info) { animation: flash 0.5s 4; }
-  #alert.info { background: rgb(255 200 87 / 14%); color: var(--amber); border-bottom: 1px solid var(--line); }
+  #alert.info { background: #2b2618; color: var(--amber); border-bottom: 1px solid var(--line); }
   #alert .label { font-weight: 400; opacity: 0.85; margin-right: 8px; }
   @keyframes flash { 50% { background: #7a1f1f; } }
-  @media (prefers-reduced-motion: reduce) { #alert.show:not(.info) { animation: none; } button { transition: none; } }
   header.late { background: rgb(255 93 93 / 18%); border-bottom-color: var(--red); }
   #warn { padding: 7px 16px; color: var(--amber); background: rgb(255 200 87 / 8%);
           border-bottom: 1px solid var(--line); font-size: 0.85em; }
@@ -80,9 +84,15 @@
   #done-title #new_call { margin-left: auto; font-weight: 400; }
   .phrase .name input { width: 100%; padding: 0 4px; font-weight: 600; }
   /* small headings */
-  #talk-title, #outline::before, .tile .kind, .box > .label, #debug h3, #code-body .source {
+  #talk-title, #ratings-title, #outline::before, .tile .kind, .box > .label, #debug h3, #code-body .source {
     font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
-  #talk-title { margin: 18px 0 4px; color: var(--faint); font-size: 0.75em; }
+  #talk-title, #ratings-title { margin: 18px 0 4px; color: var(--faint); font-size: 0.75em; }
+  #ratings-left { color: var(--amber); }
+  .rated { display: flex; align-items: center; gap: 8px; padding: 3px 8px; }
+  .rated .kind { color: var(--faint); font-size: 0.75em; width: 3em; }
+  .rated .title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .rated button { font-size: 0.8em; padding: 2px 10px; }
+  .rated button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   main { flex: 1; display: flex; min-height: 0; }
   #outline { width: 290px; flex: none; overflow-y: auto; padding: 14px 10px; background: var(--panel);
              border-right: 1px solid var(--line); }
@@ -93,7 +103,10 @@
   #outline .more { cursor: pointer; }
   #outline .more > .title::after { content: " ›"; color: var(--faint); }
   #outline .sub { color: var(--dim); font-size: 0.85em; font-weight: 600; margin-top: 6px; }
-  #center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #center { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+  #held { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); padding: 3px 12px;
+          border-radius: 999px; background: var(--raised); border: 1px solid var(--line); color: var(--amber);
+          font-size: 0.78em; pointer-events: none; }
   #strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 7px 16px; font-size: 0.88em;
            color: var(--dim); background: var(--panel); border-bottom: 1px solid var(--line); }
   #strip:empty { display: none; }
@@ -102,7 +115,7 @@
   #strip .sep { padding: 0; color: var(--faint); }
   #strip .later { color: var(--faint); }
   #subtitles { padding: 6px 16px; font-size: 0.95em; line-height: 1.4; background: var(--panel);
-               border-bottom: 1px solid var(--line); }
+               border-bottom: 1px solid var(--line); min-height: calc(2.8em + 12px); }
   #subtitles:empty { display: none; }
   #subtitles .line + .line { margin-top: 2px; }
   #subtitles .line:not(:last-child) { color: var(--dim); }
@@ -110,8 +123,11 @@
   #outline .lines { color: var(--dim); font-size: 0.8em; line-height: 1.4; margin-top: 2px; }
   #tiles { flex: 1; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start;
            justify-content: center; gap: 8px 14px; padding: 14px 26px; overflow-y: auto; }
-  .tile { border-radius: var(--radius); border: 1px solid transparent; --g: var(--dim); cursor: pointer; position: relative; }
-  .tile .kind { font-size: 0.62rem; color: var(--g); }
+  .tile { border-radius: var(--radius); border: 1px solid transparent; --g: var(--dim); cursor: pointer; position: relative;
+          outline: 2px solid transparent; outline-offset: 2px; transition: outline-color 1.5s; }
+  .tile .kind { font-size: 0.72rem; color: var(--g); }
+  .tile:focus-visible { outline-color: var(--accent); }
+  .tile.fresh { outline-color: var(--amber); transition: none; }
   .tile .title { font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
   .tile .line { color: var(--dim); }
   .details .diagram svg { display: block; max-width: 100%; height: auto; max-height: 45vh; margin: 8px 0; }
@@ -136,20 +152,22 @@
   .details { display: none; }
   .r3 .details { display: block; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
   .details p { margin: 0 0 6px; }
+  .details.streaming .explain:empty::before { content: "Writing details…"; color: var(--faint); }
+  .details.failed { color: var(--amber); font-size: 0.9em; }
   .details .example { color: var(--dim); }
   .details .example::before { content: "Example: "; color: var(--faint); }
   .g-agenda { --g: var(--accent); } .g-last { --g: var(--amber); } .g-tasks { --g: var(--red); }
-  .g-people { --g: var(--me); } .g-prep, .g-store { --g: var(--violet); } .g-talk { --g: var(--teal); }
+  .g-prep, .g-store { --g: var(--violet); } .g-talk { --g: var(--teal); }
   /* the × shows at all times, Pin on hover or once pinned */
   .tile .acts { position: absolute; top: 4px; right: 6px; display: flex; gap: 4px; }
   .tile .acts [data-act="pin"] { display: none; }
   .tile:hover .acts [data-act="pin"], .tile.pinned .acts [data-act="pin"] { display: inline; }
   .tile:not(.r0) .title { padding-right: 1.8em; }
-  .tile .acts button { font-size: 0.7rem; padding: 1px 6px; line-height: 1.3; }
+  .tile .acts button { font-size: 0.75rem; padding: 2px 8px; line-height: 1.3; min-width: 24px; }
   .tile.pinned .acts [data-act="pin"] { color: var(--accent); border-color: var(--accent); }
   .r0 .acts { position: static; float: right; margin-left: 4px; }
   .r0 .acts [data-act="pin"] { display: none !important; }
-  .r0 .acts button { font-size: 0.62rem; padding: 0 4px; }
+  .r0 .acts button { font-size: 0.72rem; padding: 1px 6px; min-width: 20px; }
   .box .count:not(:empty)::before { content: " · "; }
   .box .count { color: var(--amber); }
   .near { display: flex; flex-direction: column; align-items: center; gap: 4px; width: min-content; }
@@ -162,6 +180,11 @@
   .phrase { display: grid; grid-template-columns: 4.6em 7.5em 1fr; column-gap: 12px; align-items: baseline;
             padding: 5px 8px; border-radius: 6px; }
   .phrase:hover { background: var(--panel); }
+  /* a long call has thousands of rows: only those near the screen are laid out */
+  .phrase { content-visibility: auto; contain-intrinsic-size: auto 2em; }
+  .phrase.found { animation: found 2s; }
+  @keyframes found { from { background: rgb(108 182 255 / 25%); } }
+  #done-text button.jump { padding: 0 6px; font-size: 0.85em; color: var(--accent); background: transparent; }
   .phrase .time { color: var(--faint); font-size: 0.78em; font-variant-numeric: tabular-nums; }
   .phrase .name { font-weight: 600; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .phrase .name.voice { cursor: pointer; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; }
@@ -172,6 +195,19 @@
   .divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
   .part:first-child .divider { margin-top: 0; }
   /* the debug panel: a drawer over the tiles, which keep their place */
+  /* win-09: one line under the camera: the state, then the largest tile */
+  #compact-tile { display: none; }
+  body.compact #compact-tile { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 8px 16px;
+                               font-size: 1.05em; }
+  body.compact main, body.compact #warn, body.compact #offer, body.compact #done, body.compact #debug { display: none; }
+  body.compact header > :not(#dot, #status, #compact_open, #stop) { display: none; }
+  body.compact header { min-height: 0; padding: 4px 16px; }
+  #compact-tile .title { font-weight: 600; font-size: 1.15em; }
+  #compact-tile .line { color: var(--dim); }
+  #compact-tile .say { font-weight: 600; }
+  #compact-tile .point::before { content: "· "; color: var(--faint); }
+  #compact-tile .none { color: var(--faint); }
+  #compact_open.on { color: var(--accent); border-color: var(--accent); }
   #debug_open { color: var(--dim); }
   #debug_open.on { color: var(--accent); border-color: var(--accent); }
   #debug { position: fixed; right: 0; bottom: 0; width: 33vw; min-width: 320px; z-index: 5;
@@ -193,7 +229,17 @@
   main.coding #outline { order: 3; border-right: 0; border-left: 1px solid var(--line); width: 260px; }
   main.coding #tiles { flex-direction: column; flex-wrap: nowrap; align-items: stretch; padding: 10px; }
   main.coding .tile, main.coding .near { width: 100%; }
-  main.coding #tiles > .tile:nth-child(n+4) .line, main.coding #tiles > .tile:nth-child(n+4) .say, main.coding #tiles > .tile:nth-child(n+4) ul { display: none; }
+  main.coding #tiles > .tile:nth-child(n+4):not(.r3) .line, main.coding #tiles > .tile:nth-child(n+4):not(.r3) .say, main.coding #tiles > .tile:nth-child(n+4):not(.r3) ul { display: none; }
+  /* the largest on top of the tile column */
+  main.coding #tiles > .r3, main.coding #tiles > .near:has(> .r3) { order: -1; }
+  #columns { display: none; }
+  main.coding.columns #columns { display: flex; order: 3; flex: 0 1 auto; min-width: 0; overflow-x: auto;
+                                  border-left: 1px solid var(--line); }
+  main.coding.columns #outline { display: none; }
+  #columns > .box { width: 360px; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 24px 10px 10px;
+                     overflow-y: auto; border: 0; border-right: 1px solid var(--line); border-radius: 0; background: none; }
+  #columns > .box .tile { width: 100%; }
+  #columns > .box.past { opacity: 0.75; }
   #code-tabs { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   #code-tabs .tab { display: flex; align-items: stretch; border: 1px solid var(--line); border-bottom: 0;
                     border-radius: 6px 6px 0 0; background: var(--raised); font-size: 0.85em; }
@@ -230,6 +276,8 @@
     .phrase .name { grid-row: 1; grid-column: 2; }
     .phrase .text { grid-column: 1 / -1; }
   }
+  /* last, so it wins over the transitions and animations above */
+  @media (prefers-reduced-motion: reduce) { #alert.show:not(.info) { animation: none; } button, .tile { transition: none; } .phrase.found { animation: none; outline: 1px solid var(--accent); } }
 </style>
 </head>
 <body>
@@ -245,9 +293,12 @@
   <button id="undo_dismiss" hidden title="Bring back the last tile you dismissed (Ctrl+Z)">Undo dismiss</button>
   <button id="private" hidden title="From now on only local models are called, and nothing of this call is kept, what was kept so far included. Cannot be undone.">Private</button>
   <button id="stop" hidden title="End the call and write its files">Stop</button>
+  <button id="compact_open" hidden title="Compact: a narrow strip to put under the camera (K)">Compact</button>
   <button id="debug_open" hidden title="Debug panel (`)">Debug</button>
+  <button id="free_gpu" hidden title="Unload the speech and translation models now instead of after 10 minutes idle. The vision model is yours to stop: scripts/start-vision.sh started it.">Free GPU</button>
   <button id="help_open" title="Keys and clicks (?)">?</button>
 </header>
+<div id="compact-tile" aria-live="polite"></div>
 <div id="alert" role="alert"></div>
 <div id="warn" role="status" hidden><span id="warn-text"></span> <span id="cpu_buttons" hidden><button id="confirm_cpu" title="Transcribe this call on the laptop's CPU">Start</button> <button id="dismiss_cpu" title="Not in this call: the sound waits for the server">Dismiss</button> <button id="always_hq" title="Never offer the small model: written to settings.json">Always HQ</button></span></div>
 <section id="offer">
@@ -278,22 +329,27 @@
     <button id="report_full" title="With queries, file paths and tile titles, into report-full.md">Full report</button>
     <span id="report-path"></span>
   </div>
+  <div id="ratings-title" hidden>Tiles and coding tabs · <span id="ratings-left"></span></div>
+  <div id="ratings"></div>
   <div id="talk-title" hidden>Transcript · click a name to name the voice</div>
   <div id="talk"></div>
 </section>
 <main>
   <section id="code" aria-label="Coding tasks"><div id="code-tabs"></div><div id="code-body"></div></section>
   <nav id="outline" aria-label="Earlier sections"></nav>
+  <section id="columns" aria-label="Details"></section>
   <div id="center">
     <div id="strip" aria-label="Open section"></div>
     <div id="subtitles" aria-label="Subtitles" aria-live="polite"></div>
     <div id="tiles" aria-live="off"></div>
+    <div id="held" role="status" hidden>New tiles wait while the pointer is on a tile</div>
   </div>
 </main>
 <aside id="debug" aria-label="Debug" hidden></aside>
 <aside id="help" aria-label="Keys and clicks" hidden>
   <table>
     <tr><td>Click a tile</td><td>gather it with its related tiles; Esc or a second click lets go</td></tr>
+    <tr><td>Tab, arrows, Enter</td><td>reach the tiles, move between them, gather the one with the focus; P and Delete act on it too</td></tr>
     <tr><td>Double click</td><td>divide a tile into one tile per point</td></tr>
     <tr><td>× or Delete</td><td>dismiss the tile under the pointer: a wrong tile</td></tr>
     <tr><td>Pin or P</td><td>keep the tile under the pointer at its size</td></tr>
@@ -302,6 +358,7 @@
     <tr><td>C or Code</td><td>the coding view, with a tab per task; Sufler never switches to it by itself</td></tr>
     <tr><td>N</td><td>the next coding tab, in the coding view</td></tr>
     <tr><td>W</td><td>close the coding tab in front; Undo close brings the closed tabs back, the last first</td></tr>
+    <tr><td>K or Compact</td><td>a narrow strip with the largest tile, to put under the camera; the same again returns</td></tr>
     <tr><td>`</td><td>the debug panel, during a call</td></tr>
     <tr><td>?</td><td>this list</td></tr>
   </table>

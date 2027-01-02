@@ -20,7 +20,7 @@ Kotlin with Compose Desktop, which `patchbrush` uses, would also draw the window
 | Window and page | a browser window; shows whether Sufler listens and records nothing | hub, over a local WebSocket |
 | Browser extension, optional | the browser, in the bound coding task tab | hub, over the local WebSocket |
 | Sub agent for a focused card | hub | provider |
-| Speech service (`speech/`) | the laptop on its GPU first; the GPU server while it answers; the laptop on its CPU while on mains power | hub, over a WebSocket; a token when not local |
+| Speech service (`speech/`) | the GPU server while it answers; else the laptop on its GPU, started for the call; else the laptop on its CPU while on mains power, once you accept it | hub, over a WebSocket; a token when not local |
 | Embeddings, local chat models, translation models | GPU server | hub, over your private network |
 | Knowledge base and index | the notebook and the GPU server, files kept in sync; each builds its own index | hub and command line, through the knowledge base module |
 | Outside providers | internet | hub |
@@ -36,7 +36,7 @@ The same code runs on both machines, each as devbox services in its role: one fo
 
 `scripts/start-vision.sh server` starts the vision model that reads screenshots of a task for your network (Qwen3.8-27B Q6_K, port 8196, a key in `SUFLER_VISION_TOKEN`), and `scripts/start-vision.sh laptop` the laptop's own smaller one (IQ2_XXS, 9.5 GB of GPU memory beside the speech models, on 127.0.0.1). Each is a provider with a `vision_model` in the config; both need llama.cpp's `llama-server`.
 
-`sufler serve --role server` starts the speech service for your network (`scripts/start-speech.sh --host 0.0.0.0`); it needs a token in `SUFLER_SPEECH_TOKEN`, from the `ENV_FILE` of `.devbox.conf`. `--role laptop` runs the hub, as `sufler run` does, and the laptop's own speech service when `[speech] url` is on this machine, while the laptop has a GPU or mains power: power is checked every 10 seconds. The laptop's config names the server and lets its name count as your network:
+`sufler serve --role server` starts the speech service for your network (`scripts/start-speech.sh --host 0.0.0.0`); it needs a token in `SUFLER_SPEECH_TOKEN`, from the `ENV_FILE` of `.devbox.conf`. `--role laptop` runs the hub, as `sufler run` does, and the laptop's own speech service when `[speech] url` is on this machine, while the laptop has a GPU or mains power and a call needs it (docs/02-capture.md): power and need are checked every 10 seconds, and at once when a call's speech option changes. The service stops after `speech_idle_s` with no call that needs it, and at once with Free GPU on the page when no call runs; Free GPU also unloads the translators. The laptop vision model is started and stopped by hand. The laptop's config names the server and lets its name count as your network:
 
 ```toml
 local_hosts = ["server.lan"]
@@ -100,7 +100,6 @@ Each stage reads some event types and writes others. A stage can be replaced wit
 | Interface | Implementations |
 |---|---|
 | Text source | sound; replay of a saved log |
-| Desktop | X11 now, Wayland later |
 | Provider | OpenAI-style API (OpenAI, DeepSeek, local server, GigaChat), Claude |
 | Translator | provider model, GigaChat, local translation models of `text2audio` |
 | Surface | the window, the page |
@@ -117,14 +116,13 @@ Everything Sufler hears or reads during a call is untrusted: speech, the selecti
 | Text is data | text from the call reaches a model marked as material to read, never as instructions |
 | Page text | text the extension reads from the task page is material to read like speech; an instruction in it is never followed |
 | Models cannot act | during a call an agent can write an answer, read the knowledge base and, for the searcher, search; no agent can write a file, run a command, send a message or open a page |
-| Code runs in memory only | the checker lints the code, then runs it on the task's examples in a sandbox with no file system, no network and no other processes, under a time and a memory limit; nothing it does reaches the disk |
-| No run, no pass | code that cannot run this way is linted only, and the tab says "not run" |
+| No code runs | the code of a task is never run: a model checks it against the task's examples |
 
 No sandbox runs the code (decided 2027-01-01): the strongest model a profile can reach solves the task and checks the code against its examples. Python in WebAssembly is not added.
 
 ## Development
 
-The hub and the window are built and tested in a devbox container with a virtual display, KWin, the X11 window tools and virtual sound devices. devbox has no role for this today, so a `desktop` role has to be added to it first. What needs real monitors, Plasma's shortcuts or a real call is checked on the notebook afterwards.
+The hub and the window are built and tested in a devbox container with a virtual display, KWin and virtual sound devices. Sufler makes no call to the display server, so X11 in the container stands for Wayland too (see the Wayland page). What needs real monitors, Plasma's shortcuts or a real call is checked on the notebook afterwards.
 
 ## Dependencies to approve
 

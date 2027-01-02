@@ -11,7 +11,6 @@ sufler-kb/
     summary.md       5 lines, decisions, tasks, prep list
     outline.md       sections with times
     transcript.md    phrases with time and speaker
-    answers.md       the answers shown, used or not useful
   people/anna-k.md   what this person asked or decided before
   notes/             your own notes, in any structure you like
   packs/             meeting packs
@@ -25,15 +24,17 @@ sufler-kb/
 |---|---|---|
 | `cpu_work_on_battery` | `false` | `true` lets speech and embeddings run on this laptop's CPU on battery too (task 8 keeps them off) |
 | `speech_check_s` | `10` | seconds between looks for a better speech service while a call is on a lesser one |
-| `power_check_s` | `10` | seconds between power checks of the laptop's own speech service (`sufler serve --role laptop`) |
+| `power_check_s` | `10` | seconds between checks of the power and of the need of the laptop's own speech service (`sufler serve --role laptop`) |
+| `speech_idle_s` | `600` | seconds the laptop's own speech service stays up with no call that needs it |
 | `cpu_whisper_model` | `"small"` | the whisper model a speech service with no GPU starts with, on the laptop or the server |
 | `always_hq` | `false` | `true` never offers the small model on the laptop's CPU: sound waits for the server or a GPU. The Always HQ button in the top bar writes it |
 | `kept_max_mb` | `2048` | kept sound of all calls together stops growing at this size; what is said then is not kept, and the top bar says so |
 | `kept_max_days` | `7` | kept sound older than this is deleted when the hub starts, and the top bar says so until the next call |
 | `search_every_s` | `15` | in a call, the store is searched on a question to you, on a change of topic, and otherwise at most once in this many seconds of talk |
 | `broad_key` | `3` | a key word on more tiles than this (dismissed ones count) names no subject, such as a broad tag like "python", so it makes no siblings |
+| `translation_wait_s` | `3.0` | a translation for the subtitle strip that takes longer than this is dropped |
 
-Sound is kept only while no speech service can take it. It is encrypted on disk, and each part is deleted as soon as its text is written into the call's log. A Private call keeps no sound, and a call made Private deletes the sound it kept before. Kept sound is deleted too when its meeting is deleted (at the next start of the hub), and when it cannot be decrypted any more, for example after `kept.key` was replaced; the call's log then gets a `kept_lost` event with the reason.
+Sound is kept only while no speech service can take it. It is encrypted on disk, and each part is deleted as soon as its text is written into the call's log. A Private call keeps sound the same way until its text is written; a call made Private deletes the sound it kept before. Kept sound is deleted too when its meeting is deleted (at the next start of the hub), and when it cannot be decrypted any more, for example after `kept.key` was replaced; the call's log then gets a `kept_lost` event with the reason.
 
 Kept sound has limits, both in `settings.json`. At `kept_max_mb` a call stops keeping sound and the top bar warns: what is said after that is not kept, and the sound kept before stays whole. You can then start the small model on the laptop's CPU, so nothing more is lost. Sound older than `kept_max_days` is deleted when the hub starts, with a `kept_lost` event in its call's log and a line in the top bar. The top bar shows how many MB of kept sound wait for their text, and says once when it is transcribed and deleted.
 
@@ -235,7 +236,7 @@ Not chosen: rclone bisync runs only on a schedule and can stop for a manual `--r
 
 ## One module
 
-The knowledge base is one module with three operations: search, add and read. The hub and the CLI call only these, and later a personal assistant calls the same ones through a tool server. The module imports nothing from the hub or the meeting code. Scope (profile, pack, `index: false`) is checked inside it on every operation, whoever calls it. The hub holds no knowledge base logic of its own. The command line uses the module now; the personal assistant gets a tool server on the same module later. Two writers are safe: a file is written whole, to a temporary file that is then renamed, and the index is keyed by content hash. Built in `src/sufler/kb/`: `KB(root, Scope(profile, pack))` with `search`, `read` and `add`; `add` writes notes under `notes/<pack>/` only. `sufler index` still calls the index update beside them, and the meeting files and person files are written by the meeting writer, whole, with the same temporary file and rename. The series summaries and person files are still read by the writer itself.
+The knowledge base is one module with three operations: search, add and read. The hub and the CLI call only these, and later a personal assistant calls the same ones through a tool server. The module imports nothing from the hub or the meeting code. Scope (profile, pack, `index: false`) is checked inside it on every operation, whoever calls it. The hub holds no knowledge base logic of its own. The command line uses the module now; the personal assistant gets a tool server on the same module later. Two writers are safe: a file is written whole, to a temporary file that is then renamed, and the index is keyed by content hash. Built in `src/sufler/kb/`: `KB(root, Scope(profile, pack))` with `search`, `read` and `add`; `add` writes notes under `notes/<pack>/` only. `sufler index` still calls the index update beside them, and the meeting files and person files are written by the meeting writer, whole, with the same temporary file and rename. The series summaries are still read outside the module, by the brief (`brief.py`), and the person files by the writer.
 
 ## Adding a folder
 
@@ -249,4 +250,4 @@ The knowledge base is one module with three operations: search, add and read. Th
 | Copy | each file is copied under `notes/` with front matter: scope, pack, tags, aliases |
 | Report | how many files were added, changed, skipped, and why |
 
-A second run adds only new and changed files, and keeps the tags and aliases you edited. Built, with two gaps: a PDF is listed and skipped, since reading its text needs a new dependency (an open question in docs/12-pieces.md); and the copy goes to `notes/<pack>/` under its path inside the folder you gave, so the model proposes no target folder. The review is a prompt in the terminal: `y`, `drop N`, `hide N`, `tags N a, b`, `scope NAME`; `--yes` skips it.
+A second run adds only new and changed files, and keeps the tags and aliases you edited. Built, with one gap: the copy goes to `notes/<pack>/` under its path inside the folder you gave, so the model proposes no target folder. The review is a prompt in the terminal: `y`, `drop N`, `hide N`, `tags N a, b`, `scope NAME`; `--yes` skips it.

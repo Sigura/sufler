@@ -4,9 +4,14 @@
 // dropped, since a page may hide instructions aimed at a model.
 
 (() => {
-  const nonce = String((globalThis as Record<string, unknown>).suflerNonce ?? "");
-  if (!nonce || (globalThis as Record<string, unknown>).suflerReading) return;
-  (globalThis as Record<string, unknown>).suflerReading = true;
+  const g = globalThis as Record<string, unknown>;
+  const nonce = String(g.suflerNonce ?? "");
+  if (!nonce) return;
+  // Bound again after an unbind: the reader already here starts over, with a new baseline.
+  if (typeof g.suflerRestart === "function") {
+    (g.suflerRestart as () => void)();
+    return;
+  }
 
   const QUIET_MS = 800; // send once typing pauses
   const MAX_WAIT_MS = 3000; // and at least this often while it goes on
@@ -26,13 +31,23 @@
 
   function background(el: Element | null): Rgba {
     for (let e = el; e; e = e.parentElement) {
-      const bg = rgba(getComputedStyle(e).backgroundColor);
+      const bg = rgba(style(e).backgroundColor);
       if (bg && bg[3] > 0.5) return bg;
     }
     return [255, 255, 255, 1];
   }
 
   const seen = new Map<Element, boolean>();
+  // Ancestors are asked for their style once per read, not once per text node under them.
+  const styles = new Map<Element, CSSStyleDeclaration>();
+  function style(el: Element): CSSStyleDeclaration {
+    let found = styles.get(el);
+    if (!found) {
+      found = getComputedStyle(el);
+      styles.set(el, found);
+    }
+    return found;
+  }
 
   function styleHidden(el: Element): boolean {
     if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) {
@@ -40,12 +55,12 @@
     }
     let opacity = 1;
     for (let e: Element | null = el; e; e = e.parentElement) {
-      opacity *= Number(getComputedStyle(e).opacity);
+      opacity *= Number(style(e).opacity);
     }
     if (opacity < 0.1) return true;
-    const style = getComputedStyle(el);
-    if (parseFloat(style.fontSize) < 4) return true;
-    const fg = rgba(style.color);
+    const own = style(el);
+    if (parseFloat(own.fontSize) < 4) return true;
+    const fg = rgba(own.color);
     if (!fg || fg[3] < 0.1) return true;
     const bg = background(el);
     return Math.abs(fg[0] - bg[0]) + Math.abs(fg[1] - bg[1]) + Math.abs(fg[2] - bg[2]) < 40;
@@ -59,9 +74,9 @@
     left = Math.max(left, -scrollX);
     top = Math.max(top, -scrollY);
     for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) {
-      const style = getComputedStyle(e);
+      const css = style(e);
       // A scrolling panel does not hide what you can scroll to; hidden or clipped overflow does.
-      const cuts = /hidden|clip/.test(style.overflow) || style.clip !== "auto" || style.clipPath !== "none";
+      const cuts = /hidden|clip/.test(css.overflow) || css.clip !== "auto" || css.clipPath !== "none";
       if (!cuts) continue;
       const box = e.getBoundingClientRect();
       [left, top, right, bottom] = [
@@ -100,13 +115,14 @@
 
   function block(el: Element): Element {
     for (let e: Element | null = el; e; e = e.parentElement) {
-      if (getComputedStyle(e).display !== "inline") return e;
+      if (style(e).display !== "inline") return e;
     }
     return document.body;
   }
 
   function pageText(): { text: string; hidden: number } {
     seen.clear();
+    styles.clear();
     const parts: string[] = [];
     let hidden = 0;
     let last: Element | null = null;
@@ -198,6 +214,7 @@
   async function read(): Promise<void> {
     timer = undefined;
     waitingSince = 0;
+    if (document.hidden) return;
     const { text, hidden } = pageText();
     const found = (await editorCode()) ?? plainField();
     const code = found?.code ?? "";
@@ -218,10 +235,13 @@
     const key = JSON.stringify(msg);
     if (key === sent) return;
     sent = key;
-    await chrome.runtime.sendMessage(msg);
+    // A hub that was not reached gets it again with the next change, click or scroll.
+    if ((await chrome.runtime.sendMessage(msg)) !== true && sent === key) sent = "";
   }
 
+  // A hidden tab is not read: reading walks the whole page. It is read once when it shows again.
   function soon(): void {
+    if (document.hidden) return;
     const now = Date.now();
     if (!waitingSince) waitingSince = now;
     if (timer !== undefined) clearTimeout(timer);
@@ -229,14 +249,37 @@
     timer = setTimeout(() => void read(), wait) as unknown as number;
   }
 
-  new MutationObserver(soon).observe(document.body, {
-    subtree: true,
-    childList: true,
-    characterData: true,
-    attributes: true,
+  // An editor's blinking cursor changes a class every half second: attribute changes inside an
+  // editor do not start a read. Its text changes do, also those typed by someone else.
+  const observer = new MutationObserver((changes) => {
+    if (changes.some((c) => c.type !== "attributes" || !(c.target as Element).closest(EDITORS))) soon();
   });
-  for (const type of ["input", "keyup", "selectionchange", "focusin", "mouseup", "scroll"]) {
-    document.addEventListener(type, soon, true);
+  const EVENTS = ["input", "keyup", "selectionchange", "focusin", "mouseup", "scroll", "visibilitychange"];
+  function listen(): void {
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      // The attributes that show or hide text; others (data-*, aria state) change no text.
+      attributeFilter: ["class", "style", "hidden", "open"],
+    });
+    for (const type of EVENTS) document.addEventListener(type, soon, true);
   }
+  // Unbound, the tab is not read at all: each read walks the whole page.
+  g.suflerStop = () => {
+    observer.disconnect();
+    for (const type of EVENTS) document.removeEventListener(type, soon, true);
+    clearTimeout(timer);
+    timer = undefined;
+    waitingSince = 0;
+  };
+  g.suflerRestart = () => {
+    (g.suflerStop as () => void)();
+    first = null;
+    sent = "";
+    listen();
+    void read();
+  };
+  listen();
   void read();
 })();
